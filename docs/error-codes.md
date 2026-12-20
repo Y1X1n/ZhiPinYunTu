@@ -37,6 +37,17 @@
 | 41004 | RESUME_PARSE_FAILED | 简历解析失败，请检查文件内容 | JS-RES-02 | 启用（M1） |
 | 60004 | FILE_UPLOAD_FAILED | 文件上传失败 | 对象存储 | 启用（M1） |
 | 60005 | FILE_TOO_LARGE | 文件大小超出限制 | 上传校验（≤10MB） | 启用（M1） |
+| 40040 | INVITE_NOT_FOUND | 面试邀约不存在 | application-service | 启用（M2） |
+| 40041 | INVITE_STATE_INVALID | 当前邀约状态不可执行该操作 | application-service | 启用（M2） |
+| 40042 | INVITE_EXPIRED | 面试邀约已过期 | application-service | 启用（M2） |
+| 40043 | INTERVIEW_NOT_READY | 面试题目正在准备中，请稍后重试 | JS-INT-02 | 启用（M2） |
+| 40044 | INTERVIEW_SESSION_STATE_INVALID | 面试不可作答（未开始/已完成/状态异常） | application-service | 启用（M2） |
+| 40045 | OFFER_NOT_FOUND | Offer 不存在 | application-service | 启用（M2） |
+| 40046 | OFFER_REQUIRES_INTERVIEW | 须完成 AI 面试并生成报告后方可发放 Offer | HR-DEC-02 / D9 | 启用（M2） |
+| 40047 | OFFER_STATE_INVALID | 当前 Offer 状态不可执行该操作 | application-service | 启用（M2） |
+| 40048 | OFFER_EXPIRED | Offer 已过期 | JS-OFF-02 | 启用（M2） |
+| 40049 | CONVERSATION_NOT_FOUND | 会话不存在 | application-service | 启用（M2） |
+| 40050 | REPORT_NOT_READY | 面试评估报告生成中，请稍后重试 | HR-INT-03 | 启用（M2） |
 | 60002 | RATE_LIMITED | 请求过于频繁，请稍后再试 | 网关限流 | 启用 |
 | 60003 | SERVICE_UNAVAILABLE | 服务暂不可用 | 熔断/降级 | 启用 |
 | 60999 | INTERNAL_ERROR | 系统繁忙，请稍后再试 | 未知异常兜底 | 启用 |

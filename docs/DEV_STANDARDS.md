@@ -269,6 +269,7 @@ ai-service/app/
 ### 6.3 Kafka 规范
 
 - Topic：`zpy.<domain>.<event>`（小写点分）。示例：`zpy.application.submitted`、`zpy.interview.confirmed`、`zpy.interview.answered`、`zpy.hub.task-dispatched`、`zpy.hub.task-result`、`zpy.notify.event`。
+- M1/M2 实际使用：`zpy.application.submitted`（application→hub 匹配评估）、`zpy.notify.event`（各服务→notify 站内信）、`zpy.interview.confirmed`（application→hub 出题）、`zpy.interview.completed`（application→hub 评分/报告）；消费组 `zpy-hub`、`zpy-notify`；详见 docs/M1_CONTRACTS.md / docs/M2_CONTRACTS.md。
 - 消息信封：`{ "eventId": "...", "eventType": "application.submitted", "occurredAt": "...", "traceId": "...", "payload": { } }`。
 - 生产端保证 `eventId` 唯一；消费端以 `eventId` 幂等去重。
 - 失败处理：有限重试（退避）+ 死信记录（`zpy.<topic>.dlq` 或 hub_task 表）+ 告警；`AI 异步任务` 重试超阈值标记失败，可人工/定时重跑。
