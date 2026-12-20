@@ -15,6 +15,10 @@ import ResumeUploadView from '../views/ResumeUploadView.vue';
 import ResumeDiagnosisView from '../views/ResumeDiagnosisView.vue';
 import ApplicationsView from '../views/ApplicationsView.vue';
 import ApplicationDetailView from '../views/ApplicationDetailView.vue';
+import InterviewsView from '../views/InterviewsView.vue';
+import InterviewSessionView from '../views/InterviewSessionView.vue';
+import OfferDetailView from '../views/OfferDetailView.vue';
+import ChatView from '../views/ChatView.vue';
 import MessagesView from '../views/MessagesView.vue';
 
 /** 本端允许的角色：应聘端仅 SEEKER 可登录（ACC-03 三端角色隔离） */
@@ -25,8 +29,8 @@ const HOME_PATH = '/h5';
 
 /**
  * 应聘端 H5 路由表：与 PRD 8.2 页面清单一一对应（路径不得随意修改，要改先改 PRD）。
- * M1 已实现：首页推荐、职位搜索/详情、企业主页、在线简历编辑/附件解析/AI 诊断、
- * 投递记录/详情、消息中心；面试邀约 / AI 面试 / Offer / 求职助手仍为后续里程碑占位页。
+ * M1：首页推荐、职位搜索/详情、企业主页、在线简历编辑/附件解析/AI 诊断、投递记录/详情、消息中心；
+ * M2：面试邀约、AI 面试房间、Offer 详情、沟通聊天（`/h5/chat/:conversationId`）；求职助手仍为后续里程碑占位页。
  */
 const routes: RouteRecordRaw[] = [
   {
@@ -100,23 +104,26 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'interviews',
         name: 'h5-interviews',
-        component: PlaceholderPage,
-        props: { title: '面试邀约', requirement: 'JS-INT-01' },
+        component: InterviewsView,
         meta: { title: '面试邀约' },
       },
       {
         path: 'interviews/:id/session',
         name: 'h5-interview-session',
-        component: PlaceholderPage,
-        props: { title: 'AI 面试房间', requirement: 'JS-INT-02 / JS-INT-03 / JS-INT-04' },
+        component: InterviewSessionView,
         meta: { title: 'AI 面试房间' },
       },
       {
         path: 'offers/:id',
         name: 'h5-offer-detail',
-        component: PlaceholderPage,
-        props: { title: 'Offer 详情', requirement: 'JS-OFF-01 / JS-OFF-02' },
+        component: OfferDetailView,
         meta: { title: 'Offer 详情' },
+      },
+      {
+        path: 'chat/:conversationId',
+        name: 'h5-chat',
+        component: ChatView,
+        meta: { title: '沟通' },
       },
       {
         path: 'assistant',

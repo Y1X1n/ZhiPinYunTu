@@ -36,3 +36,6 @@ export * from './job';
 export * from './application';
 export * from './notify';
 export * from './company';
+export * from './interview';
+export * from './offer';
+export * from './chat';

@@ -22,6 +22,24 @@ export function formatDateTime(value?: string | null): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/** 日期文案（YYYY-MM-DD，如 Offer 入职日期）；非法或空缺返回 '-' */
+export function formatDate(value?: string | null): string {
+  if (!value) {
+    return '-';
+  }
+  const text = String(value).trim();
+  const matched = /^(\d{4}-\d{2}-\d{2})/.exec(text);
+  if (matched && matched[1]) {
+    return matched[1];
+  }
+  const date = new Date(text);
+  if (Number.isNaN(date.getTime())) {
+    return text;
+  }
+  const pad = (num: number): string => String(num).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 /** 薪资数值（元）→ K 单位文案（15000 → 15；15500 → 15.5；小于 1000 视为已是 K 单位直接展示） */
 function formatSalaryNumber(value: number): string {
   const k = value >= 1000 ? value / 1000 : value;

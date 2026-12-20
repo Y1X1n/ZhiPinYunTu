@@ -13,7 +13,8 @@ import { goBackOr } from '../utils/navigation';
  * 投递详情（`/h5/applications/:id`）：
  * - GET /api/application/applications/{id}（候选人视角，不展示匹配评分）；
  * - 顶部展示职位 / 公司 / 当前状态；
- * - 时间线：按 createdAt 升序展示 toStatus 中文 + remark + 时间（后端可能倒序返回，前端统一排序）。
+ * - 时间线：按 createdAt 升序展示 toStatus 中文 + remark + 时间（后端可能倒序返回，前端统一排序）；
+ * - M2：detail.conversationId 非空显示「联系 HR」→ `/h5/chat/{conversationId}`；为空显示「HR 发起沟通后可在此回复」。
  */
 const NOT_FOUND_CODE = 40030;
 
@@ -24,6 +25,15 @@ const loading = ref(true);
 const errorMessage = ref('');
 const notFound = ref(false);
 const detail = ref<ApplicationDetail | null>(null);
+
+/** 沟通会话 id（HR 尚未发起沟通时为空） */
+const conversationIdText = computed(() => {
+  const id = detail.value?.conversationId;
+  if (id === null || id === undefined) {
+    return '';
+  }
+  return String(id).trim();
+});
 
 const timeline = computed<ApplicationTimelineNode[]>(() => {
   const list = Array.isArray(detail.value?.timeline) ? detail.value.timeline : [];
@@ -72,6 +82,19 @@ function goApplications(): void {
   void router.replace('/h5/applications');
 }
 
+function goChat(): void {
+  const id = conversationIdText.value;
+  if (!id) {
+    return;
+  }
+  const peer = toText(detail.value?.companyName);
+  if (peer) {
+    void router.push({ path: `/h5/chat/${id}`, query: { peer } });
+  } else {
+    void router.push(`/h5/chat/${id}`);
+  }
+}
+
 function goBack(): void {
   goBackOr(router, '/h5/applications');
 }
@@ -111,17 +134,28 @@ onMounted(() => {
           <span>投递时间：{{ formatDateTime(detail.createdAt) }}</span>
           <span v-if="detail.updatedAt">最近更新：{{ formatDateTime(detail.updatedAt) }}</span>
         </div>
-        <van-button
-          v-if="detail.jobId !== null && detail.jobId !== undefined"
-          class="summary-job-btn"
-          size="small"
-          round
-          plain
-          type="primary"
-          @click="goJobDetail"
-        >
-          查看职位详情
-        </van-button>
+        <div class="summary-actions">
+          <van-button
+            v-if="detail.jobId !== null && detail.jobId !== undefined"
+            size="small"
+            round
+            plain
+            type="primary"
+            @click="goJobDetail"
+          >
+            查看职位详情
+          </van-button>
+          <van-button
+            v-if="conversationIdText"
+            size="small"
+            round
+            type="primary"
+            @click="goChat"
+          >
+            联系 HR
+          </van-button>
+        </div>
+        <p v-if="!conversationIdText" class="summary-chat-hint">HR 发起沟通后可在此回复</p>
       </section>
 
       <section class="card timeline-card">
@@ -188,8 +222,17 @@ onMounted(() => {
   color: #969799;
 }
 
-.summary-job-btn {
+.summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-top: 12px;
+}
+
+.summary-chat-hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: #969799;
 }
 
 .timeline {

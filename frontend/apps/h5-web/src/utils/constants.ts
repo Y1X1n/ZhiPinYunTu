@@ -61,6 +61,68 @@ export function applicationStatusTagType(status?: string | null): VanTagType {
   return APPLICATION_STATUS_TAG_TYPES[status] ?? 'default';
 }
 
+/** 面试邀约状态中文映射（M2_CONTRACTS §0.3：interview_invites.status） */
+export const INVITE_STATUS_LABELS: Record<string, string> = {
+  PENDING: '待确认',
+  CONFIRMED: '已确认·待作答',
+  COMPLETED: '已完成',
+  DECLINED: '已拒绝',
+  EXPIRED: '已过期',
+  WITHDRAWN: '已撤回',
+};
+
+export const INVITE_STATUS_TAG_TYPES: Record<string, VanTagType> = {
+  PENDING: 'warning',
+  CONFIRMED: 'primary',
+  COMPLETED: 'success',
+  DECLINED: 'default',
+  EXPIRED: 'default',
+  WITHDRAWN: 'default',
+};
+
+export function inviteStatusLabel(status?: string | null): string {
+  if (!status) {
+    return '-';
+  }
+  return INVITE_STATUS_LABELS[status] ?? status;
+}
+
+export function inviteStatusTagType(status?: string | null): VanTagType {
+  if (!status) {
+    return 'default';
+  }
+  return INVITE_STATUS_TAG_TYPES[status] ?? 'default';
+}
+
+/** Offer 状态中文映射（M2_CONTRACTS §0.3：offers.status） */
+export const OFFER_STATUS_LABELS: Record<string, string> = {
+  SENT: '待接受',
+  ACCEPTED: '已接受',
+  DECLINED: '已拒绝',
+  EXPIRED: '已过期',
+};
+
+export const OFFER_STATUS_TAG_TYPES: Record<string, VanTagType> = {
+  SENT: 'warning',
+  ACCEPTED: 'success',
+  DECLINED: 'default',
+  EXPIRED: 'default',
+};
+
+export function offerStatusLabel(status?: string | null): string {
+  if (!status) {
+    return '-';
+  }
+  return OFFER_STATUS_LABELS[status] ?? status;
+}
+
+export function offerStatusTagType(status?: string | null): VanTagType {
+  if (!status) {
+    return 'default';
+  }
+  return OFFER_STATUS_TAG_TYPES[status] ?? 'default';
+}
+
 /** 推荐策略标签（GET /api/job/jobs/recommend 返回的 strategy） */
 export const RECOMMEND_STRATEGY_LABELS: Record<string, string> = {
   INTENT_MATCH: '意向匹配',

@@ -1,5 +1,5 @@
 /**
- * 应聘端业务类型定义（严格对齐 docs/M1_CONTRACTS.md §3–§6）。
+ * 应聘端业务类型定义（严格对齐 docs/M1_CONTRACTS.md §3–§6 与 docs/M2_CONTRACTS.md §0–§1）。
  * 枚举值使用后端英文大写，中文文案由 `src/utils/constants.ts` 统一映射。
  */
 
@@ -242,6 +242,8 @@ export interface ApplicationDetail {
   matchStatus?: MatchStatus | string | null;
   resumeSnapshot?: unknown;
   timeline?: ApplicationTimelineNode[] | null;
+  /** M2 新增：该投递对应的沟通会话 id（HR 尚未发起沟通时为空） */
+  conversationId?: EntityId | null;
   createdAt?: string | null;
   updatedAt?: string | null;
 }
@@ -273,4 +275,128 @@ export interface CompanyPublic {
   address?: string | null;
   description?: string | null;
   logoUrl?: string | null;
+}
+
+/* ============================== 面试邀约（M2 §1.2） ============================== */
+
+export type InterviewInviteStatus =
+  | 'PENDING'
+  | 'CONFIRMED'
+  | 'DECLINED'
+  | 'COMPLETED'
+  | 'EXPIRED'
+  | 'WITHDRAWN';
+
+/** GET /api/application/interview-invites/mine 列表项（不含报告/评分） */
+export interface InterviewInviteItem {
+  id: EntityId;
+  applicationId: EntityId;
+  jobTitle: string;
+  companyName?: string | null;
+  status: InterviewInviteStatus | string;
+  note?: string | null;
+  focus?: string | null;
+  confirmDeadline?: string | null;
+  answerDeadline?: string | null;
+  questionsReady?: boolean;
+  reportReady?: boolean;
+  createdAt?: string | null;
+}
+
+/* ============================== AI 面试（M2 §1.3） ============================== */
+
+/** 当前待作答题目 */
+export interface InterviewQuestion {
+  index: number;
+  text: string;
+  dimension: string;
+  /** 仅当前题已答主问题且待答追问时出现 */
+  followupQuestion?: string | null;
+}
+
+/** POST /api/application/interviews/{inviteId}/start 与 GET .../session 返回的会话视图 */
+export interface InterviewSessionView {
+  inviteId: EntityId;
+  status: 'IN_PROGRESS' | 'COMPLETED' | 'EXPIRED' | string;
+  total: number;
+  currentIndex?: number;
+  answeredCount?: number;
+  currentQuestion?: InterviewQuestion | null;
+  completedAt?: string | null;
+}
+
+/** POST /api/application/interviews/{inviteId}/answers 请求体 */
+export interface InterviewAnswerPayload {
+  questionIndex: number;
+  text: string;
+  isFollowup?: boolean;
+}
+
+/** POST /api/application/interviews/{inviteId}/answers 响应（FOLLOW_UP / NEXT / 完成） */
+export interface InterviewAnswerResult {
+  action: 'FOLLOW_UP' | 'NEXT' | string;
+  followupQuestion?: string | null;
+  completed?: boolean;
+  currentIndex?: number;
+  total?: number;
+  answeredCount?: number;
+  currentQuestion?: InterviewQuestion | null;
+}
+
+/** POST /api/application/interviews/{inviteId}/transcribe 响应 */
+export interface InterviewTranscribeResult {
+  text: string;
+  audioKey?: string | null;
+}
+
+/* ============================== Offer（M2 §1.4） ============================== */
+
+export type OfferStatus = 'SENT' | 'ACCEPTED' | 'DECLINED' | 'EXPIRED';
+
+/** GET /api/application/offers/{id} 返回的 Offer 详情 */
+export interface OfferDetail {
+  id: EntityId;
+  applicationId?: EntityId;
+  jobTitle?: string | null;
+  companyName?: string | null;
+  position?: string | null;
+  salaryDetail?: string | null;
+  onboardDate?: string | null;
+  workLocation?: string | null;
+  validUntil?: string | null;
+  remark?: string | null;
+  status: OfferStatus | string;
+  sentAt?: string | null;
+  respondedAt?: string | null;
+}
+
+/* ============================== 沟通会话（M2 §1.1） ============================== */
+
+/** GET /api/application/conversations/mine 列表项 */
+export interface ConversationItem {
+  id: EntityId;
+  applicationId?: EntityId;
+  jobTitle?: string | null;
+  companyName?: string | null;
+  peerName?: string | null;
+  lastMessagePreview?: string | null;
+  lastMessageAt?: string | null;
+  unreadCount?: number | null;
+}
+
+/** 会话中的单条消息 */
+export interface ChatMessage {
+  id: EntityId;
+  conversationId?: EntityId;
+  senderId: EntityId;
+  senderRole?: string | null;
+  content: string;
+  isRead?: boolean;
+  createdAt?: string | null;
+}
+
+/** GET /api/application/conversations/{id}/messages 响应 */
+export interface ChatMessagesResult {
+  items: ChatMessage[];
+  latestId?: EntityId | null;
 }
