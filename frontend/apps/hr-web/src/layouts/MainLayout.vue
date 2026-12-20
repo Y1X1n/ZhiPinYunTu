@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
+import { ElMessage } from 'element-plus';
+import { clearAuth, getUser } from '@zpy/shared';
 
 interface MenuItem {
   path: string;
@@ -22,6 +24,18 @@ const menuItems: MenuItem[] = [
 ];
 
 const route = useRoute();
+const router = useRouter();
+
+// 顶栏展示的当前用户昵称（登录 / 注册成功时由 setAuth 写入本地；无昵称回退手机号）
+const currentUser = getUser();
+const nickname = currentUser?.nickname || currentUser?.phone || '未登录';
+
+// 退出登录（ACC-02）：清除本地 token / 用户信息并回到登录页
+function onLogout(): void {
+  clearAuth();
+  ElMessage.success('已退出登录');
+  void router.replace('/login');
+}
 
 // 详情页 / 子页高亮所属菜单（取最长前缀匹配）
 const activeMenu = computed(() => {
@@ -51,7 +65,11 @@ const pageTitle = computed(() => (typeof route.meta.title === 'string' ? route.m
     <el-container class="layout-body">
       <el-header class="layout-header" height="56px">
         <span class="layout-title">{{ pageTitle }}</span>
-        <el-tag type="info" effect="plain" size="small">M0 骨架</el-tag>
+        <div class="layout-user">
+          <el-tag type="info" effect="plain" size="small">M0 骨架</el-tag>
+          <span class="layout-nickname" :title="nickname">{{ nickname }}</span>
+          <el-button link type="primary" size="small" @click="onLogout">退出登录</el-button>
+        </div>
       </el-header>
       <el-main class="layout-main">
         <router-view />
@@ -113,6 +131,22 @@ const pageTitle = computed(() => (typeof route.meta.title === 'string' ? route.m
   font-size: 16px;
   font-weight: 600;
   color: #1f2d3d;
+}
+
+.layout-user {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.layout-nickname {
+  max-width: 160px;
+  overflow: hidden;
+  font-size: 14px;
+  color: #606266;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .layout-main {

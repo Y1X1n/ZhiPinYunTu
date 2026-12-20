@@ -2,7 +2,7 @@
   "name": "@zpy/shared",
   "version": "0.1.0",
   "private": true,
-  "description": "智聘云图前端共享包：轻量请求封装（request）与公共类型",
+  "description": "智聘云图前端共享包：请求封装（request）、登录态存储（auth）、认证 API 与公共类型",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -14,6 +14,14 @@
     "./request": {
       "types": "./src/request.ts",
       "default": "./src/request.ts"
+    },
+    "./auth": {
+      "types": "./src/auth.ts",
+      "default": "./src/auth.ts"
+    },
+    "./api/auth": {
+      "types": "./src/api/auth.ts",
+      "default": "./src/api/auth.ts"
     },
     "./types": {
       "types": "./src/types.ts",

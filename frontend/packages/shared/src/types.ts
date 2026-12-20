@@ -25,5 +25,39 @@ export interface PageResult<T> {
   items: T[];
 }
 
-/** 三端用户角色（PRD 9.1：求职者 / HR / 管理员；枚举值待后端接口联调后最终对齐） */
+/** 三端用户角色（PRD 9.1：求职者 / HR / 管理员；与后端 UserRole 枚举对齐） */
 export type UserRole = 'SEEKER' | 'HR' | 'ADMIN';
+
+/** 登录用户信息（POST /api/user/auth/login、POST /api/user/auth/register、GET /api/user/me） */
+export interface AuthUser {
+  /** 用户 id */
+  id: number;
+  /** 手机号 */
+  phone: string;
+  /** 昵称（后端可能返回 null，展示时回退手机号） */
+  nickname: string | null;
+  /** 头像 URL（可能为 null） */
+  avatarUrl: string | null;
+  /** 角色：求职者 / HR / 管理员 */
+  role: UserRole;
+  /** 账号状态（如 ACTIVE） */
+  status: string;
+}
+
+/** 登录 / 注册成功返回的数据（统一响应体中的 data 字段） */
+export interface AuthResult {
+  /** JWT 令牌 */
+  token: string;
+  /** 过期时间（ISO-8601；后端未返回时为 null） */
+  expiresAt: string | null;
+  /** 当前登录用户 */
+  user: AuthUser;
+}
+
+/** 注册请求体（POST /api/user/auth/register；管理员账号不开放前端注册） */
+export interface RegisterPayload {
+  phone: string;
+  password: string;
+  role: Exclude<UserRole, 'ADMIN'>;
+  nickname: string;
+}
