@@ -7,6 +7,7 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.Types;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -115,5 +116,74 @@ public class UserRepository {
                 .param("id", id)
                 .param("passwordHash", passwordHash)
                 .update();
+    }
+
+    /**
+     * 管理端用户过滤总数（ADM-USR-01）：role / status 精确过滤（null 不过滤），
+     * keywordPattern 非 null 时对 phone / nickname 做 ILIKE（模式已由 service 转义并包裹 {@code %...%}）。
+     */
+    public long countByFilter(String role, String status, String keywordPattern) {
+        JdbcClient.StatementSpec spec = jdbcClient.sql(
+                "SELECT COUNT(*) FROM user_svc.users" + filterWhere(role, status, keywordPattern));
+        spec = bindFilter(spec, role, status, keywordPattern);
+        Long count = spec.query(Long.class).single();
+        return count == null ? 0L : count;
+    }
+
+    /**
+     * 管理端用户过滤分页查询（created_at DESC，同时间按 id DESC）。注意：返回实体含 passwordHash，
+     * 仅限服务内部使用，对外必须转换为不含密码哈希的 DTO。
+     */
+    public List<User> findByFilter(String role, String status, String keywordPattern, int limit, long offset) {
+        JdbcClient.StatementSpec spec = jdbcClient.sql("SELECT " + COLUMNS + " FROM user_svc.users"
+                        + filterWhere(role, status, keywordPattern)
+                        + " ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset")
+                .param("limit", limit)
+                .param("offset", offset);
+        spec = bindFilter(spec, role, status, keywordPattern);
+        return spec.query(ROW_MAPPER).list();
+    }
+
+    /**
+     * 更新账号状态（ACTIVE / DISABLED），返回受影响行数。
+     */
+    public int updateStatus(long id, String status) {
+        return jdbcClient.sql("""
+                        UPDATE user_svc.users
+                        SET status = :status, updated_at = now()
+                        WHERE id = :id
+                        """)
+                .param("id", id)
+                .param("status", status)
+                .update();
+    }
+
+    private static String filterWhere(String role, String status, String keywordPattern) {
+        StringBuilder where = new StringBuilder(" WHERE 1 = 1");
+        if (role != null) {
+            where.append(" AND role = :role");
+        }
+        if (status != null) {
+            where.append(" AND status = :status");
+        }
+        if (keywordPattern != null) {
+            where.append(" AND (phone ILIKE :keyword ESCAPE '\\'"
+                    + " OR COALESCE(nickname, '') ILIKE :keyword ESCAPE '\\')");
+        }
+        return where.toString();
+    }
+
+    private static JdbcClient.StatementSpec bindFilter(JdbcClient.StatementSpec spec, String role,
+                                                       String status, String keywordPattern) {
+        if (role != null) {
+            spec = spec.param("role", role);
+        }
+        if (status != null) {
+            spec = spec.param("status", status);
+        }
+        if (keywordPattern != null) {
+            spec = spec.param("keyword", keywordPattern);
+        }
+        return spec;
     }
 }

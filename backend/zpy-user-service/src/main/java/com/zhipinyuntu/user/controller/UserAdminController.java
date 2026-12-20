@@ -1,0 +1,59 @@
+package com.zhipinyuntu.user.controller;
+
+import com.zhipinyuntu.common.result.PageResult;
+import com.zhipinyuntu.common.result.Result;
+import com.zhipinyuntu.user.dto.AdminUserItem;
+import com.zhipinyuntu.user.dto.UpdateUserStatusRequest;
+import com.zhipinyuntu.user.service.AdminUserService;
+import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 管理端用户管理接口（ADM-USR-01，M3_CONTRACTS §4 {@code /api/user/admin}）。
+ *
+ * <p>全部要求 role=ADMIN（不符合 20003）；响应不含 passwordHash。</p>
+ *
+ * @author zhipinyuntu
+ */
+@RestController
+@RequestMapping("/api/user/admin")
+public class UserAdminController {
+
+    private final AdminUserService adminUserService;
+
+    public UserAdminController(AdminUserService adminUserService) {
+        this.adminUserService = adminUserService;
+    }
+
+    /**
+     * 用户分页列表（created_at DESC）：role / status 精确过滤（空=全部，非法 10002），
+     * keyword 对 phone / nickname ILIKE；page 默认 1，pageSize 默认 10 最大 100。
+     */
+    @GetMapping("/users")
+    public Result<PageResult<AdminUserItem>> listUsers(
+            @RequestParam(value = "role", required = false) String role,
+            @RequestParam(value = "keyword", required = false) String keyword,
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "page", required = false, defaultValue = "1") int page,
+            @RequestParam(value = "pageSize", required = false, defaultValue = "10") int pageSize) {
+        Roles.requireAdmin();
+        return Result.ok(adminUserService.listUsers(role, status, keyword, page, pageSize));
+    }
+
+    /**
+     * 启用 / 禁用用户：body {@code {status: "ACTIVE"|"DISABLED"}}（非法 10002）；
+     * 用户不存在 21001；目标 role=ADMIN → 20003；幂等（同状态再设也成功返回）。
+     */
+    @PostMapping("/users/{id}/status")
+    public Result<AdminUserItem> updateStatus(@PathVariable("id") long id,
+                                              @Valid @RequestBody UpdateUserStatusRequest request) {
+        Roles.requireAdmin();
+        return Result.ok(adminUserService.updateStatus(id, request.status()));
+    }
+}
