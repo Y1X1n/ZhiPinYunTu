@@ -29,7 +29,8 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>GET {@code /interview-invites/mine}：SEEKER 本人邀约列表（不含 report / 评分，D8）；</li>
  *   <li>GET {@code /interview-invites/{id}}：详情（SEEKER 本人 / HR 本企业）；</li>
  *   <li>POST {@code /interview-invites/{id}/confirm}：SEEKER 本人确认参加；</li>
- *   <li>POST {@code /interview-invites/{id}/decline}：SEEKER 本人拒绝。</li>
+ *   <li>POST {@code /interview-invites/{id}/decline}：SEEKER 本人拒绝；</li>
+ *   <li>POST {@code /interview-invites/{id}/withdraw}：HR（本企业）撤回邀约（M6_CONTRACTS §1）。</li>
  * </ul>
  *
  * @author zhipinyuntu
@@ -107,5 +108,17 @@ public class InterviewInviteController {
     public Result<InviteSeekerView> decline(@PathVariable("id") long id) {
         long seekerUid = Roles.requireSeeker();
         return Result.ok(inviteService.decline(seekerUid, id));
+    }
+
+    /**
+     * 撤回面试邀约（HR 本企业，M6_CONTRACTS §1）：不存在 40040；非本企业 20003；仅 PENDING/CONFIRMED 且投递非
+     * INTERVIEWING 可撤回（否则 40041）；置 WITHDRAWN，投递 INVITED→CHATTING，通知候选人。
+     */
+    @PostMapping("/interview-invites/{id}/withdraw")
+    public Result<InviteHrView> withdraw(
+            @PathVariable("id") long id,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        long hrUid = Roles.requireHr();
+        return Result.ok(inviteService.withdraw(hrUid, authorization, id));
     }
 }

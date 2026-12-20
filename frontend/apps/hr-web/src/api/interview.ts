@@ -6,6 +6,7 @@ import type { PageResult } from '@zpy/shared';
  * - POST /api/application/applications/{id}/interview-invites   发起面试邀约（HR）
  * - GET  /api/application/interview-invites?status=&page=&pageSize=  本企业邀约列表（HR）
  * - GET  /api/application/interview-invites/{id}               邀约详情（HR 视角含 seekerName / sessionProgress / report）
+ * - POST /api/application/interview-invites/{id}/withdraw      撤回面试邀约（HR 本企业；M6_CONTRACTS §1）
  */
 export type InviteStatus =
   | 'PENDING'
@@ -182,4 +183,9 @@ export function fetchInterviewInvites(
 /** 面试邀约详情（HR 视角：含 seekerName / sessionProgress，reportReady=true 时附 report） */
 export function fetchInterviewInviteDetail(id: number | string): Promise<InterviewInviteDetail> {
   return get<InterviewInviteDetail>(`/application/interview-invites/${id}`);
+}
+
+/** 撤回面试邀约（HR 本企业；仅 PENDING/CONFIRMED 且投递未进入面试中；M6_CONTRACTS §1） */
+export function withdrawInterviewInvite(id: number | string): Promise<InterviewInvite> {
+  return post<InterviewInvite>(`/application/interview-invites/${id}/withdraw`);
 }

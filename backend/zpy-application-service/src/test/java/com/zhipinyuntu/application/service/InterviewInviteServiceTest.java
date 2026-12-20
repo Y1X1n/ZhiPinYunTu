@@ -54,8 +54,9 @@ import static org.mockito.Mockito.when;
 
 /**
  * InterviewInviteService 单测：发起邀约状态守卫与默认截止时间、confirm（PENDING 守卫 / 过期 40042 / Kafka 事件 /
- * 通知）、decline、内部回写 questions（仅 CONFIRMED 生效）/ report（写 Mongo + timeline + 幂等）、
- * 详情视角隔离（SEEKER 不含 report，D8）。
+ * 通知）、decline、withdraw（M6：PENDING/CONFIRMED 撤回 + 投递退回 CHATTING + timeline + 通知候选人；各非法状态 /
+ * 已撤回 / 面试中 → 40041；非本企业 20003；不存在 40040）、内部回写 questions（仅 CONFIRMED 生效）/ report
+ * （写 Mongo + timeline + 幂等）、详情视角隔离（SEEKER 不含 report，D8）。
  */
 @ExtendWith(MockitoExtension.class)
 class InterviewInviteServiceTest {
@@ -417,6 +418,148 @@ class InterviewInviteServiceTest {
         assertThatThrownBy(() -> service.decline(SEEKER_UID, INVITE_ID))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40042));
         verify(inviteRepository, never()).updateStatus(anyLong(), anyString(), anyString());
+    }
+
+    // ------------------------------------------------------------------
+    // withdraw（M6_CONTRACTS §1）
+    // ------------------------------------------------------------------
+
+    @Test
+    void withdraw_pending_setsWithdrawnReturnsApplicationToChattingAndNotifiesSeeker() {
+        InterviewInvite pending = pendingInvite();
+        InterviewInvite withdrawn = invite("WITHDRAWN", pending.confirmDeadline(), pending.answerDeadline(),
+                false, false);
+        when(inviteRepository.findById(INVITE_ID)).thenReturn(Optional.of(pending), Optional.of(withdrawn));
+        when(companyClient.getCompanyId(HR_AUTH)).thenReturn(COMPANY_ID);
+        when(lazyExpiryService.expireInviteIfDue(pending)).thenReturn(false);
+        when(inviteRepository.findByIdForUpdate(INVITE_ID)).thenReturn(Optional.of(pending));
+        when(applicationRepository.findByIdForUpdate(APP_ID)).thenReturn(Optional.of(application("INVITED")));
+        when(inviteRepository.updateStatus(INVITE_ID, "PENDING", "WITHDRAWN")).thenReturn(1);
+        when(applicationRepository.updateStatus(APP_ID, "INVITED", "CHATTING")).thenReturn(1);
+        when(applicationRepository.findById(APP_ID)).thenReturn(Optional.of(application("INVITED")));
+
+        InviteHrView view = service.withdraw(HR_UID, HR_AUTH, INVITE_ID);
+
+        assertThat(view.id()).isEqualTo(INVITE_ID);
+        assertThat(view.status()).isEqualTo("WITHDRAWN");
+        assertThat(view.jobTitle()).isEqualTo("Java后端");
+        assertThat(view.seekerName()).isEqualTo("张三");
+        assertThat(view.report()).isNull();
+        verify(inviteRepository).updateStatus(INVITE_ID, "PENDING", "WITHDRAWN");
+        verify(applicationRepository).updateStatus(APP_ID, "INVITED", "CHATTING");
+        verify(timelineRepository).insert(APP_ID, "INVITED", "CHATTING", "HR", HR_UID, "HR 撤回面试邀约");
+        verify(eventPublisher).notifyUser(SEEKER_UID, "INVITE_WITHDRAWN", "面试邀约已撤回",
+                "《Java后端》的面试邀约已被企业撤回");
+        verify(eventPublisher, never()).publish(anyString(), anyString(), any());
+    }
+
+    @Test
+    void withdraw_confirmed_setsWithdrawnReturnsApplicationToChattingAndNotifiesSeeker() {
+        InterviewInvite confirmed = invite("CONFIRMED", OffsetDateTime.now().plusDays(1),
+                OffsetDateTime.now().plusDays(3), true, false);
+        InterviewInvite withdrawn = invite("WITHDRAWN", confirmed.confirmDeadline(), confirmed.answerDeadline(),
+                true, false);
+        when(inviteRepository.findById(INVITE_ID)).thenReturn(Optional.of(confirmed), Optional.of(withdrawn));
+        when(companyClient.getCompanyId(HR_AUTH)).thenReturn(COMPANY_ID);
+        when(lazyExpiryService.expireInviteIfDue(confirmed)).thenReturn(false);
+        when(inviteRepository.findByIdForUpdate(INVITE_ID)).thenReturn(Optional.of(confirmed));
+        when(applicationRepository.findByIdForUpdate(APP_ID)).thenReturn(Optional.of(application("INVITED")));
+        when(inviteRepository.updateStatus(INVITE_ID, "CONFIRMED", "WITHDRAWN")).thenReturn(1);
+        when(applicationRepository.updateStatus(APP_ID, "INVITED", "CHATTING")).thenReturn(1);
+        when(applicationRepository.findById(APP_ID)).thenReturn(Optional.of(application("INVITED")));
+
+        InviteHrView view = service.withdraw(HR_UID, HR_AUTH, INVITE_ID);
+
+        assertThat(view.status()).isEqualTo("WITHDRAWN");
+        verify(inviteRepository).updateStatus(INVITE_ID, "CONFIRMED", "WITHDRAWN");
+        verify(applicationRepository).updateStatus(APP_ID, "INVITED", "CHATTING");
+        verify(timelineRepository).insert(APP_ID, "INVITED", "CHATTING", "HR", HR_UID, "HR 撤回面试邀约");
+        verify(eventPublisher).notifyUser(SEEKER_UID, "INVITE_WITHDRAWN", "面试邀约已撤回",
+                "《Java后端》的面试邀约已被企业撤回");
+    }
+
+    @Test
+    void withdraw_nonWithdrawableStatuses_throw40041() {
+        for (String state : List.of("WITHDRAWN", "DECLINED", "EXPIRED", "COMPLETED")) {
+            InterviewInvite invite = invite(state, OffsetDateTime.now().plusDays(1),
+                    OffsetDateTime.now().plusDays(3), false, false);
+            when(inviteRepository.findById(INVITE_ID)).thenReturn(Optional.of(invite));
+            when(companyClient.getCompanyId(HR_AUTH)).thenReturn(COMPANY_ID);
+            when(inviteRepository.findByIdForUpdate(INVITE_ID)).thenReturn(Optional.of(invite));
+
+            assertThatThrownBy(() -> service.withdraw(HR_UID, HR_AUTH, INVITE_ID))
+                    .as("status=%s", state)
+                    .isInstanceOfSatisfying(BizException.class,
+                            ex -> assertThat(ex.getCode()).isEqualTo(40041));
+        }
+        verify(inviteRepository, never()).updateStatus(anyLong(), anyString(), anyString());
+        verify(applicationRepository, never()).findByIdForUpdate(anyLong());
+        verifyNoInteractions(timelineRepository, eventPublisher);
+    }
+
+    @Test
+    void withdraw_interviewingApplication_throws40041() {
+        InterviewInvite confirmed = invite("CONFIRMED", OffsetDateTime.now().plusDays(1),
+                OffsetDateTime.now().plusDays(3), true, false);
+        when(inviteRepository.findById(INVITE_ID)).thenReturn(Optional.of(confirmed));
+        when(companyClient.getCompanyId(HR_AUTH)).thenReturn(COMPANY_ID);
+        when(lazyExpiryService.expireInviteIfDue(confirmed)).thenReturn(false);
+        when(inviteRepository.findByIdForUpdate(INVITE_ID)).thenReturn(Optional.of(confirmed));
+        when(applicationRepository.findByIdForUpdate(APP_ID))
+                .thenReturn(Optional.of(application("INTERVIEWING")));
+
+        assertThatThrownBy(() -> service.withdraw(HR_UID, HR_AUTH, INVITE_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40041));
+        verify(inviteRepository, never()).updateStatus(anyLong(), anyString(), anyString());
+        verify(applicationRepository, never()).updateStatus(anyLong(), anyString(), anyString());
+        verifyNoInteractions(timelineRepository, eventPublisher);
+    }
+
+    @Test
+    void withdraw_pendingPastConfirmDeadline_lazyExpiresThen40041() {
+        InterviewInvite pending = invite("PENDING", OffsetDateTime.now().minusMinutes(1),
+                OffsetDateTime.now().plusDays(3), false, false);
+        InterviewInvite expired = invite("EXPIRED", pending.confirmDeadline(), pending.answerDeadline(),
+                false, false);
+        when(inviteRepository.findById(INVITE_ID)).thenReturn(Optional.of(pending));
+        when(companyClient.getCompanyId(HR_AUTH)).thenReturn(COMPANY_ID);
+        when(lazyExpiryService.expireInviteIfDue(pending)).thenReturn(true);
+        when(inviteRepository.findByIdForUpdate(INVITE_ID)).thenReturn(Optional.of(expired));
+
+        assertThatThrownBy(() -> service.withdraw(HR_UID, HR_AUTH, INVITE_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40041));
+        verify(inviteRepository, never()).updateStatus(anyLong(), anyString(), anyString());
+        verifyNoInteractions(timelineRepository, eventPublisher);
+    }
+
+    @Test
+    void withdraw_otherCompany_throws20003() {
+        when(inviteRepository.findById(INVITE_ID)).thenReturn(Optional.of(pendingInvite()));
+        when(companyClient.getCompanyId(HR_AUTH)).thenReturn(999L);
+
+        assertThatThrownBy(() -> service.withdraw(HR_UID, HR_AUTH, INVITE_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20003));
+        verifyNoInteractions(lazyExpiryService, timelineRepository, eventPublisher);
+        verify(inviteRepository, never()).findByIdForUpdate(anyLong());
+    }
+
+    @Test
+    void withdraw_hrWithoutCompany_throws20003() {
+        when(inviteRepository.findById(INVITE_ID)).thenReturn(Optional.of(pendingInvite()));
+        when(companyClient.getCompanyId(HR_AUTH)).thenReturn(null);
+
+        assertThatThrownBy(() -> service.withdraw(HR_UID, HR_AUTH, INVITE_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20003));
+        verifyNoInteractions(lazyExpiryService, timelineRepository, eventPublisher);
+    }
+
+    @Test
+    void withdraw_missingInvite_throws40040() {
+        when(inviteRepository.findById(INVITE_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.withdraw(HR_UID, HR_AUTH, INVITE_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40040));
+        verifyNoInteractions(companyClient, lazyExpiryService, timelineRepository, eventPublisher);
     }
 
     // ------------------------------------------------------------------

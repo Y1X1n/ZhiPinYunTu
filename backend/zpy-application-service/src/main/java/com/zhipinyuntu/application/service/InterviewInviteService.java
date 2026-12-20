@@ -56,6 +56,8 @@ import java.util.Set;
  *   <li>详情（SEEKER 视角不含 report / 评分，D8；HR 视角含 seekerName / sessionProgress / report）；</li>
  *   <li>候选人确认（PENDING 守卫 40041；已过确认截止 → EXPIRED + 投递 INVITED→CHATTING + 40042；发 Kafka
  *       {@code zpy.interview.confirmed} + 通知 HR）；候选人拒绝（DECLINED + 投递 INVITED→CHATTING + 通知 HR）；</li>
+ *   <li>HR 撤回邀约（M6_CONTRACTS §1：本企业；仅 PENDING/CONFIRMED 且投递非 INTERVIEWING，否则 40041；置 WITHDRAWN +
+ *       投递 INVITED→CHATTING + timeline + 通知候选人 INVITE_WITHDRAWN）；</li>
  *   <li>内部接口：回写 questions（仅 CONFIRMED 生效）/ 回写 report（写 Mongo + report_ready + timeline + 通知双方，幂等）。</li>
  * </ul>
  *
@@ -77,6 +79,15 @@ public class InterviewInviteService {
     public static final String NOTIFY_INVITE_DECLINED = "INVITE_DECLINED";
     public static final String NOTIFY_INTERVIEW_REPORT = "INTERVIEW_REPORT";
     public static final String NOTIFY_INTERVIEW_DONE = "INTERVIEW_DONE";
+    /** M6_CONTRACTS §1：HR 撤回面试邀约通知候选人。 */
+    public static final String NOTIFY_INVITE_WITHDRAWN = "INVITE_WITHDRAWN";
+
+    /** HR 撤回邀约时间线备注（M6_CONTRACTS §1）。 */
+    public static final String REMARK_INVITE_WITHDRAWN = "HR 撤回面试邀约";
+
+    /** 可撤回的邀约状态（M6_CONTRACTS §1）。 */
+    private static final Set<String> WITHDRAWABLE_INVITE_STATUSES = Set.of(
+            ApplicationStatuses.INVITE_PENDING, ApplicationStatuses.INVITE_CONFIRMED);
 
     /** 全部合法邀约状态（列表 status 过滤校验）。 */
     private static final Set<String> ALL_INVITE_STATUSES = Set.of(
@@ -381,6 +392,60 @@ public class InterviewInviteService {
     }
 
     // ------------------------------------------------------------------
+    // HR 撤回邀约（M6_CONTRACTS §1）
+    // ------------------------------------------------------------------
+
+    /**
+     * HR 撤回面试邀约（本企业）：不存在 40040；非本企业 20003；仅 {@code PENDING / CONFIRMED} 且投递非
+     * {@code INTERVIEWING} 可撤回（其他情况含已 WITHDRAWN 再调一律 40041）；置 {@code WITHDRAWN}；
+     * 投递 {@code INVITED → CHATTING} + timeline(remark {@code HR 撤回面试邀约})；
+     * 通知候选人（{@code INVITE_WITHDRAWN}）。
+     */
+    public InviteHrView withdraw(long hrUid, String authorization, long id) {
+        InterviewInvite invite = inviteRepository.findById(id)
+                .orElseThrow(() -> new BizException(ApplicationErrorCode.INVITE_NOT_FOUND));
+        Long companyId = companyClient.getCompanyId(authorization);
+        if (companyId == null || invite.companyId() != companyId) {
+            throw new BizException(CommonErrorCode.FORBIDDEN);
+        }
+        // 已过截止时间的邀约先落库懒过期（随后状态守卫按 40041 拒绝撤回）
+        lazyExpiryService.expireInviteIfDue(invite);
+        WithdrawOutcome outcome = transactionTemplate.execute(status -> {
+            InterviewInvite locked = inviteRepository.findByIdForUpdate(id)
+                    .orElseThrow(() -> new BizException(ApplicationErrorCode.INVITE_NOT_FOUND));
+            if (!WITHDRAWABLE_INVITE_STATUSES.contains(locked.status())) {
+                log.warn("邀约非 PENDING/CONFIRMED 不可撤回 inviteId={} status={}", id, locked.status());
+                throw new BizException(ApplicationErrorCode.INVITE_STATE_INVALID);
+            }
+            Application app = applicationRepository.findByIdForUpdate(locked.applicationId()).orElse(null);
+            if (app != null && ApplicationStatuses.INTERVIEWING.equals(app.status())) {
+                log.warn("投递已进入面试中，不可撤回邀约 inviteId={} applicationId={}", id, app.id());
+                throw new BizException(ApplicationErrorCode.INVITE_STATE_INVALID);
+            }
+            int rows = inviteRepository.updateStatus(id, locked.status(), ApplicationStatuses.INVITE_WITHDRAWN);
+            if (rows == 0) {
+                throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT);
+            }
+            if (app != null && ApplicationStatuses.INVITED.equals(app.status())) {
+                if (applicationRepository.updateStatus(app.id(), ApplicationStatuses.INVITED,
+                        ApplicationStatuses.CHATTING) > 0) {
+                    timelineRepository.insert(app.id(), ApplicationStatuses.INVITED,
+                            ApplicationStatuses.CHATTING, ApplicationStatuses.OPERATOR_HR, hrUid,
+                            REMARK_INVITE_WITHDRAWN);
+                }
+            }
+            return new WithdrawOutcome(locked, app);
+        });
+        InterviewInvite withdrawn = inviteRepository.findById(id).orElse(invite);
+        Application app = applicationRepository.findById(withdrawn.applicationId()).orElse(outcome.app());
+        String jobTitle = safeTitle(app);
+        notifyQuietly(withdrawn.seekerUserId(), NOTIFY_INVITE_WITHDRAWN, "面试邀约已撤回",
+                "《" + jobTitle + "》的面试邀约已被企业撤回");
+        InterviewSession session = sessionRepository.findByInviteId(withdrawn.id()).orElse(null);
+        return toHrView(withdrawn, app, session);
+    }
+
+    // ------------------------------------------------------------------
     // 内部接口（hub-service 调用）
     // ------------------------------------------------------------------
 
@@ -661,5 +726,8 @@ public class InterviewInviteService {
     }
 
     private record ReportOutcome(InterviewInvite invite, boolean first) {
+    }
+
+    private record WithdrawOutcome(InterviewInvite invite, Application app) {
     }
 }

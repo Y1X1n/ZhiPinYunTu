@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import type { FormInstance, FormRules } from 'element-plus';
 import {
   createInterviewInvite,
@@ -9,6 +9,7 @@ import {
   fetchApplicationDetail,
   rejectApplication,
   startConversation,
+  withdrawInterviewInvite,
 } from '../api';
 import type {
   ApplicationDetail,
@@ -42,7 +43,8 @@ import { formatDateTime, getErrorMessage, localDateTimeToIso, trimOrNull } from 
  *   以及 M2 新增字段 conversationId / latestInvite / offer；字段缺失按 null 兼容）；
  * - 发起沟通 / 进入沟通：POST /api/application/applications/{id}/conversation → /messages?conversationId={id}；
  * - 邀请面试：POST /api/application/applications/{id}/interview-invites（note / focus / confirmDeadline / answerDeadline）；
- * - 最新邀约状态卡片（状态标签、note/focus、截止时间、题目/报告就绪、查看面试报告）；
+ * - 最新邀约状态卡片（状态标签、note/focus、截止时间、题目/报告就绪、查看面试报告、
+ *   PENDING/CONFIRMED 且投递未进入面试中时展示「撤回邀约」→ POST /api/application/interview-invites/{id}/withdraw）；
  * - 发放 Offer：POST /api/application/applications/{id}/offer（两阶段状态 INTERVIEW_DONE 或重新发放）；
  * - Offer 摘要卡片（position / status / validUntil；ACCEPTED 时展示入职结案）；
  * - 标记不合适：POST /api/application/applications/{id}/reject {remark}（M2 允许状态已扩展）。
@@ -63,6 +65,9 @@ const REINVITE_TRIGGER_INVITE_STATUSES: readonly InviteStatus[] = [
   'EXPIRED',
   'WITHDRAWN',
 ];
+
+/** 最新邀约为这些状态时，HR 可撤回邀约（M6_CONTRACTS §1） */
+const WITHDRAWABLE_INVITE_STATUSES: readonly InviteStatus[] = ['PENDING', 'CONFIRMED'];
 
 /** 允许 HR 标记不合适的投递状态（M2_CONTRACTS §1.5 扩展） */
 const REJECTABLE_STATUSES: readonly ApplicationStatus[] = [
@@ -111,6 +116,9 @@ const inviteFocus = ref('');
 /** 本地时间输入值 `YYYY-MM-DD HH:mm:ss`（el-date-picker value-format），留空使用后端默认 */
 const inviteConfirmDeadline = ref<string | null>(null);
 const inviteAnswerDeadline = ref<string | null>(null);
+
+/** 撤回邀约进行中 */
+const withdrawingInvite = ref(false);
 
 /* ------------------------------ 发放 Offer ------------------------------ */
 interface OfferFormState {
@@ -229,6 +237,18 @@ const canInvite = computed(() => {
     return invite !== null && REINVITE_TRIGGER_INVITE_STATUSES.includes(invite.status);
   }
   return false;
+});
+
+/** 撤回邀约：最新邀约为 PENDING / CONFIRMED 且投递未进入面试中（INTERVIEWING 后端拒绝 40041） */
+const canWithdrawInvite = computed(() => {
+  const invite = latestInvite.value;
+  if (!invite) {
+    return false;
+  }
+  if (!WITHDRAWABLE_INVITE_STATUSES.includes(invite.status)) {
+    return false;
+  }
+  return status.value !== 'INTERVIEWING';
 });
 
 /** 发放 / 重新发放 Offer：INTERVIEW_DONE 或 OFFER_EXPIRED / DECLINED */
@@ -379,6 +399,37 @@ async function submitInvite(): Promise<void> {
     ElMessage.error(getErrorMessage(err));
   } finally {
     inviteSubmitting.value = false;
+  }
+}
+
+async function onWithdrawInvite(): Promise<void> {
+  const invite = latestInvite.value;
+  if (!invite || !canWithdrawInvite.value || withdrawingInvite.value) {
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      '撤回后候选人将收到邀约撤回通知，投递将退回「沟通中」，您可以重新发起邀约。确认撤回该面试邀约吗？',
+      '撤回邀约',
+      {
+        type: 'warning',
+        confirmButtonText: '确认撤回',
+        cancelButtonText: '取消',
+      },
+    );
+  } catch {
+    // 用户取消
+    return;
+  }
+  withdrawingInvite.value = true;
+  try {
+    await withdrawInterviewInvite(invite.id);
+    ElMessage.success('面试邀约已撤回');
+    await loadDetail();
+  } catch (err) {
+    ElMessage.error(getErrorMessage(err));
+  } finally {
+    withdrawingInvite.value = false;
   }
 }
 
@@ -593,8 +644,20 @@ function goBack(): void {
             </el-tag>
           </el-descriptions-item>
         </el-descriptions>
-        <div v-if="latestInvite.reportReady" class="card-footer-actions">
-          <el-button type="primary" @click="goReport(latestInvite.id)">查看面试报告</el-button>
+        <div v-if="latestInvite.reportReady || canWithdrawInvite" class="card-footer-actions">
+          <el-button
+            v-if="canWithdrawInvite"
+            type="danger"
+            plain
+            :loading="withdrawingInvite"
+            :disabled="withdrawingInvite"
+            @click="onWithdrawInvite"
+          >
+            撤回邀约
+          </el-button>
+          <el-button v-if="latestInvite.reportReady" type="primary" @click="goReport(latestInvite.id)">
+            查看面试报告
+          </el-button>
         </div>
       </el-card>
 
@@ -958,7 +1021,12 @@ function goBack(): void {
 .card-footer-actions {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
   margin-top: 12px;
+}
+
+.card-footer-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .offer-done-alert {
