@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.zhipinyuntu</groupId>
+        <artifactId>zpy-backend</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>zpy-gateway</artifactId>
+    <packaging>jar</packaging>
+    <name>zpy-gateway</name>
+    <description>API 网关（Spring Cloud Gateway · WebFlux）：路由、JWT 校验、限流、CORS</description>
+
+    <dependencies>
+        <!-- 公共库（webmvc 相关自动装配在 WebFlux 应用中不会生效） -->
+        <dependency>
+            <groupId>com.zhipinyuntu</groupId>
+            <artifactId>zpy-common</artifactId>
+        </dependency>
+        <!-- Spring Cloud Gateway（WebFlux 版，版本由 spring-cloud-dependencies 2025.0.3 管理：4.3.5） -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-gateway-server-webflux</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.zhipinyuntu</groupId>
+        <artifactId>zpy-backend</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>zpy-common</artifactId>
+    <packaging>jar</packaging>
+    <name>zpy-common</name>
+    <description>公共基础库：统一响应 Result、错误码、BizException、全局异常处理、traceId</description>
+
+    <dependencies>
+        <!-- 仅用于编译（@RestControllerAdvice、OncePerRequestFilter 等）。
+             optional=true：不向调用方传递任何 web / servlet 依赖，网关（WebFlux）可安全引用本模块。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <!-- 自动装配注解（@AutoConfiguration 等），由各 Spring Boot 应用自身提供 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+            <optional>true</optional>
+        </dependency>
+    </dependencies>
+</project>

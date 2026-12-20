@@ -72,7 +72,7 @@ ZhiPinYunTu/
 ├─ backend/                     Maven 多模块，groupId: com.zhipinyuntu
 │  ├─ pom.xml                   父 POM（统一版本）
 │  ├─ zpy-common/               统一 Result、ErrorCode、BizException、GlobalExceptionHandler
-│  ├─ zpy-gateway/              Spring Cloud Gateway        :8080
+│  ├─ zpy-gateway/              Spring Cloud Gateway        :18080
 │  ├─ zpy-user-service/         用户服务                    :8101
 │  ├─ zpy-company-service/      企业服务                    :8102
 │  ├─ zpy-job-service/          职位服务                    :8103
@@ -99,11 +99,12 @@ ZhiPinYunTu/
 | 类别 | 端口 |
 | --- | --- |
 | 中间件 | PostgreSQL 5432 · Redis 6379 · MongoDB 27017 · Elasticsearch 9200 · MinIO 9000（控制台 9001）· Milvus 19530（指标 9091）· Neo4j 7474（浏览器）/ 7687（Bolt）· Kafka 9092 · Nacos 8848（控制台）/ 9848 |
-| 后端 | Gateway 8080 · 用户 8101 · 企业 8102 · 职位 8103 · 简历 8104 · 投递 8105 · 招聘会 8106 · 通知 8107 · 数据 8108 · 中枢 8109 |
+| 后端 | Gateway 18080 · 用户 8101 · 企业 8102 · 职位 8103 · 简历 8104 · 投递 8105 · 招聘会 8106 · 通知 8107 · 数据 8108 · 中枢 8109 |
 | AI 服务 | 8200 |
-| 前端 dev | 5173（hr-web）· 5174（h5-web）· 5175（admin-web）；`/api` 代理到 8080 |
+| 前端 dev | 5173（hr-web）· 5174（h5-web）· 5175（admin-web）；`/api` 代理到 18080 |
 
-> 端口被占用时先查明占用进程，禁止直接改默认端口；必须改时同步更新本表与 README。
+> 网关默认端口定为 18080（非 8080）：本机 8080 常被 Steam webhelper 占用；可用 `SERVER_PORT` 覆盖。
+> 端口被占用时先查明占用进程，禁止擅自改默认端口；必须改时同步更新本表与 README。
 
 ---
 
@@ -189,7 +190,7 @@ ZhiPinYunTu/
 
 ### 4.6 网关与服务通信
 
-- 所有外部流量经网关（8080），业务服务端口不对外暴露（本地仅绑定 loopback / 内网）。
+- 所有外部流量经网关（18080），业务服务端口不对外暴露（本地仅绑定 loopback / 内网）。
 - 网关职责：路由、JWT 校验、限流（Redis RequestRateLimiter 或 Sentinel）、熔断、CORS 统一配置；下游二次鉴权。
 - 服务间同步：OpenFeign（显式超时 + fallback）或 RestClient + LoadBalancer；**禁止硬编码 URL**，用 Nacos 注册名 `zpy-<domain>-service`。
 - 异步：核心事件发 Kafka（见 §6.3）；**禁止同步串联多个 AI 调用**；交互式调用直连 AI 服务且必须有超时。
@@ -283,7 +284,7 @@ ai-service/app/
 
 - 单仓：`frontend/`（pnpm workspace）；app 只从 `@zpy/shared` 取请求封装与公共类型，不跨 app 互相 import。
 - 代码：Vue3 `<script setup lang="ts">` + Composition API；`tsconfig` 开 `strict`；组件文件 PascalCase；页面放 `src/views/`，通用组件 `src/components/`；状态用 Pinia；路由表与 PRD 第 8 章一一对应（路由路径不得改，要改先改 PRD）。
-- 请求：统一走 `@zpy/shared/request`（baseURL `/api`；自动注入 token；统一处理错误码与 401 跳登录）；开发代理 `/api` → `http://localhost:8080`（网关）。
+- 请求：统一走 `@zpy/shared/request`（baseURL `/api`；自动注入 token；统一处理错误码与 401 跳登录）；开发代理 `/api` → `http://localhost:18080`（网关）。
 - UI：PC 端 Element Plus、H5 端 Vant；H5 按 375px 设计，兼容 iOS Safari / Android Chrome / 微信内置浏览器；文案仅中文（D16）。
 - 禁止：把写死假数据/假成功带进可验收页面（占位页明确「建设中」+ 需求编号）；伪造登录；提交 `node_modules/`、`dist/`；`vite.config` 开 `server.open`（**不得自动弹出浏览器窗口**）。
 - 验收：`pnpm -r build` 必须通过（类型错误零容忍）；关键流程以真实联调后的 E2E 为准（PRD 12.1）。

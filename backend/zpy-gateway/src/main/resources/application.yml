@@ -1,0 +1,63 @@
+server:
+  # 默认 18080：本机 8080 常被 Steam webhelper 等占用（见 docs/DEV_STANDARDS.md §2.1）；可用 SERVER_PORT 覆盖
+  port: ${SERVER_PORT:18080}
+
+spring:
+  application:
+    name: zpy-gateway
+  cloud:
+    gateway:
+      server:
+        webflux:
+          # M0 占位：以下为路由示例，暂未启用（取消注释即可生效）。
+          # 说明：
+          #   - lb://<service-name> 使用服务发现（Nacos）按注册名负载均衡，禁止硬编码下游 URL；
+          #   - 服务注册名与各服务 spring.application.name 一致：zpy-<domain>-service；
+          #   - 完整路由、JWT 校验过滤器、限流（Redis RequestRateLimiter）、CORS 在后续里程碑接入。
+          #
+          # routes:
+          #   - id: zpy-user-service
+          #     uri: lb://zpy-user-service
+          #     predicates:
+          #       - Path=/api/user/**
+          #   - id: zpy-company-service
+          #     uri: lb://zpy-company-service
+          #     predicates:
+          #       - Path=/api/company/**
+          #   - id: zpy-job-service
+          #     uri: lb://zpy-job-service
+          #     predicates:
+          #       - Path=/api/job/**
+          #   - id: zpy-resume-service
+          #     uri: lb://zpy-resume-service
+          #     predicates:
+          #       - Path=/api/resume/**
+          #   - id: zpy-application-service
+          #     uri: lb://zpy-application-service
+          #     predicates:
+          #       - Path=/api/application/**
+          #   - id: zpy-fair-service
+          #     uri: lb://zpy-fair-service
+          #     predicates:
+          #       - Path=/api/fair/**
+          #   - id: zpy-notify-service
+          #     uri: lb://zpy-notify-service
+          #     predicates:
+          #       - Path=/api/notify/**
+          #   - id: zpy-analytics-service
+          #     uri: lb://zpy-analytics-service
+          #     predicates:
+          #       - Path=/api/analytics/**
+          #   - id: zpy-hub-service
+          #     uri: lb://zpy-hub-service
+          #     predicates:
+          #       - Path=/api/hub/**
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never

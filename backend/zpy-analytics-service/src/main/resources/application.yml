@@ -1,0 +1,34 @@
+server:
+  port: 8108
+
+spring:
+  application:
+    name: zpy-analytics-service
+  cloud:
+    nacos:
+      discovery:
+        # 本地默认关闭服务注册；启动 Nacos 后可用环境变量 NACOS_ENABLED=true 开启
+        enabled: "${NACOS_ENABLED:false}"
+        server-addr: "${NACOS_ADDR:127.0.0.1:8848}"
+        namespace: "${NACOS_NAMESPACE:}"
+        group: "${NACOS_GROUP:DEFAULT_GROUP}"
+  # M0 占位：后续引入对应依赖后启用（当前不引 jdbc / redis / kafka 客户端，禁止提前引入未使用依赖）
+  # datasource:
+  #   url: jdbc:postgresql://127.0.0.1:5432/zpy_analytics
+  #   username: ${POSTGRES_USER}
+  #   password: ${POSTGRES_PASSWORD}
+  # data:
+  #   redis:
+  #     host: 127.0.0.1
+  #     port: 6379
+  # kafka:
+  #   bootstrap-servers: 127.0.0.1:9092
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
