@@ -6,8 +6,9 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # ai-service/ 目录（app/core/config.py → parents[2]），保证从任意工作目录启动都能定位 .env
@@ -47,15 +48,27 @@ class Settings(BaseSettings):
         validation_alias="DEEPSEEK_CHAT_MODEL",
         description="对话 / 结构化输出模型",
     )
+    deepseek_asr_base_url: str = Field(
+        default="",
+        validation_alias="DEEPSEEK_ASR_BASE_URL",
+        description="ASR 接口根地址（OpenAI 兼容 /audio/transcriptions；PRD D20：默认空表示未配置，降级为文字作答）",
+    )
     deepseek_asr_model: str = Field(
         default="",
         validation_alias="DEEPSEEK_ASR_MODEL",
-        description="ASR 模型名（待定，PRD D1）",
+        description="ASR 模型名（待定，PRD D1）；与 DEEPSEEK_ASR_BASE_URL 任一为空即视为未配置",
     )
     deepseek_tts_model: str = Field(
         default="",
         validation_alias="DEEPSEEK_TTS_MODEL",
         description="TTS 模型名（待定，PRD D1）",
+    )
+
+    # ---- AI 面试（M2）----
+    interview_question_count: int = Field(
+        default=5,
+        validation_alias="INTERVIEW_QUESTION_COUNT",
+        description="AI 面试默认出题数量（3-8，默认 5；越界自动钳制，非法值回退默认）",
     )
 
     # ---- Neo4j（技能图谱，PRD D17）----
@@ -75,12 +88,31 @@ class Settings(BaseSettings):
         description="Neo4j 密码",
     )
 
+    @field_validator("interview_question_count", mode="before")
+    @classmethod
+    def _coerce_question_count(cls, value: Any) -> int:
+        """题量容错：非法值回退默认 5，越界钳制到 3-8。"""
+        try:
+            count = int(str(value).strip())
+        except (TypeError, ValueError):
+            return 5
+        return max(3, min(8, count))
+
     # ---- 派生属性 ----
 
     @property
     def llm_configured(self) -> bool:
         """DEEPSEEK_API_KEY 是否已配置（非空即视为已配置；不发起任何外部请求）。"""
         return bool(self.deepseek_api_key.strip())
+
+    @property
+    def asr_configured(self) -> bool:
+        """ASR 是否已配置：DEEPSEEK_ASR_BASE_URL 与 DEEPSEEK_ASR_MODEL 均非空（且 LLM Key 已配置）。"""
+        return bool(
+            self.deepseek_asr_base_url.strip()
+            and self.deepseek_asr_model.strip()
+            and self.deepseek_api_key.strip()
+        )
 
     @property
     def is_dev(self) -> bool:

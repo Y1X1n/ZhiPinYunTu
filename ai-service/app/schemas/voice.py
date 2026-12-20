@@ -1,34 +1,27 @@
-"""语音能力（AI-VOC）请求模型占位：ASR 语音识别与 TTS 语音合成。
+"""语音能力（AI-VOC）请求 / 响应模型：ASR 语音识别与 TTS 语音合成。
 
-两者均调用 DeepSeek 全家桶工具 API 的工具能力，不自建语音模型（PRD D1）。
-对外部工具调用的统一封装（密钥配置、超时重试、限流与用量统计、失败降级）属 AI-VOC-03，
-M2 在 ``app/services/tools.py`` 接入，不单独暴露 HTTP 接口。
+- AI-VOC-01 语音识别（ASR）：multipart ``file`` → ``{text}``（真实实现见 ``app/services/asr.py``）；
+  上游为可配置的 OpenAI 兼容 ``/audio/transcriptions`` 接口（PRD D20：DeepSeek 官方暂无 ASR，
+  未配置时返回 HTTP 503 ``ASR_NOT_CONFIGURED``，由调用方降级为文字作答）。
+- AI-VOC-02 语音合成（TTS）：P1 延后，保持 HTTP 501 占位。
 """
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from app.schemas.common import ApiRequest
 
 
-class VoiceAsrRequest(ApiRequest):
-    """AI-VOC-01 语音识别（ASR）输入占位（M2 定稿）。
+class VoiceAsrResponse(BaseModel):
+    """AI-VOC-01 语音识别响应：``{text}``（转写文本）。"""
 
-    输入（预期）：候选人语音作答音频引用（对象存储 key / 签名 URL）与面试会话、题目 id。
-    输出（M2 实现）：转写文本、置信度、耗时；超时或失败重试后仍失败时提示改用文字作答，
-    不中断面试（NFR-09）。
-    """
-
-    interviewId: str | None = Field(default=None, description="面试会话 id")
-    questionId: str | None = Field(default=None, description="题目 id")
-    audioKey: str | None = Field(default=None, description="对象存储中的音频 key")
-    audioUrl: str | None = Field(default=None, description="音频访问地址（签名 URL）")
+    text: str = Field(description="转写文本（ASR 上游返回的 text 字段）")
 
 
 class VoiceTtsRequest(ApiRequest):
-    """AI-VOC-02 语音合成（TTS）输入占位（M2 定稿，P1）。
+    """AI-VOC-02 语音合成（TTS）输入占位（P1 延后，返回 501）。
 
     输入（预期）：AI 面试题目 / 追问文本。
-    输出（M2 实现）：语音音频引用（URL 或音频数据）与格式信息；开关式播报由调用方控制。
+    输出（M2 实现，P1）：语音音频引用（URL 或音频数据）与格式信息；开关式播报由调用方控制。
     """
 
     interviewId: str | None = Field(default=None, description="面试会话 id")

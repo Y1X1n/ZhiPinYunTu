@@ -1,84 +1,97 @@
-"""AI 面试助手路由（AI-INT）：出题、追问、作答评分与评估报告。"""
+"""AI 面试助手路由（AI-INT）：出题、追问、作答评分与评估报告（M2 真实调用 DeepSeek）。"""
 
-from fastapi import APIRouter, status
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter
 
-from app.core.errors import not_implemented
-from app.schemas.common import NotImplementedResponse
+from app.schemas.common import DEFAULT_ERROR_RESPONSES
 from app.schemas.interview import (
     InterviewFollowupRequest,
+    InterviewFollowupResponse,
     InterviewQuestionsRequest,
+    InterviewQuestionsResponse,
     InterviewReportRequest,
+    InterviewReportResponse,
     InterviewScoreRequest,
+    InterviewScoreResponse,
 )
+from app.services import interview as interview_service
 
 router = APIRouter(prefix="/api/ai/interview", tags=["AI 面试助手 AI-INT"])
 
 
 @router.post(
     "/questions",
-    status_code=status.HTTP_501_NOT_IMPLEMENTED,
-    response_model=NotImplementedResponse,
+    response_model=InterviewQuestionsResponse,
+    response_model_exclude_none=True,
+    responses=DEFAULT_ERROR_RESPONSES,
     summary="面试出题（AI-INT-01）",
-    response_description="M0 骨架占位：能力待实现（HTTP 501）",
 )
-async def generate_questions(payload: InterviewQuestionsRequest | None = None) -> JSONResponse:
-    """AI-INT-01 面试助手（面试出题）。
+async def generate_questions(payload: InterviewQuestionsRequest) -> InterviewQuestionsResponse:
+    """AI-INT-01 面试出题（真实调用 DeepSeek）。
 
-    输入（见 InterviewQuestionsRequest）：岗位画像 + 简历 + 考察重点；题量默认 5 题、可配置。
-    输出（M2 实现）：面试题序列（题干、考察维度、难度分布），结构化 JSON。
-    当前 M0 骨架未实现，固定返回 HTTP 501（不返回编造的题目）。
+    输入：``{job:{title, description?, profile?, city?, category?, experience?, education?},
+    resume: object, focus?: string}``。
+
+    输出：``{questions:[{index, text, dimension, difficulty?}]}``；题量 N 取 env
+    ``INTERVIEW_QUESTION_COUNT``（3-8，默认 5）；``dimension ∈ {专业能力, 经验匹配, 沟通表达, 逻辑思维}``
+    且每维度至少 1 题（N=3 时至少覆盖 3 个不同维度）；index 由服务端按顺序重排为 0..N-1；
+    题目结合岗位画像与简历真实经历，不编造简历没有的经历，不询问性别 / 婚育 / 民族 / 宗教 / 健康等
+    无关敏感信息。提示词版本 ``AI-INT-01:v1``。
     """
-    return not_implemented(requirement="AI-INT-01", message="M2 待实现")
+    return await interview_service.generate_questions(payload)
 
 
 @router.post(
     "/followup",
-    status_code=status.HTTP_501_NOT_IMPLEMENTED,
-    response_model=NotImplementedResponse,
-    summary="面试追问（AI-INT-02）",
-    response_description="M0 骨架占位：能力待实现（HTTP 501）",
+    response_model=InterviewFollowupResponse,
+    response_model_exclude_none=True,
+    responses=DEFAULT_ERROR_RESPONSES,
+    summary="面试追问决策（AI-INT-02）",
 )
-async def decide_followup(payload: InterviewFollowupRequest | None = None) -> JSONResponse:
-    """AI-INT-02 面试助手（追问）。
+async def decide_followup(payload: InterviewFollowupRequest) -> InterviewFollowupResponse:
+    """AI-INT-02 面试追问决策（真实调用 DeepSeek）。
 
-    输入（见 InterviewFollowupRequest）：当前题目 + 候选人作答 + 历史问答；
-    每题追问次数上限可配置（默认 1–2 次）。
-    输出（M2 实现）：决定追问或进入下一题（含追问内容）。
-    当前 M0 骨架未实现，固定返回 HTTP 501（不返回编造的追问）。
+    输入：``{question, answer, jobTitle?, history?:[{question, answer}]}``。
+
+    输出：``{action:"FOLLOW_UP"|"NEXT", followupQuestion?, reason?}``；回答空泛 / 回避 / 有可疑细节
+    时 FOLLOW_UP 并提出 1 个针对性追问（followupQuestion 必填非空，校验失败重试），回答充分时 NEXT。
+    提示词版本 ``AI-INT-02:v1``。
     """
-    return not_implemented(requirement="AI-INT-02", message="M2 待实现")
+    return await interview_service.decide_followup(payload)
 
 
 @router.post(
     "/score",
-    status_code=status.HTTP_501_NOT_IMPLEMENTED,
-    response_model=NotImplementedResponse,
+    response_model=InterviewScoreResponse,
+    responses=DEFAULT_ERROR_RESPONSES,
     summary="作答评分（AI-INT-03）",
-    response_description="M0 骨架占位：能力待实现（HTTP 501）",
 )
-async def score_answer(payload: InterviewScoreRequest | None = None) -> JSONResponse:
-    """AI-INT-03 面试助手（作答评分）。
+async def score_answer(payload: InterviewScoreRequest) -> InterviewScoreResponse:
+    """AI-INT-03 面试作答评分（真实调用 DeepSeek）。
 
-    输入（见 InterviewScoreRequest）：题目 + 候选人作答。
-    输出（M2 实现）：维度分、要点覆盖情况、评语，结构化 JSON。
-    当前 M0 骨架未实现，固定返回 HTTP 501（不返回编造的评分）。
+    输入：``{question:{index, text, dimension}, answer, followupQuestion?, followupAnswer?}``。
+
+    输出：``{dimension, score, coveredPoints, comment}``；``dimension`` 默认回填 ``question.dimension``；
+    ``score`` 为 0-100 整数（四舍五入并钳制）；未作答（主回答与追问回答均为空）时确定性返回 0 分。
+    提示词版本 ``AI-INT-03:v1``。
     """
-    return not_implemented(requirement="AI-INT-03", message="M2 待实现")
+    return await interview_service.score_answer(payload)
 
 
 @router.post(
     "/report",
-    status_code=status.HTTP_501_NOT_IMPLEMENTED,
-    response_model=NotImplementedResponse,
+    response_model=InterviewReportResponse,
+    responses=DEFAULT_ERROR_RESPONSES,
     summary="面试评估报告（AI-INT-04）",
-    response_description="M0 骨架占位：能力待实现（HTTP 501）",
 )
-async def generate_report(payload: InterviewReportRequest | None = None) -> JSONResponse:
-    """AI-INT-04 面试助手（评估报告）。
+async def generate_report(payload: InterviewReportRequest) -> InterviewReportResponse:
+    """AI-INT-04 面试评估报告（真实调用 DeepSeek + Python 确定性汇总分）。
 
-    输入（见 InterviewReportRequest）：面试会话 id、逐题评分与完整问答记录。
-    输出（M2 实现）：综合评分、维度评分、优势 / 风险、录用建议与完整问答记录。
-    当前 M0 骨架未实现，固定返回 HTTP 501（不返回编造的报告）。
+    输入：``{jobTitle, candidateName?, items:[{index, question, dimension, answer, followupQuestion?,
+    followupAnswer?, score:{dimension, score, comment}}]}``（items 至少 1 条）。
+
+    输出：``{overallScore, dimensionScores:[{dimension, score}], strengths, risks, suggestion, summary}``；
+    **overallScore（各题得分平均四舍五入）与 dimensionScores（按维度平均四舍五入）由 Python 计算**；
+    strengths / risks / suggestion（HIRE / CONSIDER / NO_HIRE）/ summary 由 LLM 生成，枚举校验失败重试。
+    提示词版本 ``AI-INT-04:v1``。
     """
-    return not_implemented(requirement="AI-INT-04", message="M2 待实现")
+    return await interview_service.generate_report(payload)

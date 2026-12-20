@@ -1,4 +1,4 @@
-"""智聘云图 AI 服务入口（FastAPI · M1）。
+"""智聘云图 AI 服务入口（FastAPI · M2）。
 
 职责（DEV_STANDARDS §5.1 / §5.2）：
 - 装配 FastAPI 应用，仅本地开发环境（APP_ENV=dev）开启前端 localhost CORS；
@@ -8,8 +8,10 @@
 - 提供 ``GET /healthz`` 健康检查（返回服务状态与 LLM Key 是否已配置，不触发任何外部调用）。
 
 M1 已实现（真实调用 DeepSeek）：AI-PRS-01 简历解析、AI-PRS-02 简历诊断、AI-MTC-02 匹配评估、
-AI-JOB-01 职位描述与画像生成、AI-CRC-01 内容合规识别；其余接口保持 HTTP 501 占位
-``{"code":"NOT_IMPLEMENTED","message":"...","requirement":"..."}``，绝不返回编造结果。
+AI-JOB-01 职位描述与画像生成、AI-CRC-01 内容合规识别；
+M2 已实现（真实调用 DeepSeek）：AI-INT-01 面试出题、AI-INT-02 追问决策、AI-INT-03 作答评分、
+AI-INT-04 评估报告；AI-VOC-01 语音识别为可配置 ASR 适配层（未配置返回 503 降级为文字作答）；
+其余接口保持 HTTP 501 占位 ``{"code":"NOT_IMPLEMENTED","message":"...","requirement":"..."}``。
 """
 
 from fastapi import FastAPI
@@ -28,7 +30,7 @@ from app.core.errors import (
 from app.core.logging import setup_logging
 from app.routers import analysis, compliance, interview, job, kg, matching, qa, resume, voice
 
-API_VERSION = "0.2.0"
+API_VERSION = "0.3.0"
 
 # 本地前端 dev 端口（DEV_STANDARDS §2.1）：hr-web 5173 / h5-web 5174 / admin-web 5175
 DEV_CORS_ORIGINS = [
@@ -52,8 +54,9 @@ def create_app() -> FastAPI:
         title="智聘云图 AI 服务",
         version=API_VERSION,
         description=(
-            "AI 驱动智能招聘平台「智聘云图」的 AI 服务（M1）：已实现简历解析 / 诊断、匹配评估、"
-            "职位描述与画像生成、内容合规识别（真实调用 DeepSeek）；其余能力保持 HTTP 501 占位，不返回编造结果。"
+            "AI 驱动智能招聘平台「智聘云图」的 AI 服务（M2）：M1 已实现简历解析 / 诊断、匹配评估、"
+            "职位描述与画像生成、内容合规识别；M2 已实现 AI 面试出题 / 追问 / 评分 / 评估报告与可配置 "
+            "ASR 适配层（真实调用 DeepSeek）；其余能力保持 HTTP 501 占位，不返回编造结果。"
         ),
     )
 

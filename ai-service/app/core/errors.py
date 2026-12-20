@@ -7,6 +7,8 @@
 - HTTP 502 ``AI_UPSTREAM_ERROR``：模型上游调用失败（连接失败 / 5xx / 限流 / 鉴权失败等）；
 - HTTP 502 ``AI_INVALID_OUTPUT``：模型结构化输出校验失败（已重试一次仍不合法）；
 - HTTP 503 ``AI_NOT_CONFIGURED``：未配置 DEEPSEEK_API_KEY；
+- HTTP 503 ``ASR_NOT_CONFIGURED``：未配置 ASR（DEEPSEEK_ASR_BASE_URL / DEEPSEEK_ASR_MODEL），请改用文字作答（AI-VOC-01）；
+- HTTP 502 / 504 ``ASR_FAILED``：语音识别上游失败 / 超时，可改用文字作答（AI-VOC-01）；
 - HTTP 422 ``RESUME_PARSE_FAILED``：简历附件解析失败（旧版 .doc / 损坏 / 无文本 / 非简历内容，对应 41004）；
 - HTTP 422 ``VALIDATION_ERROR``：请求参数校验失败；
 - HTTP 500 ``INTERNAL_ERROR``：未预期的服务内部错误（堆栈只进日志不进响应）。

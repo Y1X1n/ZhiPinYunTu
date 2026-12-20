@@ -3,15 +3,20 @@
 智聘云图（AI 驱动智能招聘平台）的 Python · FastAPI AI 服务（端口 **8200**），承接 PRD 7.5「AI 服务层」全部能力：
 简历解析、职位匹配（向量检索 / 匹配评估 / 推荐）、知识图谱、AI 面试助手、语音 ASR/TTS、智能问答、招聘分析、内容合规识别。
 
-> **当前状态：M1（v0.2.0）—— 6 个 P0 能力已真实接入 DeepSeek**
+> **当前状态：M2（v0.3.0）—— M1 六个 P0 能力 + M2 面试能力（AI-INT-01~04）+ ASR 适配层（AI-VOC-01）已真实接入**
 > - **M1 已实现（真实调用 DeepSeek，结构化 JSON + pydantic 校验）**：
 >   `POST /api/ai/job/generate`（AI-JOB-01）、`POST /api/ai/compliance/check`（AI-CRC-01）、
 >   `POST /api/ai/matching/evaluate`（AI-MTC-02）、`POST /api/ai/resume/diagnose`（AI-PRS-02）、
 >   `POST /api/ai/resume/parse`（AI-PRS-01）；
-> - 其余接口（AI-MTC-01/03、AI-KG-01/02、AI-INT-01~04、AI-VOC-01/02、AI-QA-01、AI-ANL-01）保持
+> - **M2 已实现**：`POST /api/ai/interview/questions`（AI-INT-01）、`POST /api/ai/interview/followup`（AI-INT-02）、
+>   `POST /api/ai/interview/score`（AI-INT-03）、`POST /api/ai/interview/report`（AI-INT-04，真实调用 DeepSeek，
+>   报告综合分 / 维度分由服务端确定性计算）；`POST /api/ai/voice/asr`（AI-VOC-01，可配置的 OpenAI 兼容
+>   ASR 适配层：未配置 `DEEPSEEK_ASR_BASE_URL` / `DEEPSEEK_ASR_MODEL` 时返回 HTTP 503 `ASR_NOT_CONFIGURED`，
+>   调用方降级为文字作答，PRD D20）；
+> - 其余接口（AI-MTC-01/03、AI-KG-01/02、AI-VOC-02、AI-QA-01、AI-ANL-01）保持
 >   **HTTP 501 占位**：`{"code":"NOT_IMPLEMENTED","message":"<里程碑> 待实现","requirement":"<需求编号>"}`，
 >   绝不返回编造的解析 / 评分 / 推荐结果；
-> - 已具备：配置加载（`DEEPSEEK_*` / `NEO4J_*`）、`/healthz` 健康检查、DeepSeek 客户端
+> - 已具备：配置加载（`DEEPSEEK_*` / `NEO4J_*` / `INTERVIEW_QUESTION_COUNT`）、`/healthz` 健康检查、DeepSeek 客户端
 >   （`app/services/llm.py`：连接 10s / 读取 60s 超时、有限重试与指数退避、`response_format=json_object`
 >   自动降级、pydantic 结构化校验失败重试一次、调用观测日志）、版本化提示词（`app/prompts/`）、
 >   简历附件文本抽取（`pypdf` / `python-docx`）与统一错误体 / 异常处理器。
@@ -50,9 +55,11 @@ cp .env.example .env        # 填入 DEEPSEEK_API_KEY 等；本地开发可留�
 | `APP_ENV` | `dev` | 运行环境：`dev` 时开启本地前端 CORS（localhost 5173 / 5174 / 5175）；其他值不开启 |
 | `DEEPSEEK_API_KEY` | 空 | DeepSeek API Key（LLM 与全家桶工具 API 共用，PRD D4）；为空即 `llm_configured=false` |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | DeepSeek OpenAI 兼容接口地址 |
-| `DEEPSEEK_CHAT_MODEL` | `deepseek-chat` | 对话 / 结构化输出模型（M1 五个已实现接口均沿用此模型） |
-| `DEEPSEEK_ASR_MODEL` | 空 | ASR 模型名（待定，PRD D1），确定前留空 |
-| `DEEPSEEK_TTS_MODEL` | 空 | TTS 模型名（待定，PRD D1），确定前留空 |
+| `DEEPSEEK_CHAT_MODEL` | `deepseek-chat` | 对话 / 结构化输出模型（M1 / M2 已实现的 LLM 接口均沿用此模型） |
+| `DEEPSEEK_ASR_BASE_URL` | 空 | **M2 新增**：ASR 接口根地址（OpenAI 兼容 `/audio/transcriptions`）；默认空表示未配置（PRD D20：DeepSeek 官方暂无 ASR） |
+| `DEEPSEEK_ASR_MODEL` | 空 | ASR 模型名（待定，PRD D1）；与 `DEEPSEEK_ASR_BASE_URL` 任一为空即视为 ASR 未配置 |
+| `DEEPSEEK_TTS_MODEL` | 空 | TTS 模型名（待定，PRD D1）；TTS 保持 501（P1 延后） |
+| `INTERVIEW_QUESTION_COUNT` | `5` | **M2 新增**：AI 面试默认出题数量（3–8，默认 5；越界自动钳制，非法值回退默认） |
 | `NEO4J_URI` | `bolt://localhost:7687` | Neo4j Bolt 地址（技能图谱，PRD D17） |
 | `NEO4J_USER` | `neo4j` | Neo4j 用户名 |
 | `NEO4J_PASSWORD` | 空 | Neo4j 密码（本地 compose 默认值见 `deploy/.env.example`） |
@@ -72,12 +79,12 @@ cp .env.example .env        # 填入 DEEPSEEK_API_KEY 等；本地开发可留�
 | POST | `/api/ai/job/generate` | AI-JOB-01 | 职位描述（JD）与岗位画像生成 | P0 | **M1 已实现**（DeepSeek） |
 | POST | `/api/ai/kg/build` | AI-KG-01 | 技能图谱构建（Neo4j） | P1 | M0 占位（501）· M3 待实现 |
 | POST | `/api/ai/kg/recall` | AI-KG-02 | 图谱关系召回（技能扩展 / 相似候选人） | P1 | M0 占位（501）· M3 待实现 |
-| POST | `/api/ai/interview/questions` | AI-INT-01 | 面试出题（含考察维度、难度分布；默认 5 题可配） | P0 | M0 占位（501）· M2 待实现 |
-| POST | `/api/ai/interview/followup` | AI-INT-02 | 面试追问决策（每题追问上限 1–2 次可配） | P0 | M0 占位（501）· M2 待实现 |
-| POST | `/api/ai/interview/score` | AI-INT-03 | 作答评分（维度分、要点覆盖、评语） | P0 | M0 占位（501）· M2 待实现 |
-| POST | `/api/ai/interview/report` | AI-INT-04 | 面试评估报告（综合评分、优势 / 风险、录用建议） | P0 | M0 占位（501）· M2 待实现 |
-| POST | `/api/ai/voice/asr` | AI-VOC-01 | 语音识别 ASR（DeepSeek 全家桶 API） | P0 | M0 占位（501）· M2 待实现 |
-| POST | `/api/ai/voice/tts` | AI-VOC-02 | 语音合成 TTS（DeepSeek 全家桶 API） | P1 | M0 占位（501）· M2 待实现 |
+| POST | `/api/ai/interview/questions` | AI-INT-01 | 面试出题（岗位 + 简历 + 考察重点 → N 题，覆盖 4 个固定维度） | P0 | **M2 已实现**（DeepSeek） |
+| POST | `/api/ai/interview/followup` | AI-INT-02 | 面试追问决策（FOLLOW_UP / NEXT；FOLLOW_UP 必填针对性追问） | P0 | **M2 已实现**（DeepSeek） |
+| POST | `/api/ai/interview/score` | AI-INT-03 | 作答评分（维度分 0-100、要点覆盖、评语） | P0 | **M2 已实现**（DeepSeek） |
+| POST | `/api/ai/interview/report` | AI-INT-04 | 面试评估报告（综合分 / 维度分 Python 计算 + 优势 / 风险 / 录用建议） | P0 | **M2 已实现**（DeepSeek + Python 汇总分） |
+| POST | `/api/ai/voice/asr` | AI-VOC-01 | 语音识别 ASR（multipart `file` → `{text}`，可配置 OpenAI 兼容适配层） | P0 | **M2 已实现**（ASR 适配层；未配置 503 `ASR_NOT_CONFIGURED`，PRD D20） |
+| POST | `/api/ai/voice/tts` | AI-VOC-02 | 语音合成 TTS（DeepSeek 全家桶 API） | P1 | M2 占位（501）· P1 延后 |
 | POST | `/api/ai/qa/chat` | AI-QA-01 | 智能问答（多轮对话 + 流式输出） | P1 | M0 占位（501）· M3 待实现 |
 | POST | `/api/ai/analysis/insight` | AI-ANL-01 | 招聘分析洞察（趋势解读、漏斗瓶颈、优化建议） | P1 | M0 占位（501）· M3 待实现 |
 | POST | `/api/ai/compliance/check` | AI-CRC-01 | 内容合规识别（风险等级 + 命中项 + 摘要） | P0 | **M1 已实现**（DeepSeek） |
@@ -114,6 +121,8 @@ curl -i -X POST http://localhost:8200/api/ai/matching/embed \
 | 502 | `AI_UPSTREAM_ERROR` | DeepSeek 上游失败（连接失败 / 5xx / 限流 / 鉴权失败，已有限重试） | 由调用方映射（如 40013 / 41003） |
 | 502 | `AI_INVALID_OUTPUT` | 模型结构化输出校验失败（已带纠错提示重试一次） | 同上 |
 | 503 | `AI_NOT_CONFIGURED` | 未配置 `DEEPSEEK_API_KEY` | 同上 |
+| 503 | `ASR_NOT_CONFIGURED` | **M2 新增（AI-VOC-01）**：语音识别未配置（`DEEPSEEK_ASR_BASE_URL` 或 `DEEPSEEK_ASR_MODEL` 为空），`message` 固定为「语音识别未配置，请改用文字作答」 | 由调用方映射为 50002（降级文字作答） |
+| 502 / 504 | `ASR_FAILED` | **M2 新增（AI-VOC-01）**：语音识别上游非 2xx / 连接异常 / 响应非法（502）或调用超时（504） | 由调用方映射为 50002（降级文字作答） |
 | 504 | `AI_TIMEOUT` | 模型调用超时（超时最多重试 1 次） | 50001 |
 | 500 | `INTERNAL_ERROR` | 未预期内部错误（堆栈只进日志，不进响应） | 60999 |
 
@@ -228,23 +237,117 @@ curl -i -X POST http://localhost:8200/api/ai/matching/embed \
   （需另存为 `.docx` / PDF）、非 PDF/DOCX、空文件、超过 10MB、加密 / 损坏文件、无有效文本（扫描件 / 空白）、
   LLM 判定非简历内容（`isResume=false`）。PDF 仅支持可复制文本的文件，不做 OCR。
 
-## 6. 目录结构
+## 6. M2 已实现接口说明（AI-INT-01~04 面试能力 + AI-VOC-01 ASR 适配层）
+
+接口路径、请求 / 响应 JSON 结构严格对齐 `docs/M2_CONTRACTS.md` §3；请求体均允许附带可选 `traceId`。
+提示词位于 `app/prompts/interview.py`（版本 `AI-INT-01:v1` ~ `AI-INT-04:v1`），沿用 M1 的 `llm.py` 封装
+（超时 / 有限重试 / `json_object` 降级 / pydantic 校验失败重试一次 / 脱敏观测日志 / `<data>` 防注入）。
+AI-INT-01~04 均禁止询问或评价性别、婚育、民族、宗教、健康等与岗位无关的敏感信息（NFR-10），
+送入出题模型的简历会先剔除上述敏感字段与联系方式（复用匹配评估的清洗逻辑）。
+
+### 6.1 `POST /api/ai/interview/questions`（AI-INT-01，提示词 `AI-INT-01:v1`）
+
+请求：`{job:{title*, description?, profile?, city?, category?, experience?, education?}, resume: object, focus?: string}`。
+
+响应 200：
+
+```json
+{
+  "questions": [
+    {"index": 0, "text": "题干", "dimension": "专业能力", "difficulty": "MEDIUM"},
+    {"index": 1, "text": "题干", "dimension": "经验匹配", "difficulty": "HARD"}
+  ]
+}
+```
+
+- 题量 N 取 env `INTERVIEW_QUESTION_COUNT`（3–8，默认 5；越界钳制、非法值回退 5）；LLM 输出经 pydantic 校验：
+  题目数量必须恰好为 N，否则带纠错提示重试一次（仍失败 → 502 `AI_INVALID_OUTPUT`）；
+- `dimension ∈ {专业能力, 经验匹配, 沟通表达, 逻辑思维}`；N ≥ 4 时 4 个维度每维度至少 1 题，N = 3 时至少覆盖 3 个不同维度；
+- `index` 由服务端按顺序连续重排为 `0..N-1`（不信任模型给出的 index）；`difficulty ∈ {EASY, MEDIUM, HARD}`（可选，无法识别时置空省略）；
+- 题目结合岗位画像与简历真实经历（不编造简历没有的经历），`focus` 非空时围绕考察重点出题，不询问敏感个人隐私。
+
+### 6.2 `POST /api/ai/interview/followup`（AI-INT-02，提示词 `AI-INT-02:v1`）
+
+请求：`{question*, answer*, jobTitle?, history?: [{question, answer}]}`（`history` 仅取最近 4 条作上下文）。
+
+响应 200：`{action:"FOLLOW_UP"|"NEXT", followupQuestion?, reason?}`（`NEXT` 时省略 `followupQuestion`）。
+
+- 回答空泛 / 过短 / 回避 / 缺少具体做法与结果 / 细节可疑时 `FOLLOW_UP`，并提出 1 个针对性追问；
+  回答具体、结合真实经历且覆盖主要考察点时 `NEXT`；
+- 校验：`FOLLOW_UP` 时 `followupQuestion` 必须非空、`action` 必须是枚举值之一，失败带纠错提示重试一次；
+- `answer` 为空 / 缺参 → 422 `VALIDATION_ERROR`（requirement `AI-INT-02`）。
+
+### 6.3 `POST /api/ai/interview/score`（AI-INT-03，提示词 `AI-INT-03:v1`）
+
+请求：`{question:{index, text*, dimension?}, answer*, followupQuestion?, followupAnswer?}`。
+
+响应 200：`{dimension, score, coveredPoints, comment}`：
+
+- `dimension` 默认回填 `question.dimension`（缺失时兜底为「专业能力」）；
+- `score` 为 0–100 整数（四舍五入并钳制）；`coveredPoints` 为已覆盖要点（去重、最多 8 条）；`comment` 非空评语；
+- 主回答与追问回答均为空（未作答）时不调用 LLM，确定性返回 `score=0` 与固定评语；
+- 评分提示词明确区分回答质量（空泛敷衍 0-39，具体有实例 75+）。
+
+### 6.4 `POST /api/ai/interview/report`（AI-INT-04，提示词 `AI-INT-04:v1`）
+
+请求：`{jobTitle*, candidateName?, items:[{index, question*, dimension, answer, followupQuestion?, followupAnswer?, score:{dimension, score*, comment}}]}`（`items` 至少 1 条）。
+
+响应 200：
+
+```json
+{
+  "overallScore": 82,
+  "dimensionScores": [{"dimension": "专业能力", "score": 86}, {"dimension": "经验匹配", "score": 85}],
+  "strengths": ["优势（引用具体题目 / 回答证据）"],
+  "risks": ["风险与不足"],
+  "suggestion": "HIRE",
+  "summary": "综合评语"
+}
+```
+
+- **`overallScore` 与 `dimensionScores` 由 Python 确定性计算**（不信任 LLM）：
+  `overallScore = 各 item.score.score 算术平均四舍五入（Decimal ROUND_HALF_UP）`；
+  `dimensionScores` 按维度（`score.dimension` 优先，其次 `item.dimension`，兜底「综合能力」）分组平均四舍五入，
+  已知维度按「专业能力 / 经验匹配 / 沟通表达 / 逻辑思维」固定顺序输出；
+- `strengths / risks / suggestion / summary` 由 LLM 生成（综合分 / 维度分随数据带入供参考）；
+  `suggestion ∈ {HIRE, CONSIDER, NO_HIRE}`，枚举或结构校验失败带纠错提示重试一次（仍失败 → 502 `AI_INVALID_OUTPUT`）。
+
+### 6.5 `POST /api/ai/voice/asr`（AI-VOC-01，ASR 适配层）
+
+请求：multipart 表单，字段 `file`（wav / webm / mp3；可选表单字段 `traceId`）。
+
+- **未配置**（`DEEPSEEK_ASR_BASE_URL` 或 `DEEPSEEK_ASR_MODEL` 为空，或缺少 `DEEPSEEK_API_KEY`）→ HTTP 503
+  `{"code":"ASR_NOT_CONFIGURED","message":"语音识别未配置，请改用文字作答","requirement":"AI-VOC-01"}`；
+  由 application-service 映射为 50002，提示候选人改用文字作答；
+- **已配置** → 向 `{DEEPSEEK_ASR_BASE_URL}/audio/transcriptions` 发 multipart（`file`、`model=DEEPSEEK_ASR_MODEL`，
+  Header `Authorization: Bearer <DEEPSEEK_API_KEY>`，超时 connect 10s / read 60s）→ 解析响应 `text` 返回
+  `{"text": "..."}`；
+- 上游非 2xx / 连接异常 / 响应非法 → HTTP 502 `{"code":"ASR_FAILED","message":"语音识别失败，可改用文字作答",...}`；
+  超时 → HTTP 504 `{"code":"ASR_FAILED","message":"语音识别超时，可改用文字作答",...}`；
+- 空文件 / 超过 25MB → HTTP 422 `VALIDATION_ERROR`（AI-VOC-01）；
+- **PRD D20**：实测 DeepSeek 官方 API 无 `/audio/transcriptions`、`/audio/speech`（均 404），因此 ASR 按可配置预留，
+  默认未配置（503 降级为文字作答）；观测日志 `asr_call` 仅记录 traceId / 模型 / 耗时 / 字节数 / 上游状态码，
+  不记录 Key 与音频 / 转写正文。`/api/ai/voice/tts`（AI-VOC-02）保持 HTTP 501（P1 延后）。
+
+## 7. 目录结构
 
 ```text
 ai-service/
 ├─ app/
 │  ├─ main.py               FastAPI 装配、CORS（仅 dev 开启）、注册全部 routers、统一异常处理器、GET /healthz
 │  ├─ core/
-│  │  ├─ config.py          pydantic-settings 配置（DEEPSEEK_* / NEO4J_* / APP_ENV），llm_configured 属性
+│  │  ├─ config.py          pydantic-settings 配置（DEEPSEEK_* / INTERVIEW_QUESTION_COUNT / NEO4J_* / APP_ENV），llm_configured / asr_configured 属性
 │  │  ├─ errors.py          LLM 异常层次、AIError、统一错误体构造、异常处理器（HTTP 404/422/502/503/504/500）
 │  │  └─ logging.py         ai_service 日志命名空间（输出到标准输出，不记录密钥与正文）
 │  ├─ routers/              resume / job / matching / kg / interview / voice / qa / analysis / compliance
-│  ├─ schemas/              pydantic 请求 / 响应模型与 LLM 结构化输出校验模型（job / compliance / matching / resume / common + 占位）
-│  ├─ prompts/              版本化提示词模板（_shared.py / job.py / compliance.py / matching.py / resume.py）
+│  ├─ schemas/              pydantic 请求 / 响应模型与 LLM 结构化输出校验模型（job / compliance / matching / resume / interview / voice / common + 占位）
+│  ├─ prompts/              版本化提示词模板（_shared.py / job.py / compliance.py / matching.py / resume.py / interview.py）
 │  └─ services/
 │     ├─ llm.py             DeepSeek OpenAI 兼容客户端（超时 / 重试 / json_object 降级 / pydantic 校验 / 观测日志）
 │     ├─ resume_parser.py   简历附件纯文本抽取（pypdf / python-docx，AI-PRS-01）
-│     └─ capabilities.py    M1 六个能力编排（提示词 → LLM → 确定性后处理；匹配总分加权与缺信息中性分）
+│     ├─ capabilities.py    M1 六个能力编排（提示词 → LLM → 确定性后处理；匹配总分加权与缺信息中性分）
+│     ├─ interview.py       M2 面试能力编排（AI-INT-01~04；报告综合分 / 维度分 Python 确定性计算）
+│     └─ asr.py             M2 语音识别适配层（AI-VOC-01；OpenAI 兼容 /audio/transcriptions，未配置 503 / 上游失败 502 / 超时 504）
 ├─ .env.example             环境变量模板（无真实 Key）
 ├─ .gitignore               .venv/、__pycache__/、.env、logs/ 等
 ├─ requirements.txt         顶层依赖（版本锁定）
@@ -252,15 +355,15 @@ ai-service/
 └─ README.md
 ```
 
-后续随 M2 / M3 接入：`app/services/`（tools.py、embedding、milvus、neo4j）、`tests/`（pytest 单测，外部调用打桩）。
+后续随 M3 接入：`app/services/`（tools.py、embedding、milvus、neo4j）、`tests/`（pytest 单测，外部调用打桩）。
 
-## 7. 依赖说明（DEV_STANDARDS §1.3）
+## 8. 依赖说明（DEV_STANDARDS §1.3）
 
 | 依赖 | 版本 | 用途 | 许可证 |
 | --- | --- | --- | --- |
 | fastapi | 0.168.3 | Web 框架 / OpenAPI 文档 | MIT |
 | uvicorn[standard] | 0.58.0 | ASGI 服务器 | BSD-3-Clause |
-| httpx | 0.29.0 | HTTP 客户端（测试验证 / 后续外部工具 API 调用） | BSD-3-Clause |
+| httpx | 0.29.0 | HTTP 客户端（**M2 起用于 AI-VOC-01 ASR 适配层调用**；测试验证 / 后续外部工具 API 调用） | BSD-3-Clause |
 | pydantic-settings | 2.16.4 | 环境变量 / `.env` 配置加载 | MIT |
 | python-multipart | 0.0.37 | multipart 表单与文件上传支持 | Apache-2.0 |
 | openai | 3.74.1 | DeepSeek OpenAI 兼容 SDK（LLM 调用） | Apache-2.0 |
@@ -280,13 +383,15 @@ ai-service/
 - 版本统一：`requirements.txt` 锁定顶层依赖版本，完整传递依赖快照见 `requirements.lock`（安装时可加
   `-i https://pypi.tuna.tsinghua.edu.cn/simple` 加速）。
 
-## 8. 后续接入（M2 / M3）
+## 9. 后续接入（M3）
 
 - `app/services/llm.py`：按需补充熔断 / 并发限流（HUB-06）；结构化输出校验、重试、降级与观测日志已在 M1 完成；
-- `app/services/`：`tools.py`（AI-VOC-03 工具能力适配层：ASR/TTS 密钥配置、超时重试、限流与用量统计、失败降级）；
-  引入 embedding 能力后接入 `embedding` / `milvus`（AI-MTC-01/03），`neo4j` 封装（AI-KG-01/02）；
-- M2 面试能力（AI-INT-01~04）：沿用 `chat_json` + `app/prompts/` 版本化模板 + `capabilities.py` 编排模式，
-  出题 / 评分提示词同样禁止性别、民族、婚育等歧视性维度（NFR-10）；
+- `app/services/`：`tools.py`（AI-VOC-03 工具能力适配层：ASR/TTS 密钥配置、超时重试、限流与用量统计、失败降级；
+  M2 已按契约在 `asr.py` 落地 AI-VOC-01 适配与失败降级）；引入 embedding 能力后接入 `embedding` / `milvus`
+  （AI-MTC-01/03），`neo4j` 封装（AI-KG-01/02）；
+- M2 面试能力（AI-INT-01~04）与 ASR 适配层（AI-VOC-01）已完成：沿用 `chat_json` + `app/prompts/` 版本化模板
+  + 服务编排模式，出题 / 追问 / 评分 / 报告提示词均禁止性别、民族、婚育等歧视性维度（NFR-10）；
 - 测试：pytest 单测 + 外部调用打桩；验收按 PRD 12.1 真实调用 DeepSeek API；
 - 已知限制：PDF 仅支持可复制文本（不做 OCR / 扫描件识别）；旧版 `.doc` 不支持（返回 422 提示另存为 docx / PDF）；
-  AI-MTC-01/03 受限于 embedding 能力（PRD D19）保持 501。
+  AI-MTC-01/03 受限于 embedding 能力（PRD D19）保持 501；AI-VOC-02 TTS 为 P1 延后保持 501；
+  ASR 上游未配置（PRD D20：DeepSeek 官方无 `/audio/transcriptions`）时返回 503，由调用方降级为文字作答。

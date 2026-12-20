@@ -5,5 +5,7 @@
 - ``compliance.py``：AI-CRC-01 内容合规识别；
 - ``matching.py``：AI-MTC-02 匹配评估（另含 AI-MTC-01/03 占位请求）；
 - ``resume.py``：AI-PRS-01 简历解析、AI-PRS-02 简历诊断；
-- 其余模块为 M2 / M3 能力占位请求模型。
+- ``interview.py``：AI-INT-01~04 面试出题 / 追问 / 评分 / 评估报告（M2）；
+- ``voice.py``：AI-VOC-01 ASR 响应与 AI-VOC-02 TTS 占位请求；
+- 其余模块为 M3 能力占位请求模型。
 """
