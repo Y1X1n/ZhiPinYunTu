@@ -18,6 +18,7 @@ import ApplicationDetailView from '../views/ApplicationDetailView.vue';
 import InterviewsView from '../views/InterviewsView.vue';
 import InterviewSessionView from '../views/InterviewSessionView.vue';
 import OfferDetailView from '../views/OfferDetailView.vue';
+import OffersView from '../views/OffersView.vue';
 import ChatView from '../views/ChatView.vue';
 import MessagesView from '../views/MessagesView.vue';
 
@@ -112,6 +113,12 @@ const routes: RouteRecordRaw[] = [
         name: 'h5-interview-session',
         component: InterviewSessionView,
         meta: { title: 'AI 面试房间' },
+      },
+      {
+        path: 'offers',
+        name: 'h5-offers',
+        component: OffersView,
+        meta: { title: '我的 Offer' },
       },
       {
         path: 'offers/:id',

@@ -113,6 +113,12 @@ onMounted(() => {
         is-link
         @click="router.push('/h5/resume/diagnosis')"
       />
+      <van-cell
+        title="我的 Offer"
+        icon="bill-o"
+        is-link
+        @click="router.push('/h5/offers')"
+      />
     </van-cell-group>
 
     <van-cell-group inset class="me-cells">
