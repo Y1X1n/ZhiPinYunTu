@@ -12,23 +12,29 @@ spring:
         server-addr: "${NACOS_ADDR:127.0.0.1:8848}"
         namespace: "${NACOS_NAMESPACE:}"
         group: "${NACOS_GROUP:DEFAULT_GROUP}"
-  # M0 占位：后续引入对应依赖后启用（当前不引 jdbc / redis / kafka 客户端，禁止提前引入未使用依赖）
-  # datasource:
-  #   url: jdbc:postgresql://127.0.0.1:5432/zpy_analytics
-  #   username: ${POSTGRES_USER}
-  #   password: ${POSTGRES_PASSWORD}
-  # data:
-  #   redis:
-  #     host: 127.0.0.1
-  #     port: 6379
-  # kafka:
-  #   bootstrap-servers: 127.0.0.1:9092
+  # 单库多 schema：本服务独占 analytics_svc（仅占位），统计只读跨 schema 查询其他业务表（M3_CONTRACTS §2）
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:127.0.0.1}:${POSTGRES_PORT:5432}/${POSTGRES_DB:zpy}?currentSchema=analytics_svc
+    username: ${POSTGRES_USER:zpy}
+    password: ${POSTGRES_PASSWORD:zpy_dev_password}
+    driver-class-name: org.postgresql.Driver
+  flyway:
+    enabled: ${FLYWAY_ENABLED:true}
+    schemas: analytics_svc
+    default-schema: analytics_svc
+    create-schemas: true
+    locations: classpath:db/migration
 
 # JWT（ACC-02）：所有业务服务与网关共用同一 secret；生产环境必须用环境变量 JWT_SECRET 覆盖默认开发密钥
 zpy:
   jwt:
     secret: ${JWT_SECRET:zpy-dev-jwt-secret-change-me-0123456789}
     expire-hours: ${JWT_EXPIRE_HOURS:168}
+  # 下游服务地址（M3_CONTRACTS §0.2 / §2；本地开发默认本机端口，集群部署切换 Nacos 服务名）
+  # company-service：HR 通过 GET /api/company/companies/mine（转发 HR Authorization）取本企业 id
+  company-service-url: ${ZPY_COMPANY_SERVICE_URL:http://127.0.0.1:8102}
+  # AI 服务：POST /api/ai/analysis/insight（AI-ANL-01，超时 30s）
+  ai-service-url: ${AI_SERVICE_URL:http://127.0.0.1:8200}
 
 management:
   endpoints:

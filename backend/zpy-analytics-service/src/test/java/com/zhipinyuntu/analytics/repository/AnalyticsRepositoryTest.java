@@ -1,0 +1,226 @@
+package com.zhipinyuntu.analytics.repository;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+
+import java.sql.ResultSet;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * AnalyticsRepository 单测（Mockito 隔离 JdbcTemplate / ResultSet）：
+ * 校验 HR / ADMIN 聚合 SQL 的参数（company_id）与结果行映射、分组计数合并、趋势日期行映射。
+ */
+@ExtendWith(MockitoExtension.class)
+class AnalyticsRepositoryTest {
+
+    @Mock
+    private JdbcTemplate jdbcTemplate;
+    @Mock
+    private ResultSet rs;
+
+    private AnalyticsRepository repository;
+
+    @BeforeEach
+    void setUp() {
+        repository = new AnalyticsRepository(jdbcTemplate);
+    }
+
+    @Test
+    void hrJobs_mapsAggregationRowAndFiltersByCompanyId() throws Exception {
+        when(jdbcTemplate.queryForObject(contains("FROM job_svc.jobs"), any(RowMapper.class), eq(5L)))
+                .thenAnswer(inv -> {
+                    RowMapper<?> mapper = inv.getArgument(1);
+                    return mapper.mapRow(rs, 0);
+                });
+        when(rs.getLong("total")).thenReturn(12L);
+        when(rs.getLong("published")).thenReturn(5L);
+        when(rs.getLong("reviewing")).thenReturn(2L);
+        when(rs.getLong("paused")).thenReturn(1L);
+        when(rs.getLong("offline")).thenReturn(3L);
+
+        AnalyticsRepository.JobStats stats = repository.hrJobs(5L);
+
+        assertThat(stats).isEqualTo(new AnalyticsRepository.JobStats(12, 5, 2, 1, 3));
+        verify(jdbcTemplate).queryForObject(contains("WHERE company_id = ?"), any(RowMapper.class), eq(5L));
+    }
+
+    @Test
+    void hrApplications_mapsSummaryAndStatusCounts() throws Exception {
+        when(jdbcTemplate.queryForObject(contains("avg(match_score)"), any(RowMapper.class), eq(5L)))
+                .thenAnswer(inv -> {
+                    RowMapper<?> mapper = inv.getArgument(1);
+                    return mapper.mapRow(rs, 0);
+                });
+        when(rs.getLong("total")).thenReturn(10L);
+        when(rs.getLong("match_done")).thenReturn(6L);
+        when(rs.getObject("avg_match_score", Double.class)).thenReturn(83.456);
+        when(jdbcTemplate.query(contains("SELECT status, count(*) AS cnt"),
+                ArgumentMatchers.<RowMapper<AnalyticsRepository.KeyCount>>any(), eq(5L)))
+                .thenReturn(List.of(new AnalyticsRepository.KeyCount("SUBMITTED", 4L),
+                        new AnalyticsRepository.KeyCount("INTERVIEWING", 6L)));
+
+        AnalyticsRepository.ApplicationAggregate aggregate = repository.hrApplications(5L);
+
+        assertThat(aggregate.total()).isEqualTo(10);
+        assertThat(aggregate.matchDone()).isEqualTo(6);
+        assertThat(aggregate.avgMatchScore()).isEqualTo(83.456);
+        assertThat(aggregate.statusCounts()).containsExactly(
+                Map.entry("SUBMITTED", 4L), Map.entry("INTERVIEWING", 6L));
+        verify(jdbcTemplate).query(contains("FROM application_svc.applications"),
+                ArgumentMatchers.<RowMapper<AnalyticsRepository.KeyCount>>any(), eq(5L));
+    }
+
+    @Test
+    void hrInterviews_mapsTotalCompletedAndReportReady() throws Exception {
+        when(jdbcTemplate.queryForObject(contains("report_ready"), any(RowMapper.class), eq(5L)))
+                .thenAnswer(inv -> {
+                    RowMapper<?> mapper = inv.getArgument(1);
+                    return mapper.mapRow(rs, 0);
+                });
+        when(rs.getLong("total")).thenReturn(5L);
+        when(rs.getLong("completed")).thenReturn(3L);
+        when(rs.getLong("report_ready")).thenReturn(2L);
+
+        AnalyticsRepository.InterviewStats stats = repository.hrInterviews(5L);
+
+        assertThat(stats).isEqualTo(new AnalyticsRepository.InterviewStats(5, 3, 2));
+    }
+
+    @Test
+    void hrOffers_mapsStatusCounts() throws Exception {
+        when(jdbcTemplate.queryForObject(contains("FROM application_svc.offers"), any(RowMapper.class), eq(5L)))
+                .thenAnswer(inv -> {
+                    RowMapper<?> mapper = inv.getArgument(1);
+                    return mapper.mapRow(rs, 0);
+                });
+        when(rs.getLong("total")).thenReturn(4L);
+        when(rs.getLong("accepted")).thenReturn(1L);
+        when(rs.getLong("declined")).thenReturn(1L);
+        when(rs.getLong("expired")).thenReturn(1L);
+        when(rs.getLong("sent")).thenReturn(1L);
+
+        AnalyticsRepository.OfferStats stats = repository.hrOffers(5L);
+
+        assertThat(stats).isEqualTo(new AnalyticsRepository.OfferStats(4, 1, 1, 1, 1));
+    }
+
+    @Test
+    void hrInvitedApplications_returnsDistinctCountAndHandlesNull() {
+        when(jdbcTemplate.queryForObject(contains("count(DISTINCT application_id)"), eq(Long.class), eq(5L)))
+                .thenReturn(7L).thenReturn(null);
+
+        assertThat(repository.hrInvitedApplications(5L)).isEqualTo(7L);
+        assertThat(repository.hrInvitedApplications(5L)).isZero();
+    }
+
+    @Test
+    void trendQueries_mapDailyCountRowsWithAsiaShanghaiDateRange() throws Exception {
+        LocalDate from = LocalDate.of(2026, 12, 15);
+        LocalDate to = LocalDate.of(2026, 12, 21);
+        when(jdbcTemplate.query(argThat(sql -> sql.contains("FROM application_svc.applications")
+                        && sql.contains("company_id = ?")),
+                ArgumentMatchers.<RowMapper<AnalyticsRepository.DailyCount>>any(), eq(5L), eq(from), eq(to)))
+                .thenAnswer(inv -> {
+                    RowMapper<?> mapper = inv.getArgument(1);
+                    when(rs.getString("d")).thenReturn("2026-12-19");
+                    when(rs.getLong("cnt")).thenReturn(2L);
+                    return List.of(mapper.mapRow(rs, 0));
+                });
+        when(jdbcTemplate.query(argThat(sql -> sql.contains("FROM application_svc.applications")
+                        && !sql.contains("company_id")),
+                ArgumentMatchers.<RowMapper<AnalyticsRepository.DailyCount>>any(), eq(from), eq(to)))
+                .thenAnswer(inv -> {
+                    RowMapper<?> mapper = inv.getArgument(1);
+                    return List.of(mapper.mapRow(rs, 0));
+                });
+        when(jdbcTemplate.query(contains("FROM job_svc.jobs"),
+                ArgumentMatchers.<RowMapper<AnalyticsRepository.DailyCount>>any(), eq(from), eq(to)))
+                .thenAnswer(inv -> {
+                    RowMapper<?> mapper = inv.getArgument(1);
+                    return List.of(mapper.mapRow(rs, 0));
+                });
+
+        List<AnalyticsRepository.DailyCount> hrTrend = repository.hrApplicationTrend(5L, from, to);
+        List<AnalyticsRepository.DailyCount> appTrend = repository.applicationTrend(from, to);
+        List<AnalyticsRepository.DailyCount> jobTrend = repository.jobTrend(from, to);
+
+        assertThat(hrTrend).containsExactly(new AnalyticsRepository.DailyCount("2026-12-19", 2));
+        assertThat(appTrend).containsExactly(new AnalyticsRepository.DailyCount("2026-12-19", 2));
+        assertThat(jobTrend).containsExactly(new AnalyticsRepository.DailyCount("2026-12-19", 2));
+        verify(jdbcTemplate).query(contains("AT TIME ZONE 'Asia/Shanghai'"),
+                ArgumentMatchers.<RowMapper<AnalyticsRepository.DailyCount>>any(), eq(5L), eq(from), eq(to));
+        verify(jdbcTemplate).query(contains("FROM job_svc.jobs"),
+                ArgumentMatchers.<RowMapper<AnalyticsRepository.DailyCount>>any(), eq(from), eq(to));
+    }
+
+    @Test
+    void adminGroupQueries_mapKeyCountRowsAndMergeDuplicates() throws Exception {
+        when(jdbcTemplate.query(contains("FROM user_svc.users"),
+                ArgumentMatchers.<RowMapper<AnalyticsRepository.KeyCount>>any()))
+                .thenAnswer(inv -> List.of(readKeyCountRow(inv.getArgument(1)),
+                        readKeyCountRow(inv.getArgument(1), "SEEKER", 3L),
+                        readKeyCountRow(inv.getArgument(1), null, 9L)));
+
+        Map<String, Long> counts = repository.userRoleCounts();
+
+        // 第一行（HR/10）与第三行 key=null 被忽略/合并：HR 10 + null 忽略 + SEEKER 3
+        assertThat(counts).containsExactly(Map.entry("HR", 10L), Map.entry("SEEKER", 3L));
+    }
+
+    @Test
+    void adminAggregates_mapInterviewTotalsAndOfferTotalsWithoutCompanyFilter() throws Exception {
+        when(jdbcTemplate.queryForObject(
+                ArgumentMatchers.<String>argThat(sql -> sql.contains("interview_invites") && !sql.contains("company_id")),
+                any(RowMapper.class)))
+                .thenAnswer(inv -> {
+                    RowMapper<?> mapper = inv.getArgument(1);
+                    when(rs.getLong("total")).thenReturn(6L);
+                    when(rs.getLong("completed")).thenReturn(4L);
+                    return mapper.mapRow(rs, 0);
+                });
+        when(jdbcTemplate.queryForObject(contains("FROM application_svc.offers"), any(RowMapper.class)))
+                .thenAnswer(inv -> {
+                    RowMapper<?> mapper = inv.getArgument(1);
+                    when(rs.getLong("total")).thenReturn(5L);
+                    when(rs.getLong("accepted")).thenReturn(2L);
+                    when(rs.getLong("declined")).thenReturn(1L);
+                    when(rs.getLong("expired")).thenReturn(1L);
+                    when(rs.getLong("sent")).thenReturn(1L);
+                    return mapper.mapRow(rs, 0);
+                });
+
+        AnalyticsRepository.InterviewTotals interviews = repository.interviewTotals();
+        AnalyticsRepository.OfferStats offers = repository.offerTotals();
+
+        assertThat(interviews).isEqualTo(new AnalyticsRepository.InterviewTotals(6, 4));
+        assertThat(offers).isEqualTo(new AnalyticsRepository.OfferStats(5, 2, 1, 1, 1));
+    }
+
+    @SuppressWarnings("unchecked")
+    private Object readKeyCountRow(RowMapper<?> rawMapper) throws Exception {
+        return readKeyCountRow(rawMapper, "HR", 10L);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Object readKeyCountRow(RowMapper<?> rawMapper, String key, long count) throws Exception {
+        when(rs.getString(1)).thenReturn(key);
+        when(rs.getLong(2)).thenReturn(count);
+        return ((RowMapper<Object>) rawMapper).mapRow(rs, 0);
+    }
+}
