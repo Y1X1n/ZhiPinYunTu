@@ -63,3 +63,7 @@ management:
   endpoint:
     health:
       show-details: never
+  health:
+    # 本地 ES 8.15 与 Spring Data ES 客户端版本不符时健康指示器会误报 DOWN（业务接口正常）；关闭该指示器
+    elasticsearch:
+      enabled: false
