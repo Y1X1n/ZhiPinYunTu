@@ -2,6 +2,8 @@
 
 AI 驱动的智能招聘平台：招聘端 Web（PC）/ 应聘端 Web（H5）/ 管理端 Web（PC）+ Java 微服务 + Python AI 服务。
 
+仓库：https://github.com/Y1X1n/ZhiPinYunTu （阶段性完成即 commit + push 到 `main`）
+
 - 产品需求文档：[docs/PRD.md](docs/PRD.md)（v0.6，决策 D1–D18 已全部确认）
 - 开发规范与约束：[docs/DEV_STANDARDS.md](docs/DEV_STANDARDS.md)
 - 错误码登记表：[docs/error-codes.md](docs/error-codes.md)

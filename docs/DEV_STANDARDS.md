@@ -121,6 +121,7 @@ ZhiPinYunTu/
 5. **严禁入库**：`.env`、真实 API Key、`target/`、`node_modules/`、`.venv/`、`dist/`、日志、本地数据卷、IDE 配置。
 6. **add 方式**：按文件/目录显式 `git add`，不用 `git add -A`（防密钥/杂物混入）；提交前 `git status` 复核。
 7. 不 force push、不改写已推送历史；不跳过钩子。
+8. **阶段性提交并推送**：每个阶段性子任务（构建/测试绿）完成即 commit 并 push 到 `origin`（GitHub `Y1X1n/ZhiPinYunTu`，`main`）；不要长时间只改不推。
 
 ---
 
