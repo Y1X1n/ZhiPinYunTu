@@ -17,6 +17,7 @@ import InterviewReportView from '../views/InterviewReportView.vue';
 import OfferListView from '../views/OfferListView.vue';
 import FairsView from '../views/FairsView.vue';
 import AnalyticsView from '../views/AnalyticsView.vue';
+import TalentSearchView from '../views/TalentSearchView.vue';
 
 /** 本端允许的角色：招聘端仅 HR 可登录（ACC-03 三端角色隔离） */
 const EXPECTED_ROLE: UserRole = 'HR';
@@ -29,6 +30,7 @@ const HOME_PATH = '/dashboard';
  * M1 已接入：/dashboard、/onboarding、/jobs、/jobs/new、/jobs/:id/edit、/candidates、/candidates/:applicationId；
  * M2 已接入：/messages（沟通）、/interviews（面试管理）、/interviews/:id/report（面试报告）、/offers（Offer 管理）；
  * M3 已接入：/fairs（招聘会）、/analytics（招聘数据）；
+ * M4 已接入：/talent（人才搜索）；
  * 其余页面保留占位页（展示「页面建设中」+ 页面名 + PRD 需求编号）。
  */
 const routes: RouteRecordRaw[] = [
@@ -91,6 +93,12 @@ const routes: RouteRecordRaw[] = [
         name: 'candidate-detail',
         component: CandidateDetailView,
         meta: { title: '候选人详情' },
+      },
+      {
+        path: 'talent',
+        name: 'talent',
+        component: TalentSearchView,
+        meta: { title: '人才搜索' },
       },
       {
         path: 'messages',

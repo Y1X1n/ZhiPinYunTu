@@ -15,6 +15,7 @@ const menuItems: MenuItem[] = [
   { path: '/company', title: '企业主页' },
   { path: '/jobs', title: '职位管理' },
   { path: '/candidates', title: '候选人' },
+  { path: '/talent', title: '人才搜索' },
   { path: '/messages', title: '消息沟通' },
   { path: '/interviews', title: '面试管理' },
   { path: '/offers', title: 'Offer 管理' },
