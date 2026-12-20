@@ -1,0 +1,112 @@
+# 智聘云图 · M0–M3 实施验收报告
+
+| 项 | 内容 |
+| --- | --- |
+| 验收日期 | 2026-12-21 |
+| 验收范围 | PRD v1.0 的 M0（骨架）→ M1（正向闭环）→ M2（回程闭环）→ M3（运营增强） |
+| 依据 | [PRD.md](../PRD.md)、[M1_CONTRACTS.md](../M1_CONTRACTS.md)、[M2_CONTRACTS.md](../M2_CONTRACTS.md)、[M3_CONTRACTS.md](../M3_CONTRACTS.md) |
+| 环境 | Windows 11 · JDK17 · Maven 3.9.9 · Node 24 + pnpm 12 · Python 3.13 · Docker Desktop（10 中间件容器）· DeepSeek API（真实调用） |
+
+---
+
+## 1. 结论摘要
+
+- **M0–M3 全部里程碑功能实现并通过运行期验收**：三端（招聘端 PC / 应聘端 H5 / 管理端 PC）+ 网关 + 9 个业务微服务 + 智能调度中枢 + AI 服务 + 10 个中间件容器。
+- 后端 `mvn test`：各模块合计 **653** 个单测全绿（common 36 / gateway 12 / user 22 / company 48 / notify 19 / job 134 / resume 36 / application 179 / hub 56 / analytics 42 / fair 69）。
+- 运行期（真实中间件 + 真实 DeepSeek + 真实浏览器）：
+  - **M1+M2 全链路 E2E：33 / 33 通过**（`scripts/e2e/e2e_m1_m2.py`，经网关 18080）
+  - **M3 E2E：19 / 19 通过**（`scripts/e2e/e2e_m3.py`，经网关 18080）
+  - **前端 UI 检查：31 / 31 + 8 / 8 通过**（Headless Chrome 159 CDP；含真实登录表单点击登录；`scripts/e2e/ui_check_routes.mjs`、`ui_check_detail.mjs`）
+  - 10 个服务全部在 Nacos 健康注册；网关 10 条路由（9 业务 + `/api/ai/**`）转发通过。
+
+---
+
+## 2. 提交记录（M0–M3，main 分支，均已推送 GitHub `Y1X1n/ZhiPinYunTu`）
+
+| 提交 | 内容 |
+| --- | --- |
+| `ff38dea` `37e6acc` `54a7681` `c2fcfc6` | M0：工程初始化、后端 12 模块骨架（网关 18080）、前端三端骨架、AI 服务骨架 |
+| `bd8811e` `55deff8` `66012e6` | 文档/镜像源适配：GitHub 仓库、compose `*_IMAGE` 覆盖、对象存储 RustFS（MinIO 镜像不可得） |
+| `253cf69` `60e0b5c` | M0 收尾：用户注册登录 / JWT / 网关路由 / 6 服务 Flyway 核心表；三端登录接真实接口 |
+| `5c43741` `16afd33` `973fc37` `a137af4` `d0b78c4` `da38473` `f5614e4` | M1：AI 六能力、common 基础（InternalApi/S3/EventPublisher）、company+notify、job、resume+application+hub、三端 M1 页面 |
+| `db53864` | M2 契约、PRD v0.8、D20、错误码 40040–40050 |
+| `9202f0c` `6bb8976` `723b11b` `ee3d769` `9dd2a3c` `7b0ed24` | M2：hr-web/h5-web 回程页面、AI 面试能力、网关 `/api/ai/**` 路由+强制 JWT、application+hub M2 扩展 |
+| `b3b964a` | M3 契约、PRD v0.9、错误码 21001/40060-40061/42001-42007 |
+| `70f1ddc` `e6b41db` `825c4aa` `ef4ff17` `9fde7f5` `718d934` `e6e8ebb` `2831b4b` `e1d148c` | M3：hr/h5/admin 前端页面、job 举报、ai 问答+洞察、user 管理、analytics、fair 服务、job 健康指示器修复 |
+
+---
+
+## 3. 功能验收对照（PRD 需求域）
+
+| 需求域 | 状态 | 证据 |
+| --- | --- | --- |
+| ACC 账号 / 三端登录 / 角色隔离 / JWT / 网关双层校验 | ✅ | 单测 + E2E A0/A1/B1 + UI 真实登录表单 |
+| HR-ENT 企业认证入驻（资料/资质上传 S3/审核/驳回重提/主页） | ✅ | company 48 单测 + E2E B2 + 预签名 URL 实测 |
+| HR-JOB 职位管理（草稿/AI 生成 JD+画像/提交风控/AI 机审/审核/上下架/ES 搜索/Redis 缓存/推荐） | ✅ | job 134 单测 + 77 项运行期 + M1 E2E + B3 |
+| JS-RES 在线简历 / 附件解析（PDF/DOCX）/ AI 诊断 | ✅ | resume 36 单测 + 真实 AI 诊断/解析 |
+| JS-JOB 搜索 / 推荐（ES+意向规则，D19）/ 详情 / 投递 / 进度跟踪 | ✅ | E2E + H5 UI |
+| AI-MTC-02 匹配评估（中枢 Kafka→AI→回写，5 维加权） | ✅ | M1/M2 E2E：93 分、90 分两次真实评分 |
+| ADM 企业审核 / 内容风控队列（AI 风险等级 + 全量人工） | ✅ | company/notify 单测 + E2E + admin UI |
+| NTF 站内信（Kafka `zpy.notify.event`、未读/已读/全部已读） | ✅ | 多类通知实测（认证/职位/投递/邀约/Offer/沟通/招聘会/驳回） |
+| 沟通（会话/消息增量/未读/已读/通知） | ✅ | application 179 单测 + E2E（HR↔候选人双向） |
+| 面试邀约（状态机/懒过期/确认/拒绝/撤回） | ✅ | E2E + hr/h5 页面 |
+| AI 面试（出题/追问/作答/评分/报告，Mongo `interview_sessions`） | ✅ | 真实 10 轮作答 + 报告 10s 就绪（overallScore/suggestion/维度分） |
+| Offer 决策（D9 无面试拦截 40046 / 接受 / 拒绝 / 过期 / 入职结案） | ✅ | E2E：40046 拦截 → 发放 → 接受 → ACCEPTED + 通知 |
+| 语音：ASR 可配置适配 + 未配置/失败 50002 降级文字（D1/D20） | ✅（降级） | E2E J：转写 50002；AI 服务 503 ASR_NOT_CONFIGURED |
+| 招聘会（三端：发布/报名/审核/关联职位/公开浏览） | ✅ | fair 69 单测 + 167 项运行期 + M3 E2E C1–C4 + UI |
+| 数据看板（HR / 管理端）+ AI 招聘分析洞察 | ✅ | analytics 42 单测 + M3 E2E F1/F2/F4 + UI 截图 |
+| 求职助手智能问答（多轮 + 上下文 + 安全边界） | ✅ | M3 E2E F3 + AI 真实调用（越界拒绝） |
+| 职位举报 + 管理端处置（DISMISS/RESOLVE 联动下架） | ✅ | job 134 单测 + M3 E2E D1/D2 |
+| 管理端用户管理（列表过滤/禁启用/禁止操作 ADMIN） | ✅ | user 22 单测 + M3 E2E E1–E4 |
+| 智能调度中枢（匹配评估 / 面试出题 / 面试评估三条 Kafka 链路 + 幂等/重试/任务记录） | ✅ | hub 56 单测 + E2E + hub_tasks 统计 |
+
+### 截图（`docs/acceptance/screenshots/`）
+- `hr_candidate_detail.png`：HR 候选人详情（90 分匹配评分 + 五维进度条 + 推荐理由 + 简历快照）
+- `hr_analytics.png`：HR 招聘数据看板
+- `admin_analytics.png`、`admin_users.png`：管理端数据分析与用户管理
+- `h5_home.png`（375px）：H5 首页（招聘会入口 + 为你推荐 意向匹配）
+- `h5_application_detail.png`：H5 投递详情
+
+---
+
+## 4. 明确未完成 / 延期项（如实记录）
+
+| 项 | 状态 | 原因/说明 |
+| --- | --- | --- |
+| 通知邮件 / 短信通道（NTF-03/04） | 未实现 | D6：待供应商账号与签名模版报备，站内信为 P0 主通道 |
+| Milvus 向量召回（AI-MTC-01、AI-MTC-03 向量部分） | 延期 | D19：DeepSeek 无 embedding 接口；M1 用 ES+简历意向规则替代，Milvus 容器已就绪 |
+| Neo4j 技能图谱（AI-KG-01/02） | 未实现 | P1；Neo4j 容器已就绪，接口保持 501 |
+| 语音 TTS 播报（AI-VOC-02） | 未实现（P1） | D20：DeepSeek 官方无音频端点，ASR 适配已预留可配置，TTS 保持 501 |
+| HR 企业成员 / 人才搜索 / 推荐候选人 / 简历可见性 / 收藏职位 / 多份简历 UI | 部分/未实现 | 多为 P1；resume API 支持多份，H5 UI 默认单份管理 |
+| 管理端：角色权限配置界面、操作日志、系统配置/公告/风控规则配置、任务观测界面 | 未实现 | 占位页保留；RBAC 当前为角色硬校验；招聘分析预测（AI-ANL-02）为 P2 |
+| 第三方渠道分发（CHN-*） | 未实现 | D15 二期 |
+
+---
+
+## 5. 复跑方式
+
+前置：Docker Desktop 已启动且 `cd deploy && docker compose up -d`（10 容器 Up）。
+
+```bash
+# 1) AI 服务
+cd ai-service && .venv/Scripts/python.exe -m uvicorn app.main:app --port 8200 &
+
+# 2) 10 个 Java 服务 + 网关（全部 NACOS_ENABLED=true）
+export JAVA_HOME=/e/Develop/JDK17
+for m in user company job resume application fair notify analytics hub; do
+  NACOS_ENABLED=true "$JAVA_HOME/bin/java" -jar backend/zpy-$m-service/target/zpy-$m-service-0.1.0-SNAPSHOT.jar &
+done
+NACOS_ENABLED=true "$JAVA_HOME/bin/java" -jar backend/zpy-gateway/target/zpy-gateway-0.1.0-SNAPSHOT.jar &
+
+# 3) E2E（等全部健康后）
+cd ai-service
+PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe ../scripts/e2e/e2e_m1_m2.py   # M1+M2 33 项
+PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe ../scripts/e2e/e2e_m3.py      # M3 19 项
+
+# 4) 前端（三端 dev）
+cd frontend && pnpm --filter hr-web dev & pnpm --filter h5-web dev & pnpm --filter admin-web dev &
+# UI 检查需先起 headless Chrome --remote-debugging-port=9222，再 node scripts/e2e/ui_check_routes.mjs
+```
+
+演示账号：管理员 `13800000000 / Admin@123456`；HR / 求职者可在登录页注册（或使用本地测试库中已有账号）。
+E2E 脚本会生成新手机号数据并在本地库留存测试记录。

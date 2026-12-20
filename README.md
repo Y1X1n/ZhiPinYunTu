@@ -4,10 +4,12 @@ AI 驱动的智能招聘平台：招聘端 Web（PC）/ 应聘端 Web（H5）/ �
 
 仓库：https://github.com/Y1X1n/ZhiPinYunTu （阶段性完成即 commit + push 到 `main`）
 
-- 产品需求文档：[docs/PRD.md](docs/PRD.md)（v0.6，决策 D1–D18 已全部确认）
+- 产品需求文档：[docs/PRD.md](docs/PRD.md)（v1.0，决策 D1–D20 已全部确认）
 - 开发规范与约束：[docs/DEV_STANDARDS.md](docs/DEV_STANDARDS.md)
 - 错误码登记表：[docs/error-codes.md](docs/error-codes.md)
-- 里程碑：M0 骨架 → M1 正向闭环 → M2 回程闭环 → M3 运营增强（详见 PRD 第 11 章）
+- 接口契约：[M1_CONTRACTS.md](docs/M1_CONTRACTS.md) · [M2_CONTRACTS.md](docs/M2_CONTRACTS.md) · [M3_CONTRACTS.md](docs/M3_CONTRACTS.md)
+- **验收报告（M0–M3）**：[docs/ACCEPTANCE_M1-M3.md](docs/ACCEPTANCE_M1-M3.md)（含 E2E 结果与截图）
+- **当前状态**：M0 骨架 → M1 正向闭环 → M2 回程闭环 → M3 运营增强 均已实现并通过运行期验收（E2E 33/33 + 19/19、UI 39 项、后端单测 653）；未完成项见验收报告第 4 节
 
 ## 仓库结构
 
