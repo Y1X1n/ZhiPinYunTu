@@ -3,7 +3,6 @@ import type { RouteRecordRaw } from 'vue-router';
 import { clearAuth, getToken, getUser } from '@zpy/shared';
 import type { UserRole } from '@zpy/shared';
 import H5Layout from '../layouts/H5Layout.vue';
-import PlaceholderPage from '../components/PlaceholderPage.vue';
 import LoginView from '../views/LoginView.vue';
 import MeView from '../views/MeView.vue';
 import HomeView from '../views/HomeView.vue';
@@ -21,6 +20,9 @@ import OfferDetailView from '../views/OfferDetailView.vue';
 import OffersView from '../views/OffersView.vue';
 import ChatView from '../views/ChatView.vue';
 import MessagesView from '../views/MessagesView.vue';
+import AssistantView from '../views/AssistantView.vue';
+import FairsView from '../views/FairsView.vue';
+import FairDetailView from '../views/FairDetailView.vue';
 
 /** 本端允许的角色：应聘端仅 SEEKER 可登录（ACC-03 三端角色隔离） */
 const EXPECTED_ROLE: UserRole = 'SEEKER';
@@ -31,7 +33,8 @@ const HOME_PATH = '/h5';
 /**
  * 应聘端 H5 路由表：与 PRD 8.2 页面清单一一对应（路径不得随意修改，要改先改 PRD）。
  * M1：首页推荐、职位搜索/详情、企业主页、在线简历编辑/附件解析/AI 诊断、投递记录/详情、消息中心；
- * M2：面试邀约、AI 面试房间、Offer 详情、沟通聊天（`/h5/chat/:conversationId`）；求职助手仍为后续里程碑占位页。
+ * M2：面试邀约、AI 面试房间、Offer 详情、沟通聊天（`/h5/chat/:conversationId`）；
+ * M3：求职助手（`/h5/assistant`）、招聘会列表/详情（`/h5/fairs`、`/h5/fairs/:id`）。
  */
 const routes: RouteRecordRaw[] = [
   {
@@ -133,10 +136,21 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '沟通' },
       },
       {
+        path: 'fairs',
+        name: 'h5-fairs',
+        component: FairsView,
+        meta: { title: '招聘会' },
+      },
+      {
+        path: 'fairs/:id',
+        name: 'h5-fair-detail',
+        component: FairDetailView,
+        meta: { title: '招聘会详情' },
+      },
+      {
         path: 'assistant',
         name: 'h5-assistant',
-        component: PlaceholderPage,
-        props: { title: '求职助手', requirement: 'JS-QA-01 / JS-QA-02 / JS-QA-03' },
+        component: AssistantView,
         meta: { title: '求职助手' },
       },
       {

@@ -2,9 +2,10 @@
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { showToast } from 'vant';
-import { ApiError } from '@zpy/shared';
-import { applyForJob, getJobDetail, getMyResumes } from '../api';
+import { ApiError, getToken } from '@zpy/shared';
+import { applyForJob, getJobDetail, getMyResumes, reportJob } from '../api';
 import type { JobDetail, Resume } from '../api';
+import { JOB_REPORT_REASONS } from '../utils/constants';
 import { formatDateTime, formatSalary, formatWorkType, formatWeight, getErrorMessage, toText } from '../utils/format';
 import { goBackOr } from '../utils/navigation';
 import { getResumeId, pickDefaultResume } from '../utils/resume';
@@ -15,9 +16,13 @@ import { getResumeId, pickDefaultResume } from '../utils/resume';
  * - 底部固定「投递简历」：弹出 ActionSheet 选择本人简历（GET /api/resume/resumes/mine，默认选中默认简历；
  *   无简历 → 提示并跳 `/h5/resume`）→ 确认 → POST /api/application/applications {jobId, resumeId}
  *   → 成功 toast + replace `/h5/applications`；失败展示 ApiError.message（40001 已投递过、40002 已下线等）；
- * - 职位不存在（40010）/ 已下线（40002）展示空态。
+ * - 职位不存在（40010）/ 已下线（40002）展示空态；
+ * - 举报职位（M3_CONTRACTS §3、§6.1）：职位详情加载成功且有登录 token 时展示「举报该职位」按钮 →
+ *   底部弹层选择举报原因（默认第一项）+ 补充说明（选填，≤200 字）→ POST /api/job/jobs/{id}/report
+ *   {reason, detail} → 成功 toast「举报已提交，平台将尽快核实」并关闭弹层；失败 toast 后端 message。
  */
 const JOB_GONE_CODES = [40002, 40010];
+const DEFAULT_REPORT_REASON = JOB_REPORT_REASONS[0] ?? '';
 
 const route = useRoute();
 const router = useRouter();
@@ -33,7 +38,15 @@ const resumes = ref<Resume[]>([]);
 const selectedResumeId = ref('');
 const applying = ref(false);
 
+const reportVisible = ref(false);
+const reportReason = ref(DEFAULT_REPORT_REASON);
+const reportDetail = ref('');
+const reportSubmitting = ref(false);
+
 const jobIdParam = computed(() => String(route.params.id ?? ''));
+
+/** 举报入口：仅在职位数据存在且本地有登录 token 时展示（页面本身已由路由守卫要求登录） */
+const canReport = computed(() => Boolean(job.value) && !gone.value && Boolean(getToken()));
 
 const salaryText = computed(() =>
   job.value
@@ -183,6 +196,45 @@ async function confirmApply(): Promise<void> {
   }
 }
 
+function openReport(): void {
+  if (!canReport.value) {
+    return;
+  }
+  reportReason.value = DEFAULT_REPORT_REASON;
+  reportDetail.value = '';
+  reportVisible.value = true;
+}
+
+function selectReportReason(reason: string): void {
+  reportReason.value = reason;
+}
+
+async function submitReport(): Promise<void> {
+  const current = job.value;
+  if (!current || reportSubmitting.value) {
+    return;
+  }
+  const reason = reportReason.value.trim();
+  if (!reason) {
+    showToast('请选择举报原因');
+    return;
+  }
+  reportSubmitting.value = true;
+  try {
+    await reportJob(current.id ?? jobIdParam.value, {
+      reason,
+      detail: reportDetail.value.trim() || undefined,
+    });
+    reportVisible.value = false;
+    showToast('举报已提交，平台将尽快核实');
+  } catch (err) {
+    // 40010 职位不存在等：展示后端 message
+    showToast(getErrorMessage(err, '举报失败，请稍后重试'));
+  } finally {
+    reportSubmitting.value = false;
+  }
+}
+
 function goCompany(): void {
   if (companyId.value) {
     void router.push(`/h5/companies/${companyId.value}`);
@@ -299,6 +351,12 @@ onMounted(() => {
           <p class="profile-summary">{{ profileSummary }}</p>
         </div>
       </section>
+
+      <div v-if="canReport" class="job-report-row">
+        <van-button size="small" plain round class="job-report-btn" @click="openReport">
+          举报该职位
+        </van-button>
+      </div>
     </template>
 
     <div v-if="job && !gone" class="action-bar">
@@ -352,6 +410,59 @@ onMounted(() => {
             @click="confirmApply"
           >
             确认投递
+          </van-button>
+        </div>
+      </div>
+    </van-action-sheet>
+
+    <van-action-sheet
+      v-model:show="reportVisible"
+      title="举报该职位"
+      cancel-text="取消"
+      round
+      safe-area-inset-bottom
+      :close-on-click-overlay="!reportSubmitting"
+    >
+      <div class="report-sheet">
+        <p class="report-sheet-tip">请选择举报原因</p>
+        <van-radio-group v-model="reportReason">
+          <van-cell-group :border="false">
+            <van-cell
+              v-for="reason in JOB_REPORT_REASONS"
+              :key="reason"
+              :title="reason"
+              clickable
+              center
+              @click="selectReportReason(reason)"
+            >
+              <template #right-icon>
+                <van-radio :name="reason" icon-size="18px" />
+              </template>
+            </van-cell>
+          </van-cell-group>
+        </van-radio-group>
+        <div class="report-detail">
+          <van-field
+            v-model="reportDetail"
+            type="textarea"
+            maxlength="200"
+            show-word-limit
+            :autosize="{ minHeight: 72, maxHeight: 140 }"
+            placeholder="可补充具体问题（选填）"
+            class="report-detail-field"
+          />
+        </div>
+        <div class="report-sheet-actions">
+          <van-button
+            block
+            round
+            type="primary"
+            :loading="reportSubmitting"
+            loading-text="提交中..."
+            :disabled="reportSubmitting"
+            @click="submitReport"
+          >
+            提交举报
           </van-button>
         </div>
       </div>
@@ -533,6 +644,43 @@ onMounted(() => {
 }
 
 .resume-sheet-actions {
+  margin-top: 16px;
+  padding: 0 4px;
+}
+
+.job-report-row {
+  display: flex;
+  justify-content: center;
+  padding: 14px 12px 0;
+}
+
+.job-report-btn {
+  color: #969799;
+  border-color: #dcdee0;
+}
+
+.report-sheet {
+  padding: 4px 12px 16px;
+}
+
+.report-sheet-tip {
+  margin: 0 4px 8px;
+  font-size: 13px;
+  color: #969799;
+}
+
+.report-detail {
+  margin-top: 12px;
+  padding: 0 4px;
+}
+
+.report-detail-field {
+  padding: 8px 10px;
+  background-color: #f7f8fa;
+  border-radius: 8px;
+}
+
+.report-sheet-actions {
   margin-top: 16px;
   padding: 0 4px;
 }

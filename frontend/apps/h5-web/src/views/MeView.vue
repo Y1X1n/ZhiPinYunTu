@@ -114,6 +114,12 @@ onMounted(() => {
         @click="router.push('/h5/resume/diagnosis')"
       />
       <van-cell
+        title="求职助手"
+        icon="chat-o"
+        is-link
+        @click="router.push('/h5/assistant')"
+      />
+      <van-cell
         title="我的 Offer"
         icon="bill-o"
         is-link

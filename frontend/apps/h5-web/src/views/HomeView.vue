@@ -11,6 +11,7 @@ import { getErrorMessage } from '../utils/format';
 /**
  * 应聘端首页（`/h5`）：
  * - 顶部搜索框：点击 / 回车跳转 `/h5/jobs?keyword=`；
+ * - 「招聘会」入口卡片（M3）：跳转 `/h5/fairs`；
  * - 「为你推荐」：GET /api/job/jobs/recommend?limit=10，展示 strategy 标签 + 职位卡片；
  * - 加载失败展示错误信息 + 重试；卡片点击进入 `/h5/jobs/:id`。
  */
@@ -50,6 +51,10 @@ function goJobs(): void {
   void router.push('/h5/jobs');
 }
 
+function goFairs(): void {
+  void router.push('/h5/fairs');
+}
+
 function openJob(id: EntityId): void {
   void router.push(`/h5/jobs/${id}`);
 }
@@ -77,6 +82,23 @@ onMounted(() => {
         />
       </div>
     </header>
+
+    <section
+      class="home-fair-entry"
+      role="button"
+      tabindex="0"
+      @click="goFairs"
+      @keyup.enter="goFairs"
+    >
+      <div class="home-fair-icon" aria-hidden="true">
+        <van-icon name="calendar-o" />
+      </div>
+      <div class="home-fair-text">
+        <p class="home-fair-title">招聘会</p>
+        <p class="home-fair-desc">校园招聘会 · 社会招聘会，集中浏览参展企业与职位</p>
+      </div>
+      <van-icon name="arrow" class="home-fair-arrow" />
+    </section>
 
     <section class="home-section">
       <div class="home-section-head">
@@ -150,6 +172,58 @@ onMounted(() => {
 .home-search :deep(.van-search__content) {
   background-color: #ffffff;
   box-shadow: 0 2px 8px rgba(25, 137, 250, 0.08);
+}
+
+.home-fair-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 12px 0;
+  padding: 12px 14px;
+  background: linear-gradient(135deg, #e8f3ff 0%, #ffffff 70%);
+  border: 1px solid #d6e9ff;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.home-fair-entry:active {
+  background-color: #f2f8ff;
+}
+
+.home-fair-icon {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  font-size: 22px;
+  color: #ffffff;
+  background: linear-gradient(135deg, #1989fa 0%, #5aa9ff 100%);
+  border-radius: 10px;
+}
+
+.home-fair-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.home-fair-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: #323233;
+}
+
+.home-fair-desc {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: #646566;
+}
+
+.home-fair-arrow {
+  flex-shrink: 0;
+  color: #c8c9cc;
 }
 
 .home-section {

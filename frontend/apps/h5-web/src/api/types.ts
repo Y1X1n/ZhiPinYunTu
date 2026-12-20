@@ -1,5 +1,6 @@
 /**
- * 应聘端业务类型定义（严格对齐 docs/M1_CONTRACTS.md §3–§6 与 docs/M2_CONTRACTS.md §0–§1）。
+ * 应聘端业务类型定义（严格对齐 docs/M1_CONTRACTS.md §3–§6、docs/M2_CONTRACTS.md §0–§1
+ * 与 docs/M3_CONTRACTS.md §1/§3/§5）。
  * 枚举值使用后端英文大写，中文文案由 `src/utils/constants.ts` 统一映射。
  */
 
@@ -399,4 +400,97 @@ export interface ChatMessage {
 export interface ChatMessagesResult {
   items: ChatMessage[];
   latestId?: EntityId | null;
+}
+
+/* ============================== 求职助手 AI 问答（M3 §5） ============================== */
+
+/** 问答消息角色（与后端 AI-QA 接口约束一致） */
+export type QaRole = 'user' | 'assistant';
+
+/** POST /api/ai/qa/chat 单条历史消息 */
+export interface QaChatMessage {
+  role: QaRole;
+  content: string;
+}
+
+/** POST /api/ai/qa/chat 可选上下文（如当前页面 / 简历 / 职位摘要） */
+export interface QaChatContext {
+  page?: string;
+  resume?: Record<string, unknown>;
+  job?: Record<string, unknown>;
+}
+
+/** POST /api/ai/qa/chat 请求体（messages 非空、最后一条 role=user、≤20 条、单条 ≤2000 字） */
+export interface QaChatRequest {
+  messages: QaChatMessage[];
+  context?: QaChatContext;
+}
+
+/** POST /api/ai/qa/chat 响应 */
+export interface QaChatResult {
+  reply: string;
+  suggestions?: string[];
+}
+
+/* ============================== 招聘会（M3 §1） ============================== */
+
+/** 招聘会类型：CAMPUS 校园招聘会 / SOCIAL 社会招聘会 */
+export type FairType = 'CAMPUS' | 'SOCIAL';
+
+/** 公开招聘会列表项（GET /api/fair/fairs，仅 PUBLISHED） */
+export interface FairListItem {
+  id: EntityId;
+  title: string;
+  type: FairType | string;
+  startAt: string;
+  endAt: string;
+  location?: string | null;
+  onlineUrl?: string | null;
+  description?: string | null;
+  coverUrl?: string | null;
+  /** APPROVED 参展企业数 */
+  companyCount?: number | null;
+}
+
+/** 招聘会参展企业（GET /api/fair/fairs/{id} 的 companies 项） */
+export interface FairCompany {
+  companyId: EntityId;
+  companyName?: string | null;
+}
+
+/**
+ * 招聘会关联职位：契约字段与 `JobCard` 完全对齐
+ * （id/title/companyName/city/category/workType/salaryMin/salaryMax/salaryNegotiable/experience/education），
+ * 可直接复用 `components/JobCard.vue`。
+ */
+export type FairJob = JobCard;
+
+/** 公开招聘会详情（GET /api/fair/fairs/{id}；仅 PUBLISHED，否则 42001） */
+export interface FairDetail {
+  id: EntityId;
+  title: string;
+  type: FairType | string;
+  startAt: string;
+  endAt: string;
+  location?: string | null;
+  onlineUrl?: string | null;
+  description?: string | null;
+  coverUrl?: string | null;
+  companies: FairCompany[];
+  jobs: FairJob[];
+}
+
+/* ============================== 职位举报（M3 §3） ============================== */
+
+/** POST /api/job/jobs/{id}/report 请求体（reason 1–100 字；detail 选填） */
+export interface ReportJobPayload {
+  reason: string;
+  detail?: string;
+}
+
+/** POST /api/job/jobs/{id}/report 响应（同用户同职位已有 PENDING 举报时幂等返回已有记录） */
+export interface ReportJobResult {
+  id: EntityId;
+  jobId: EntityId;
+  status: string;
 }

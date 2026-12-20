@@ -153,3 +153,63 @@ export function diagnosisSeverityMeta(severity?: string | null): SeverityMeta {
   const key = (severity ?? '').toUpperCase();
   return SEVERITY_META[key] ?? { label: severity || '提示', color: '#969799' };
 }
+
+/** 招聘会类型中文映射（M3_CONTRACTS §1：job_fairs.type） */
+export const FAIR_TYPE_LABELS: Record<string, string> = {
+  CAMPUS: '校园招聘会',
+  SOCIAL: '社会招聘会',
+};
+
+export const FAIR_TYPE_TAG_TYPES: Record<string, VanTagType> = {
+  CAMPUS: 'primary',
+  SOCIAL: 'success',
+};
+
+export function fairTypeLabel(type?: string | null): string {
+  if (!type) {
+    return '-';
+  }
+  return FAIR_TYPE_LABELS[type] ?? type;
+}
+
+export function fairTypeTagType(type?: string | null): VanTagType {
+  if (!type) {
+    return 'default';
+  }
+  return FAIR_TYPE_TAG_TYPES[type] ?? 'default';
+}
+
+/** 职位举报原因选项（M3_CONTRACTS §6.1，默认选中第一项） */
+export const JOB_REPORT_REASONS: string[] = [
+  '虚假职位',
+  '薪资不实',
+  '涉嫌传销或诈骗',
+  '歧视性内容',
+  '其他',
+];
+
+/** 求职助手欢迎语（M3_CONTRACTS §6.1） */
+export const QA_WELCOME_MESSAGE =
+  '你好，我是智聘云图求职助手，可以帮你优化简历、准备面试、解读职位。有什么可以帮你？';
+
+/** 求职助手默认快捷问题（接口返回 suggestions 时将被替换） */
+export const QA_DEFAULT_SUGGESTIONS: string[] = [
+  '如何优化我的简历？',
+  '帮我准备面试',
+  '这个平台怎么投递职位？',
+];
+
+/** 求职助手会话 localStorage 键名（仅保存 role/content 数组） */
+export const QA_STORAGE_KEY = 'zpy_qa_messages_v1';
+
+/** 求职助手本地最多保留的消息条数 */
+export const QA_MAX_STORED_MESSAGES = 40;
+
+/** 求职助手单次请求最多携带的历史消息条数（与后端 AI-QA 限制一致） */
+export const QA_MAX_REQUEST_MESSAGES = 20;
+
+/** 求职助手单条消息最大长度（与后端 AI-QA 限制一致） */
+export const QA_MAX_MESSAGE_LENGTH = 2000;
+
+/** 求职助手网络失败提示文案 */
+export const QA_ERROR_REPLY = '网络开小差了，请稍后重试';
