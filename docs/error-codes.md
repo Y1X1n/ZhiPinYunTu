@@ -37,6 +37,9 @@
 | 41004 | RESUME_PARSE_FAILED | 简历解析失败，请检查文件内容 | JS-RES-02 | 启用（M1） |
 | 60004 | FILE_UPLOAD_FAILED | 文件上传失败 | 对象存储 | 启用（M1） |
 | 60005 | FILE_TOO_LARGE | 文件大小超出限制 | 上传校验（≤10MB） | 启用（M1） |
+| 30010 | MEMBER_ALREADY_EXISTS | 该用户已是企业成员 | company-service | 启用（M5） |
+| 30011 | MEMBER_NOT_FOUND | 企业成员不存在 | company-service | 启用（M5） |
+| 30012 | MEMBER_USER_INVALID | 仅招聘端 HR 账号可加入企业 | company-service | 启用（M5） |
 | 40040 | INVITE_NOT_FOUND | 面试邀约不存在 | application-service | 启用（M2） |
 | 40041 | INVITE_STATE_INVALID | 当前邀约状态不可执行该操作 | application-service | 启用（M2） |
 | 40042 | INVITE_EXPIRED | 面试邀约已过期 | application-service | 启用（M2） |
