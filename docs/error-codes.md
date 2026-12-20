@@ -23,6 +23,20 @@
 | 50002 | ASR_FAILED | 语音识别失败，可改用文字作答 | AI-VOC-01 | 启用 |
 | 50003 | AI_PROCESSING | 评分/报告生成中 | 匹配评估、面试评分 | 启用 |
 | 60001 | FILE_TYPE_NOT_ALLOWED | 文件类型不支持 | 上传校验 | 启用 |
+| 30003 | COMPANY_NOT_FOUND | 企业资料不存在 | company-service | 启用（M1） |
+| 30004 | COMPANY_INFO_INCOMPLETE | 请完善企业资料与资质后再提交 | HR-ENT-03 | 启用（M1） |
+| 30005 | COMPANY_AUDIT_STATE_INVALID | 当前认证状态不可执行该操作 | company-service | 启用（M1） |
+| 40010 | JOB_NOT_FOUND | 职位不存在 | job-service | 启用（M1） |
+| 40011 | JOB_STATE_INVALID | 当前职位状态不可执行该操作 | HR-JOB-03 / 审核 | 启用（M1） |
+| 40012 | JOB_COMPANY_REQUIRED | 请先完成企业入驻与认证 | HR-JOB-03 | 启用（M1） |
+| 40013 | AI_GENERATE_FAILED | 智能生成失败，请稍后重试 | HR-JOB-02 | 启用（M1） |
+| 40014 | JOB_REVIEW_NOT_FOUND | 审核任务不存在 | ADM-CRC-01 | 启用（M1） |
+| 40030 | APPLICATION_NOT_FOUND | 投递记录不存在 | application-service | 启用（M1） |
+| 41001 | RESUME_NOT_FOUND | 简历不存在 | resume-service | 启用（M1） |
+| 41003 | AI_DIAGNOSE_FAILED | 简历诊断失败，请稍后重试 | JS-RES-03 | 启用（M1） |
+| 41004 | RESUME_PARSE_FAILED | 简历解析失败，请检查文件内容 | JS-RES-02 | 启用（M1） |
+| 60004 | FILE_UPLOAD_FAILED | 文件上传失败 | 对象存储 | 启用（M1） |
+| 60005 | FILE_TOO_LARGE | 文件大小超出限制 | 上传校验（≤10MB） | 启用（M1） |
 | 60002 | RATE_LIMITED | 请求过于频繁，请稍后再试 | 网关限流 | 启用 |
 | 60003 | SERVICE_UNAVAILABLE | 服务暂不可用 | 熔断/降级 | 启用 |
 | 60999 | INTERNAL_ERROR | 系统繁忙，请稍后再试 | 未知异常兜底 | 启用 |

@@ -159,6 +159,7 @@ ZhiPinYunTu/
 | 40xxx | 职位 / 投递 / 面试 / Offer / 状态机 | 40001 重复投递；40002 职位已下线；40003 非法状态流转；40004 并发冲突请重试 |
 | 50xxx | AI 服务 / 外部模型 / 语音 | 50001 模型调用超时；50002 语音识别失败；50003 评分生成中 |
 | 60xxx | 文件 / 存储 / 限流 / 系统 | 60001 文件类型不支持；60002 触发限流；60003 服务暂不可用 |
+| 41xxx | 简历（P1 分段，M1 启用） | 41001 简历不存在；41003 简历诊断失败；41004 简历解析失败 |
 
 - 后端统一 `BizException(ErrorCode)` + `@RestControllerAdvice` 全局异常处理；未知异常映射 `60999 系统繁忙`，堆栈只进日志不进响应。
 - 错误码/提示文案变更需同步更新 `docs/error-codes.md`。
@@ -192,6 +193,9 @@ ZhiPinYunTu/
 ### 4.6 网关与服务通信
 
 - 所有外部流量经网关（18080），业务服务端口不对外暴露（本地仅绑定 loopback / 内网）。
+- 鉴权双层校验：网关对带 `Authorization` 的请求先验签（无效直接 401），无 `Authorization` 的请求透传给下游，由下游 `@PublicApi` / `AuthInterceptor` 做最终鉴权。
+- 服务间内部接口：方法或类标注 `@InternalApi`，要求请求头 `X-Internal-Token` 等于 `${INTERNAL_TOKEN:zpy-internal-dev-token}`，否则 20003；此类接口不经网关对外暴露（仅内网/本地直连）。
+- 服务间 HTTP（本地开发）：下游地址通过环境变量配置（如 `ZPY_COMPANY_SERVICE_URL`、`ZPY_JOB_SERVICE_URL`、`ZPY_RESUME_SERVICE_URL`、`ZPY_APPLICATION_SERVICE_URL`、`AI_SERVICE_URL`，默认 `http://127.0.0.1:<port>`），不硬编码进业务代码；集群部署时再切换为 Nacos 服务名。调用方需转发调用者 `Authorization` 时按各接口契约执行。
 - 网关职责：路由、JWT 校验、限流（Redis RequestRateLimiter 或 Sentinel）、熔断、CORS 统一配置；下游二次鉴权。
 - 服务间同步：OpenFeign（显式超时 + fallback）或 RestClient + LoadBalancer；**禁止硬编码 URL**，用 Nacos 注册名 `zpy-<domain>-service`。
 - 异步：核心事件发 Kafka（见 §6.3）；**禁止同步串联多个 AI 调用**；交互式调用直连 AI 服务且必须有超时。
