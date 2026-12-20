@@ -1,0 +1,16 @@
+{
+  "name": "zpy-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "智聘云图前端 monorepo（pnpm workspace）：hr-web / h5-web / admin-web / @zpy/shared",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "preview": "pnpm -r --parallel preview"
+  }
+}

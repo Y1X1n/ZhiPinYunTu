@@ -1,0 +1,23 @@
+packages:
+  - apps/*
+  - packages/*
+
+# workspace 内统一依赖版本（pnpm catalog，各包 package.json 用 "catalog:" 引用）
+catalog:
+  vue: ^3.5.48
+  vue-router: ^4.6.5
+  pinia: ^3.0.4
+  element-plus: ^2.14.10
+  vant: ^4.10.2
+  vite: ^8.4.4
+  "@vitejs/plugin-vue": ^6.1.2
+  typescript: ~5.9.3
+  vue-tsc: ^3.4.4
+
+minimumReleaseAgeExclude:
+  - "@volar/language-core@2.4.35"
+  - "@volar/language-service@2.4.35"
+  - "@volar/source-map@2.4.35"
+  - "@volar/typescript@2.4.35"
+  - "@vue/language-core@3.4.4"
+  - vue-tsc@3.4.4
