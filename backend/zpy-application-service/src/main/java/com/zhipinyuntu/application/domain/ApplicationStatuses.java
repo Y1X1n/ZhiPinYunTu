@@ -1,7 +1,7 @@
 package com.zhipinyuntu.application.domain;
 
 /**
- * 投递域枚举常量（英文大写，M1_CONTRACTS §6；中文文案由前端映射）。
+ * 投递域枚举常量（英文大写，M1_CONTRACTS §6 / M2_CONTRACTS §0.3；中文文案由前端映射）。
  *
  * @author zhipinyuntu
  */
@@ -31,6 +31,38 @@ public final class ApplicationStatuses {
     public static final String OPERATOR_USER = "USER";
     public static final String OPERATOR_HR = "HR";
     public static final String OPERATOR_SYSTEM = "SYSTEM";
+
+    // ---- interview_invites.status（M2_CONTRACTS §0.3） ----
+    /** 待确认。 */
+    public static final String INVITE_PENDING = "PENDING";
+    /** 已确认（待作答 / 作答中）。 */
+    public static final String INVITE_CONFIRMED = "CONFIRMED";
+    /** 已拒绝。 */
+    public static final String INVITE_DECLINED = "DECLINED";
+    /** 已完成。 */
+    public static final String INVITE_COMPLETED = "COMPLETED";
+    /** 已过期。 */
+    public static final String INVITE_EXPIRED = "EXPIRED";
+    /** 已撤回（HR 拒绝投递时同步撤回）。 */
+    public static final String INVITE_WITHDRAWN = "WITHDRAWN";
+
+    // ---- offers.status（M2_CONTRACTS §0.3；注意与 applications.status=OFFER_SENT 区分） ----
+    /** 待接受。 */
+    public static final String OFFER_STATUS_SENT = "SENT";
+    /** 已接受。 */
+    public static final String OFFER_STATUS_ACCEPTED = "ACCEPTED";
+    /** 已拒绝。 */
+    public static final String OFFER_STATUS_DECLINED = "DECLINED";
+    /** 已过期。 */
+    public static final String OFFER_STATUS_EXPIRED = "EXPIRED";
+
+    // ---- interview_sessions.status（MongoDB，M2_CONTRACTS §1.2） ----
+    /** 作答中。 */
+    public static final String SESSION_IN_PROGRESS = "IN_PROGRESS";
+    /** 已完成。 */
+    public static final String SESSION_COMPLETED = "COMPLETED";
+    /** 已过期。 */
+    public static final String SESSION_EXPIRED = "EXPIRED";
 
     private ApplicationStatuses() {
     }

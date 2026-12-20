@@ -8,6 +8,9 @@ import java.util.List;
 /**
  * 投递详情（求职者本人视角；M1_CONTRACTS §6 GET /api/application/applications/{id}；不含评分与理由，D8）。
  *
+ * <p>M2_CONTRACTS §1.5：新增 {@code conversationId}（可空）、{@code latestInvite}（最新邀约摘要，可空）、
+ * {@code offer}（Offer 摘要，可空）。</p>
+ *
  * @author zhipinyuntu
  */
 public record ApplicationSeekerDetail(
@@ -19,6 +22,9 @@ public record ApplicationSeekerDetail(
         String matchStatus,
         JsonNode resumeSnapshot,
         List<ApplicationTimelineItem> timeline,
+        Long conversationId,
+        LatestInviteSummary latestInvite,
+        OfferSummary offer,
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt) {
 }

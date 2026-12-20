@@ -15,14 +15,22 @@ import com.zhipinyuntu.application.dto.ApplicationSeekerDetail;
 import com.zhipinyuntu.application.dto.ApplicationSeekerListItem;
 import com.zhipinyuntu.application.dto.ApplicationTimelineItem;
 import com.zhipinyuntu.application.dto.ApplyRequest;
+import com.zhipinyuntu.application.dto.LatestInviteSummary;
 import com.zhipinyuntu.application.dto.MatchResultRequest;
 import com.zhipinyuntu.application.dto.MatchResultResponse;
 import com.zhipinyuntu.application.dto.MatchStatusRequest;
 import com.zhipinyuntu.application.dto.MatchStatusResponse;
+import com.zhipinyuntu.application.dto.OfferSummary;
 import com.zhipinyuntu.application.dto.RejectRequest;
 import com.zhipinyuntu.application.error.ApplicationErrorCode;
 import com.zhipinyuntu.application.event.ApplicationSubmittedPayload;
+import com.zhipinyuntu.application.domain.Conversation;
+import com.zhipinyuntu.application.domain.InterviewInvite;
+import com.zhipinyuntu.application.domain.Offer;
 import com.zhipinyuntu.application.repository.ApplicationRepository;
+import com.zhipinyuntu.application.repository.ConversationRepository;
+import com.zhipinyuntu.application.repository.InterviewInviteRepository;
+import com.zhipinyuntu.application.repository.OfferRepository;
 import com.zhipinyuntu.application.repository.TimelineRepository;
 import com.zhipinyuntu.common.error.BizException;
 import com.zhipinyuntu.common.error.CommonErrorCode;
@@ -45,9 +53,11 @@ import java.util.Set;
  *   <li>投递（SEEKER）：job 快照校验（40010/40002）→ 转发求职者 Token 取简历（41001/20003）→
  *       唯一约束防重（40001）→ 落库 SUBMITTED/PENDING + 快照 + timeline → 事务提交后发 Kafka
  *       {@code zpy.application.submitted}、通知 HR（APPLICATION_NEW）、best-effort apply-count；</li>
- *   <li>本人列表（不含评分）、详情（SEEKER 本人不含评分 / HR 本企业含评分与理由，越权 20003）；</li>
+ *   <li>本人列表（不含评分）、详情（SEEKER 本人不含评分 / HR 本企业含评分与理由，越权 20003）；
+ *       详情附 {@code conversationId / latestInvite / offer} 摘要（M2_CONTRACTS §1.5，读取时执行懒过期）；</li>
  *   <li>HR 列表（本企业，默认 {@code match_score DESC NULLS LAST, created_at DESC}）；</li>
- *   <li>HR 标记不合适（状态守卫 40003，通知求职者）；</li>
+ *   <li>HR 标记不合适（M2_CONTRACTS §1.5：允许状态扩展为 TO_REVIEW/CHATTING/INVITED/INTERVIEWING/
+ *       INTERVIEW_DONE/OFFER_EXPIRED/DECLINED，存在 PENDING/CONFIRMED 邀约同步置 WITHDRAWN；状态守卫 40003，通知求职者）；</li>
  *   <li>内部接口 match-status / match-result（状态守卫：仅 SUBMITTED/MATCHING 才推进 TO_REVIEW 并写，
  *       timeline；终态不覆盖，幂等）。</li>
  * </ul>
@@ -70,9 +80,11 @@ public class ApplicationService {
     /** 职位状态：仅 PUBLISHED 可投递。 */
     public static final String JOB_STATUS_PUBLISHED = "PUBLISHED";
 
-    /** 允许 HR 标记不合适的状态（M1_CONTRACTS §6）。 */
+    /** 允许 HR 标记不合适的状态（M1_CONTRACTS §6 + M2_CONTRACTS §1.5 扩展）。 */
     private static final Set<String> REJECTABLE_STATUSES = Set.of(
-            ApplicationStatuses.TO_REVIEW, ApplicationStatuses.CHATTING, ApplicationStatuses.INTERVIEW_DONE);
+            ApplicationStatuses.TO_REVIEW, ApplicationStatuses.CHATTING, ApplicationStatuses.INVITED,
+            ApplicationStatuses.INTERVIEWING, ApplicationStatuses.INTERVIEW_DONE,
+            ApplicationStatuses.OFFER_EXPIRED, ApplicationStatuses.DECLINED);
     /** 全部合法投递状态（用于 HR 列表 status 过滤参数校验）。 */
     private static final Set<String> ALL_STATUSES = Set.of(
             ApplicationStatuses.SUBMITTED, ApplicationStatuses.MATCHING, ApplicationStatuses.TO_REVIEW,
@@ -86,6 +98,10 @@ public class ApplicationService {
     private final ResumeClient resumeClient;
     private final CompanyClient companyClient;
     private final EventPublisher eventPublisher;
+    private final ConversationRepository conversationRepository;
+    private final InterviewInviteRepository inviteRepository;
+    private final OfferRepository offerRepository;
+    private final LazyExpiryService lazyExpiryService;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
 
@@ -95,6 +111,10 @@ public class ApplicationService {
                               ResumeClient resumeClient,
                               CompanyClient companyClient,
                               EventPublisher eventPublisher,
+                              ConversationRepository conversationRepository,
+                              InterviewInviteRepository inviteRepository,
+                              OfferRepository offerRepository,
+                              LazyExpiryService lazyExpiryService,
                               ObjectMapper objectMapper,
                               PlatformTransactionManager transactionManager) {
         this.applicationRepository = applicationRepository;
@@ -103,6 +123,10 @@ public class ApplicationService {
         this.resumeClient = resumeClient;
         this.companyClient = companyClient;
         this.eventPublisher = eventPublisher;
+        this.conversationRepository = conversationRepository;
+        this.inviteRepository = inviteRepository;
+        this.offerRepository = offerRepository;
+        this.lazyExpiryService = lazyExpiryService;
         this.objectMapper = objectMapper;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
@@ -170,7 +194,7 @@ public class ApplicationService {
 
         Application created = applicationRepository.findById(applicationId)
                 .orElseThrow(() -> new BizException(ApplicationErrorCode.APPLICATION_NOT_FOUND));
-        return toHrDetail(created, timelineRepository.findByApplicationId(applicationId));
+        return toHrDetail(created, timelineRepository.findByApplicationId(applicationId), DetailExtras.EMPTY);
     }
 
     /**
@@ -196,24 +220,33 @@ public class ApplicationService {
     /**
      * 投递详情：不存在 40030；SEEKER 本人返回不含评分与理由的视图；HR 本企业返回含评分与理由的视图；
      * 越权 / 其他角色 20003。
+     *
+     * <p>M2_CONTRACTS §1.5：附 {@code conversationId / latestInvite / offer} 摘要；读取最新邀约 / Offer 时执行懒过期
+     * （可能联动投递状态，过期后重新读取投递与时间线）。</p>
      */
     public Object getDetail(long uid, String role, String authorization, long id) {
         Application app = applicationRepository.findById(id)
                 .orElseThrow(() -> new BizException(ApplicationErrorCode.APPLICATION_NOT_FOUND));
-        if ("SEEKER".equals(role)) {
+        boolean isSeeker = "SEEKER".equals(role);
+        boolean isHr = "HR".equals(role);
+        if (!isSeeker && !isHr) {
+            throw new BizException(CommonErrorCode.FORBIDDEN);
+        }
+        if (isSeeker) {
             if (app.seekerUserId() != uid) {
                 throw new BizException(CommonErrorCode.FORBIDDEN);
             }
-            return toSeekerDetail(app, timelineRepository.findByApplicationId(app.id()));
-        }
-        if ("HR".equals(role)) {
+        } else {
             Long companyId = companyClient.getCompanyId(authorization);
             if (companyId == null || app.companyId() != companyId) {
                 throw new BizException(CommonErrorCode.FORBIDDEN);
             }
-            return toHrDetail(app, timelineRepository.findByApplicationId(app.id()));
         }
-        throw new BizException(CommonErrorCode.FORBIDDEN);
+        DetailExtras extras = loadExtrasWithLazyExpiry(app);
+        Application fresh = extras.appStatusChanged()
+                ? applicationRepository.findById(id).orElse(app) : app;
+        List<ApplicationTimelineItem> timeline = timelineRepository.findByApplicationId(id);
+        return isSeeker ? toSeekerDetail(fresh, timeline, extras) : toHrDetail(fresh, timeline, extras);
     }
 
     // ------------------------------------------------------------------
@@ -267,6 +300,11 @@ public class ApplicationService {
             if (rows == 0) {
                 throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT);
             }
+            // M2_CONTRACTS §1.5：存在 PENDING / CONFIRMED 邀约时同步置 WITHDRAWN
+            int withdrawn = inviteRepository.withdrawPendingOrConfirmed(id);
+            if (withdrawn > 0) {
+                log.info("投递被标记不合适，同步撤回邀约 applicationId={} withdrawn={}", id, withdrawn);
+            }
             timelineRepository.insert(id, locked.status(), ApplicationStatuses.REJECTED,
                     ApplicationStatuses.OPERATOR_HR, hrUid, remark);
             return applicationRepository.findById(id).orElse(locked);
@@ -275,7 +313,10 @@ public class ApplicationService {
         notifyQuietly(() -> eventPublisher.notifyUser(app.seekerUserId(), NOTIFY_TYPE_APPLICATION_STATUS,
                 "投递状态更新", "您投递的《" + jobTitle + "》暂不合适"), "APPLICATION_STATUS", app.seekerUserId(), id);
         Application after = applicationRepository.findById(id).orElse(updated);
-        return toHrDetail(after, timelineRepository.findByApplicationId(id));
+        DetailExtras extras = loadExtrasWithLazyExpiry(after);
+        Application fresh = extras.appStatusChanged()
+                ? applicationRepository.findById(id).orElse(after) : after;
+        return toHrDetail(fresh, timelineRepository.findByApplicationId(id), extras);
     }
 
     // ------------------------------------------------------------------
@@ -405,16 +446,66 @@ public class ApplicationService {
         }
     }
 
-    private static ApplicationSeekerDetail toSeekerDetail(Application app, List<ApplicationTimelineItem> timeline) {
-        return new ApplicationSeekerDetail(
-                app.id(), app.jobId(), app.jobTitle(), app.companyName(), app.status(), app.matchStatus(),
-                app.resumeSnapshot(), timeline == null ? List.of() : timeline, app.createdAt(), app.updatedAt());
+    /**
+     * 加载详情附加摘要（conversationId / latestInvite / offer），读取时对最新邀约与 Offer 执行懒过期。
+     *
+     * @return 摘要与「投递状态是否因懒过期而变化」标记
+     */
+    private DetailExtras loadExtrasWithLazyExpiry(Application app) {
+        boolean statusChanged = false;
+        Long conversationId = conversationRepository.findByApplicationId(app.id())
+                .map(Conversation::id)
+                .orElse(null);
+        InterviewInvite latestInvite = inviteRepository.findLatestByApplicationId(app.id()).orElse(null);
+        if (latestInvite != null && lazyExpiryService.expireInviteIfDue(latestInvite)) {
+            statusChanged = true;
+            latestInvite = inviteRepository.findLatestByApplicationId(app.id()).orElse(latestInvite);
+        }
+        Offer offer = offerRepository.findByApplicationId(app.id()).orElse(null);
+        if (offer != null && lazyExpiryService.expireOfferIfDue(offer)) {
+            statusChanged = true;
+            offer = offerRepository.findByApplicationId(app.id()).orElse(offer);
+        }
+        LatestInviteSummary inviteSummary = latestInvite == null ? null : new LatestInviteSummary(
+                latestInvite.id(), latestInvite.status(), latestInvite.confirmDeadline(),
+                latestInvite.answerDeadline(), latestInvite.questionsReady(), latestInvite.reportReady(),
+                latestInvite.note(), latestInvite.focus());
+        OfferSummary offerSummary = offer == null ? null : new OfferSummary(
+                offer.id(), offer.position(), offer.status(), offer.validUntil());
+        return new DetailExtras(conversationId, inviteSummary, offerSummary, statusChanged);
     }
 
-    private static ApplicationHrDetail toHrDetail(Application app, List<ApplicationTimelineItem> timeline) {
+    private static ApplicationSeekerDetail toSeekerDetail(Application app, List<ApplicationTimelineItem> timeline,
+                                                          DetailExtras extras) {
+        DetailExtras safe = extras == null ? DetailExtras.EMPTY : extras;
+        return new ApplicationSeekerDetail(
+                app.id(), app.jobId(), app.jobTitle(), app.companyName(), app.status(), app.matchStatus(),
+                app.resumeSnapshot(), timeline == null ? List.of() : timeline,
+                safe.conversationId(), safe.latestInvite(), safe.offer(),
+                app.createdAt(), app.updatedAt());
+    }
+
+    private static ApplicationHrDetail toHrDetail(Application app, List<ApplicationTimelineItem> timeline,
+                                                  DetailExtras extras) {
+        DetailExtras safe = extras == null ? DetailExtras.EMPTY : extras;
         return new ApplicationHrDetail(
                 app.id(), app.jobId(), app.jobTitle(), app.companyName(), app.seekerUserId(), app.seekerName(),
                 app.status(), app.matchStatus(), app.resumeSnapshot(), timeline == null ? List.of() : timeline,
-                app.matchScore(), app.matchDimensions(), app.matchReason(), app.createdAt(), app.updatedAt());
+                app.matchScore(), app.matchDimensions(), app.matchReason(),
+                safe.conversationId(), safe.latestInvite(), safe.offer(),
+                app.createdAt(), app.updatedAt());
+    }
+
+    /**
+     * 详情附加摘要（M2_CONTRACTS §1.5）。
+     *
+     * @param conversationId   会话 id（可空）
+     * @param latestInvite     最新邀约摘要（可空）
+     * @param offer            Offer 摘要（可空）
+     * @param appStatusChanged 懒过期是否可能改变了投递状态
+     */
+    private record DetailExtras(Long conversationId, LatestInviteSummary latestInvite, OfferSummary offer,
+                                boolean appStatusChanged) {
+        static final DetailExtras EMPTY = new DetailExtras(null, null, null, false);
     }
 }

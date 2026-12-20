@@ -7,10 +7,14 @@ import com.zhipinyuntu.application.client.JobClient;
 import com.zhipinyuntu.application.client.JobSnapshot;
 import com.zhipinyuntu.application.client.ResumeClient;
 import com.zhipinyuntu.application.domain.Application;
+import com.zhipinyuntu.application.domain.Conversation;
+import com.zhipinyuntu.application.domain.InterviewInvite;
+import com.zhipinyuntu.application.domain.Offer;
 import com.zhipinyuntu.application.dto.ApplicationHrDetail;
 import com.zhipinyuntu.application.dto.ApplicationHrListItem;
 import com.zhipinyuntu.application.dto.ApplicationSeekerDetail;
 import com.zhipinyuntu.application.dto.ApplicationSeekerListItem;
+import com.zhipinyuntu.application.dto.ApplicationTimelineItem;
 import com.zhipinyuntu.application.dto.ApplyRequest;
 import com.zhipinyuntu.application.dto.MatchResultRequest;
 import com.zhipinyuntu.application.dto.MatchResultResponse;
@@ -19,6 +23,9 @@ import com.zhipinyuntu.application.dto.MatchStatusResponse;
 import com.zhipinyuntu.application.dto.RejectRequest;
 import com.zhipinyuntu.application.event.ApplicationSubmittedPayload;
 import com.zhipinyuntu.application.repository.ApplicationRepository;
+import com.zhipinyuntu.application.repository.ConversationRepository;
+import com.zhipinyuntu.application.repository.InterviewInviteRepository;
+import com.zhipinyuntu.application.repository.OfferRepository;
 import com.zhipinyuntu.application.repository.TimelineRepository;
 import com.zhipinyuntu.common.error.BizException;
 import com.zhipinyuntu.common.mq.EventPublisher;
@@ -85,13 +92,22 @@ class ApplicationServiceTest {
     private CompanyClient companyClient;
     @Mock
     private EventPublisher eventPublisher;
+    @Mock
+    private ConversationRepository conversationRepository;
+    @Mock
+    private InterviewInviteRepository inviteRepository;
+    @Mock
+    private OfferRepository offerRepository;
+    @Mock
+    private LazyExpiryService lazyExpiryService;
 
     private ApplicationService service;
 
     @BeforeEach
     void setUp() {
         service = new ApplicationService(applicationRepository, timelineRepository, jobClient, resumeClient,
-                companyClient, eventPublisher, objectMapper, directTransactionManager());
+                companyClient, eventPublisher, conversationRepository, inviteRepository, offerRepository,
+                lazyExpiryService, objectMapper, directTransactionManager());
     }
 
     private static PlatformTransactionManager directTransactionManager() {
@@ -747,5 +763,116 @@ class ApplicationServiceTest {
         assertThatThrownBy(() -> service.create(SEEKER_UID, SEEKER_AUTH, new ApplyRequest(JOB_ID, " ")))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10001));
         verifyNoInteractions(jobClient, resumeClient);
+    }
+
+    // ------------------------------------------------------------------
+    // M2_CONTRACTS §1.5：reject 状态扩展 + 详情附加摘要
+    // ------------------------------------------------------------------
+
+    @Test
+    void reject_invited_isAllowedAndWithdrawsPendingInvites() {
+        Application app = application("INVITED", "DONE", 88);
+        Application rejected = application("REJECTED", "DONE", 88);
+        when(applicationRepository.findById(APP_ID)).thenReturn(Optional.of(app), Optional.of(rejected));
+        when(companyClient.getCompanyId(HR_AUTH)).thenReturn(COMPANY_ID);
+        when(applicationRepository.findByIdForUpdate(APP_ID)).thenReturn(Optional.of(app));
+        when(applicationRepository.updateStatus(APP_ID, "INVITED", "REJECTED")).thenReturn(1);
+        when(inviteRepository.withdrawPendingOrConfirmed(APP_ID)).thenReturn(1);
+        when(timelineRepository.findByApplicationId(APP_ID)).thenReturn(List.of());
+
+        ApplicationHrDetail result = service.reject(HR_UID, HR_AUTH, APP_ID, new RejectRequest("岗位调整"));
+
+        assertThat(result.status()).isEqualTo("REJECTED");
+        verify(inviteRepository).withdrawPendingOrConfirmed(APP_ID);
+        verify(timelineRepository).insert(APP_ID, "INVITED", "REJECTED", "HR", HR_UID, "岗位调整");
+        verify(eventPublisher).notifyUser(SEEKER_UID, "APPLICATION_STATUS", "投递状态更新",
+                "您投递的《Java后端》暂不合适");
+    }
+
+    @Test
+    void reject_interviewingAndOfferExpiredAndDeclined_areAllowed() {
+        for (String status : List.of("INTERVIEWING", "OFFER_EXPIRED", "DECLINED")) {
+            Application app = application(status, "DONE", 88);
+            Application rejected = application("REJECTED", "DONE", 88);
+            when(applicationRepository.findById(APP_ID)).thenReturn(Optional.of(app), Optional.of(rejected));
+            when(companyClient.getCompanyId(HR_AUTH)).thenReturn(COMPANY_ID);
+            when(applicationRepository.findByIdForUpdate(APP_ID)).thenReturn(Optional.of(app));
+            when(applicationRepository.updateStatus(APP_ID, status, "REJECTED")).thenReturn(1);
+
+            ApplicationHrDetail result = service.reject(HR_UID, HR_AUTH, APP_ID, null);
+
+            assertThat(result.status()).isEqualTo("REJECTED");
+        }
+    }
+
+    @Test
+    void reject_offerSent_throws40003AndDoesNotWithdrawInvites() {
+        Application app = application("OFFER_SENT", "DONE", 88);
+        when(applicationRepository.findById(APP_ID)).thenReturn(Optional.of(app));
+        when(companyClient.getCompanyId(HR_AUTH)).thenReturn(COMPANY_ID);
+        when(applicationRepository.findByIdForUpdate(APP_ID)).thenReturn(Optional.of(app));
+
+        assertThatThrownBy(() -> service.reject(HR_UID, HR_AUTH, APP_ID, new RejectRequest(null)))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40003));
+        verify(inviteRepository, never()).withdrawPendingOrConfirmed(anyLong());
+        verify(applicationRepository, never()).updateStatus(anyLong(), anyString(), anyString());
+    }
+
+    @Test
+    void getDetail_hr_includesConversationLatestInviteAndOfferSummaries() {
+        OffsetDateTime now = OffsetDateTime.now();
+        when(applicationRepository.findById(APP_ID)).thenReturn(Optional.of(application("OFFER_SENT", "DONE", 88)));
+        when(companyClient.getCompanyId(HR_AUTH)).thenReturn(COMPANY_ID);
+        when(timelineRepository.findByApplicationId(APP_ID)).thenReturn(List.of());
+        when(conversationRepository.findByApplicationId(APP_ID))
+                .thenReturn(Optional.of(new Conversation(3001L, APP_ID, HR_UID, SEEKER_UID, now, now, now)));
+        InterviewInvite invite = new InterviewInvite(500L, APP_ID, JOB_ID, COMPANY_ID, SEEKER_UID, HR_UID,
+                "COMPLETED", "请按时参加", "Java基础", now.minusDays(3), now.minusDays(1), "[]", true, true, now, now);
+        when(inviteRepository.findLatestByApplicationId(APP_ID)).thenReturn(Optional.of(invite));
+        when(lazyExpiryService.expireInviteIfDue(invite)).thenReturn(false);
+        Offer offer = new Offer(600L, APP_ID, COMPANY_ID, SEEKER_UID, HR_UID, "Java后端", "Java后端工程师",
+                "25K×14薪", null, "上海", now.plusDays(3), "欢迎加入", "SENT", now, null, now, now);
+        when(offerRepository.findByApplicationId(APP_ID)).thenReturn(Optional.of(offer));
+        when(lazyExpiryService.expireOfferIfDue(offer)).thenReturn(false);
+
+        Object view = service.getDetail(HR_UID, "HR", HR_AUTH, APP_ID);
+
+        ApplicationHrDetail hr = (ApplicationHrDetail) view;
+        assertThat(hr.conversationId()).isEqualTo(3001L);
+        assertThat(hr.latestInvite().id()).isEqualTo(500L);
+        assertThat(hr.latestInvite().status()).isEqualTo("COMPLETED");
+        assertThat(hr.latestInvite().questionsReady()).isTrue();
+        assertThat(hr.latestInvite().reportReady()).isTrue();
+        assertThat(hr.latestInvite().note()).isEqualTo("请按时参加");
+        assertThat(hr.offer().id()).isEqualTo(600L);
+        assertThat(hr.offer().position()).isEqualTo("Java后端工程师");
+        assertThat(hr.offer().status()).isEqualTo("SENT");
+        assertThat(hr.offer().validUntil()).isNotNull();
+    }
+
+    @Test
+    void getDetail_seekerLazyExpiredInvite_reloadsApplicationAndExposesExpiredInvite() {
+        OffsetDateTime now = OffsetDateTime.now();
+        Application invited = application("INVITED", "DONE", 88);
+        Application chatting = application("CHATTING", "DONE", 88);
+        when(applicationRepository.findById(APP_ID)).thenReturn(Optional.of(invited), Optional.of(chatting));
+        InterviewInvite confirmed = new InterviewInvite(500L, APP_ID, JOB_ID, COMPANY_ID, SEEKER_UID, HR_UID,
+                "CONFIRMED", null, null, now.minusDays(3), now.minusMinutes(1), "[]", true, false, now, now);
+        InterviewInvite expired = new InterviewInvite(500L, APP_ID, JOB_ID, COMPANY_ID, SEEKER_UID, HR_UID,
+                "EXPIRED", null, null, now.minusDays(3), now.minusMinutes(1), "[]", true, false, now, now);
+        when(inviteRepository.findLatestByApplicationId(APP_ID))
+                .thenReturn(Optional.of(confirmed), Optional.of(expired));
+        when(lazyExpiryService.expireInviteIfDue(confirmed)).thenReturn(true);
+        when(timelineRepository.findByApplicationId(APP_ID)).thenReturn(List.of(new ApplicationTimelineItem(
+                "INTERVIEWING", "CHATTING", "SYSTEM", "面试邀约已过期", now)));
+
+        Object view = service.getDetail(SEEKER_UID, "SEEKER", null, APP_ID);
+
+        ApplicationSeekerDetail detail = (ApplicationSeekerDetail) view;
+        assertThat(detail.status()).isEqualTo("CHATTING");
+        assertThat(detail.latestInvite().status()).isEqualTo("EXPIRED");
+        assertThat(detail.offer()).isNull();
+        assertThat(detail.conversationId()).isNull();
+        assertThat(detail.timeline()).hasSize(1);
     }
 }

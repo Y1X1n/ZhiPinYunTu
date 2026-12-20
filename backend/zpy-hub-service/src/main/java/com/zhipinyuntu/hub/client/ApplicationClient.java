@@ -17,11 +17,13 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
 /**
- * application-service 内部接口客户端（{@code @InternalApi}，X-Internal-Token；M1_CONTRACTS §7）。
+ * application-service 内部接口客户端（{@code @InternalApi}，X-Internal-Token；M1_CONTRACTS §7 / M2_CONTRACTS §2）。
  *
  * <ul>
  *   <li>{@code POST /api/application/internal/applications/{id}/match-status}：通知进入匹配评估；</li>
- *   <li>{@code POST /api/application/internal/applications/{id}/match-result}：回写匹配结果（成功 / 失败）。</li>
+ *   <li>{@code POST /api/application/internal/applications/{id}/match-result}：回写匹配结果（成功 / 失败）；</li>
+ *   <li>{@code PUT /api/application/internal/interview-invites/{id}/questions}：回写 AI 面试题（M2）；</li>
+ *   <li>{@code POST /api/application/internal/interview-invites/{id}/report}：回写 AI 面试评估报告（M2）。</li>
  * </ul>
  *
  * <p>失败（连接 / 超时 / 非 2xx / {@code Result.code != 0}）抛出 {@link UpstreamException}，
@@ -56,7 +58,9 @@ public class ApplicationClient {
     public void matchStatus(String applicationId, String traceId) {
         ObjectNode body = objectMapper.createObjectNode();
         body.put("status", "RUNNING");
-        post(applicationId, "match-status", body, traceId);
+        String encodedId = URLEncoder.encode(applicationId, StandardCharsets.UTF_8).replace("+", "%20");
+        send("POST", baseUrl + "/api/application/internal/applications/" + encodedId + "/match-status",
+                "match-status", body, traceId);
     }
 
     /**
@@ -71,7 +75,7 @@ public class ApplicationClient {
         if (reason != null && !reason.isNull()) {
             body.set("reason", reason);
         }
-        post(applicationId, "match-result", body, traceId);
+        matchResult(applicationId, body, traceId);
     }
 
     /**
@@ -81,20 +85,54 @@ public class ApplicationClient {
         ObjectNode body = objectMapper.createObjectNode();
         body.put("success", false);
         body.put("error", error == null ? "匹配评估失败" : error);
-        post(applicationId, "match-result", body, traceId);
+        matchResult(applicationId, body, traceId);
     }
 
-    private void post(String applicationId, String action, JsonNode body, String traceId) {
+    /**
+     * 回写 AI 面试题（M2）：{@code PUT /api/application/internal/interview-invites/{id}/questions}
+     * body {@code {questions:[{index, text, dimension, difficulty?}]}}。
+     */
+    public void putInterviewQuestions(String inviteId, JsonNode questions, String traceId) {
+        ObjectNode body = objectMapper.createObjectNode();
+        body.set("questions", questions);
+        String encodedId = URLEncoder.encode(inviteId, StandardCharsets.UTF_8).replace("+", "%20");
+        send("PUT", baseUrl + "/api/application/internal/interview-invites/" + encodedId + "/questions",
+                "interview-questions", body, traceId);
+    }
+
+    /**
+     * 回写 AI 面试评估报告（M2）：{@code POST /api/application/internal/interview-invites/{id}/report}
+     * body {@code {report:{...}, itemScores:[...]}}。
+     */
+    public void postInterviewReport(String inviteId, JsonNode report, JsonNode itemScores, String traceId) {
+        ObjectNode body = objectMapper.createObjectNode();
+        body.set("report", report);
+        body.set("itemScores", itemScores);
+        String encodedId = URLEncoder.encode(inviteId, StandardCharsets.UTF_8).replace("+", "%20");
+        send("POST", baseUrl + "/api/application/internal/interview-invites/" + encodedId + "/report",
+                "interview-report", body, traceId);
+    }
+
+    private void matchResult(String applicationId, ObjectNode body, String traceId) {
         String encodedId = URLEncoder.encode(applicationId, StandardCharsets.UTF_8).replace("+", "%20");
-        String url = baseUrl + "/api/application/internal/applications/" + encodedId + "/" + action;
+        send("POST", baseUrl + "/api/application/internal/applications/" + encodedId + "/match-result",
+                "match-result", body, traceId);
+    }
+
+    private void send(String method, String url, String action, JsonNode body, String traceId) {
         try {
+            HttpRequest.BodyPublisher publisher = HttpRequest.BodyPublishers.ofString(
+                    objectMapper.writeValueAsString(body), StandardCharsets.UTF_8);
             HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
                     .timeout(REQUEST_TIMEOUT)
                     .header("Content-Type", "application/json; charset=utf-8")
                     .header("Accept", "application/json")
-                    .header(AuthInterceptor.INTERNAL_TOKEN_HEADER, internalToken)
-                    .POST(HttpRequest.BodyPublishers.ofString(
-                            objectMapper.writeValueAsString(body), StandardCharsets.UTF_8));
+                    .header(AuthInterceptor.INTERNAL_TOKEN_HEADER, internalToken);
+            if ("PUT".equals(method)) {
+                builder.PUT(publisher);
+            } else {
+                builder.POST(publisher);
+            }
             if (traceId != null && !traceId.isBlank()) {
                 builder.header(TraceContext.TRACE_ID_HEADER, traceId);
             }

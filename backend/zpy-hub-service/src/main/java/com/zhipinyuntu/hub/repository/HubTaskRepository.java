@@ -7,7 +7,7 @@ import java.sql.Types;
 import java.util.Optional;
 
 /**
- * 中枢任务数据访问（hub_svc.hub_tasks；M1_CONTRACTS §7）。
+ * 中枢任务数据访问（hub_svc.hub_tasks；M1_CONTRACTS §7 / M2_CONTRACTS §2）。
  *
  * @author zhipinyuntu
  */
@@ -16,6 +16,10 @@ public class HubTaskRepository {
 
     /** 任务类型：匹配评估。 */
     public static final String TASK_TYPE_MATCH_EVALUATE = "MATCH_EVALUATE";
+    /** 任务类型：AI 面试出题（M2；zpy.interview.confirmed）。 */
+    public static final String TASK_TYPE_INTERVIEW_QUESTIONS = "INTERVIEW_QUESTIONS";
+    /** 任务类型：AI 面试评估（M2；zpy.interview.completed）。 */
+    public static final String TASK_TYPE_INTERVIEW_EVALUATE = "INTERVIEW_EVALUATE";
 
     private final JdbcClient jdbcClient;
 
