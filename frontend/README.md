@@ -50,11 +50,21 @@ frontend/
 │  │  ├─ tsconfig.json
 │  │  └─ src/
 │  │     ├─ main.ts / App.vue
-│  │     ├─ router/index.ts               路由表（PRD 8.1）+ 登录/角色守卫 beforeEach
+│  │     ├─ router/index.ts               路由表（PRD 8.1，含 /jobs/:id/edit）+ 登录/角色守卫 beforeEach
 │  │     ├─ layouts/MainLayout.vue        侧边菜单 + 顶部栏（当前昵称 + 退出登录）
 │  │     ├─ components/PlaceholderPage.vue 通用占位页（props: title / requirement）
+│  │     ├─ components/ResumeSnapshotPanel.vue 候选人简历快照展示（投递快照各分区，空态友好）
 │  │     ├─ views/LoginView.vue           登录 / 注册（接真实接口，仅 HR 可登录）
-│  │     ├─ api/index.ts                  业务接口层入口（统一转出 @zpy/shared）
+│  │     ├─ views/DashboardView.vue       工作台（HR-WS-01 轻量版：认证状态 / 职位统计 / 最新投递）
+│  │     ├─ views/OnboardingView.vue      企业认证（HR-ENT-01 ~ 03：资料表单 + 资质上传 + 提交认证）
+│  │     ├─ views/JobListView.vue         职位管理列表（HR-JOB-04 / 03：筛选 / 分页 / 状态行操作）
+│  │     ├─ views/JobEditView.vue         职位新建 / 编辑（HR-JOB-01 ~ 03：AI 生成描述与画像 + 提交发布）
+│  │     ├─ views/CandidateListView.vue   候选人列表（HR-CAND-01 / 03：职位 / 状态筛选 + 匹配分占位）
+│  │     ├─ views/CandidateDetailView.vue 候选人详情（HR-CAND-02 / 03 / 04：评分卡片 / 简历快照 / 时间线 / 标记不合适）
+│  │     ├─ api/index.ts                  业务接口层入口（转出 @zpy/shared + 各业务域 API）
+│  │     ├─ api/company.ts | job.ts | application.ts  企业 / 职位 / 投递候选人 API 与类型
+│  │     ├─ constants/labels.ts           状态枚举中文映射与 el-tag 类型
+│  │     ├─ utils/format.ts               时间 / 薪资 / 错误信息格式化
 │  │     └─ styles/global.css
 │  ├─ h5-web/                   应聘端 H5（结构同 hr-web；布局为 layouts/H5Layout.vue：底部 van-tabbar）
 │  │  └─ src/views/MeView.vue             「我的」页（展示昵称/手机号 + 退出登录，经 /api/user/me 刷新）
@@ -94,5 +104,20 @@ frontend/
 - hr-web 与 h5-web 登录页支持「登录 / 注册」切换（注册分别固定 `role=HR` / `role=SEEKER`，注册成功即自动登录跳转）；admin-web 仅登录。
 - 路由守卫（三端 `router/index.ts` 的 `beforeEach`）：无 token 或 user 缺失访问非登录页 → 本端登录页（带 `redirect` query）；已登录访问登录页 → 本端首页；本地角色与本端不匹配 → 清登录态回登录页。
 - 登出：hr-web / admin-web 顶栏显示当前昵称 + 「退出登录」；h5-web `/h5/me` 为真实「我的」页（昵称 / 手机号 / 角色 / 状态 + 退出登录），点击清除登录态并跳本端登录页。
-- 除登录页与 h5-web「我的」页外仍为占位页：统一显示「页面建设中」+ 页面名 + 对应 PRD 需求编号，不含任何假数据或假业务界面。
+- 除登录页、h5-web「我的」页与下方 hr-web M1 页面外仍为占位页：统一显示「页面建设中」+ 页面名 + 对应 PRD 需求编号，不含任何假数据或假业务界面。
 - H5 已设置 `viewport`（`width=device-width, initial-scale=1, viewport-fit=cover`）与底部 tabbar（首页 / 职位 / 投递 / 消息 / 我的）。
+
+## M1 招聘端（hr-web）业务页面
+
+按 `docs/M1_CONTRACTS.md` §9.1 实现，全部接入真实接口（请求经 `@zpy/shared`，错误提示走 `ApiError.message`，无写死假数据）：
+
+| 路由 | 页面 | 对接接口 |
+| --- | --- | --- |
+| `/dashboard` | 工作台 | `GET /api/company/companies/mine`、`GET /api/job/jobs/mine?pageSize=100`、`GET /api/application/applications?pageSize=5`（各自静默降级） |
+| `/onboarding` | 企业认证 | `GET/PUT /api/company/companies/mine`、`POST .../mine/submit`、`POST /api/company/files`（`el-upload` 自定义 `http-request`，jpg/jpeg/png/pdf ≤10MB，维护 `qualFiles`）；`certStatus` 标签 + 驳回原因，`REVIEWING` 只读、`APPROVED` 展示「去发布职位」 |
+| `/jobs` | 职位管理 | `GET /api/job/jobs/mine`（状态筛选 + 分页 10）；行操作：编辑、提交发布（确认弹窗）、暂停 / 恢复、下线（确认）；`REJECTED` 行展示驳回原因 |
+| `/jobs/new`、`/jobs/:id/edit` | 职位新建 / 编辑 | `POST /api/job/jobs`、`PUT /api/job/jobs/{id}`、`GET .../{id}/manage`、`POST .../{id}/generate`（AI 生成描述与画像，新建时先自动保存草稿）、`POST .../{id}/submit` |
+| `/candidates` | 候选人列表 | `GET /api/application/applications`（职位 / 状态筛选 + 分页 10）；职位下拉来自 `GET /api/job/jobs/mine?pageSize=100`；点击行进入详情 |
+| `/candidates/:applicationId` | 候选人详情 | `GET /api/application/applications/{id}`（HR 视角：总分 + 5 维度 + 理由、简历快照、时间线）、`POST .../reject {remark}`（标记不合适）；沟通 / 邀请面试按钮禁用并标注「M2 开放」 |
+
+企业主页、消息沟通、面试管理、Offer 管理、招聘会、数据统计、账号设置等页面仍保留占位页（M2/M3）。

@@ -1,10 +1,12 @@
 /**
- * 业务接口层入口：统一转出 `@zpy/shared` 的请求封装、登录态存储与认证 API。
- * 后续业务 API 统一通过 `@zpy/shared` 发起请求（baseURL `/api`）。
+ * 业务接口层入口：统一转出 `@zpy/shared` 的请求封装、登录态存储与认证 API，
+ * 以及招聘端各业务域 API（企业认证 / 职位 / 投递候选人）。
+ * 所有业务 API 统一通过 `@zpy/shared` 发起请求（baseURL `/api`）。
  */
 export {
   API_BASE_URL,
   ApiError,
+  UNAUTHENTICATED_CODE,
   clearAuth,
   extractAuthUser,
   fetchMe,
@@ -23,8 +25,13 @@ export type {
   ApiResult,
   AuthResult,
   AuthUser,
+  PageQuery,
+  PageResult,
   QueryValue,
   RegisterPayload,
   RequestOptions,
   UserRole,
 } from '@zpy/shared';
+export * from './company';
+export * from './job';
+export * from './application';

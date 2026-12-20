@@ -5,6 +5,12 @@ import type { UserRole } from '@zpy/shared';
 import MainLayout from '../layouts/MainLayout.vue';
 import PlaceholderPage from '../components/PlaceholderPage.vue';
 import LoginView from '../views/LoginView.vue';
+import OnboardingView from '../views/OnboardingView.vue';
+import DashboardView from '../views/DashboardView.vue';
+import JobListView from '../views/JobListView.vue';
+import JobEditView from '../views/JobEditView.vue';
+import CandidateListView from '../views/CandidateListView.vue';
+import CandidateDetailView from '../views/CandidateDetailView.vue';
 
 /** 本端允许的角色：招聘端仅 HR 可登录（ACC-03 三端角色隔离） */
 const EXPECTED_ROLE: UserRole = 'HR';
@@ -14,7 +20,8 @@ const HOME_PATH = '/dashboard';
 
 /**
  * 招聘端路由表：与 PRD 8.1 页面清单一一对应（路径不得随意修改，要改先改 PRD）。
- * M0 阶段除登录页外均为占位页，占位页展示「页面建设中」+ 页面名 + PRD 需求编号。
+ * M1 已接入真实接口：/dashboard、/onboarding、/jobs、/jobs/new、/jobs/:id/edit、/candidates、
+ * /candidates/:applicationId；其余页面保留占位页（展示「页面建设中」+ 页面名 + PRD 需求编号）。
  */
 const routes: RouteRecordRaw[] = [
   {
@@ -31,15 +38,13 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'onboarding',
         name: 'onboarding',
-        component: PlaceholderPage,
-        props: { title: '入驻认证', requirement: 'HR-ENT-01 / HR-ENT-02 / HR-ENT-03' },
-        meta: { title: '入驻认证' },
+        component: OnboardingView,
+        meta: { title: '企业认证' },
       },
       {
         path: 'dashboard',
         name: 'dashboard',
-        component: PlaceholderPage,
-        props: { title: '工作台', requirement: 'HR-WS-01' },
+        component: DashboardView,
         meta: { title: '工作台' },
       },
       {
@@ -52,29 +57,31 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'jobs',
         name: 'jobs',
-        component: PlaceholderPage,
-        props: { title: '职位列表', requirement: 'HR-JOB-04' },
-        meta: { title: '职位列表' },
+        component: JobListView,
+        meta: { title: '职位管理' },
       },
       {
         path: 'jobs/new',
         name: 'job-create',
-        component: PlaceholderPage,
-        props: { title: '职位编辑', requirement: 'HR-JOB-01 / HR-JOB-02 / HR-JOB-03' },
-        meta: { title: '职位编辑' },
+        component: JobEditView,
+        meta: { title: '新建职位' },
+      },
+      {
+        path: 'jobs/:id/edit',
+        name: 'job-edit',
+        component: JobEditView,
+        meta: { title: '编辑职位' },
       },
       {
         path: 'candidates',
         name: 'candidates',
-        component: PlaceholderPage,
-        props: { title: '候选人列表', requirement: 'HR-CAND-01 / HR-CAND-03 / HR-CAND-06 / HR-CAND-07' },
-        meta: { title: '候选人列表' },
+        component: CandidateListView,
+        meta: { title: '候选人' },
       },
       {
         path: 'candidates/:applicationId',
         name: 'candidate-detail',
-        component: PlaceholderPage,
-        props: { title: '候选人详情', requirement: 'HR-CAND-02 / HR-CAND-03 / HR-CAND-04' },
+        component: CandidateDetailView,
         meta: { title: '候选人详情' },
       },
       {

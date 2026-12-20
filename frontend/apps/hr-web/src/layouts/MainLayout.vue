@@ -11,7 +11,7 @@ interface MenuItem {
 
 const menuItems: MenuItem[] = [
   { path: '/dashboard', title: '工作台' },
-  { path: '/onboarding', title: '入驻认证' },
+  { path: '/onboarding', title: '企业认证' },
   { path: '/company', title: '企业主页' },
   { path: '/jobs', title: '职位管理' },
   { path: '/candidates', title: '候选人' },
@@ -66,7 +66,7 @@ const pageTitle = computed(() => (typeof route.meta.title === 'string' ? route.m
       <el-header class="layout-header" height="56px">
         <span class="layout-title">{{ pageTitle }}</span>
         <div class="layout-user">
-          <el-tag type="info" effect="plain" size="small">M0 骨架</el-tag>
+          <el-tag type="info" effect="plain" size="small">M1</el-tag>
           <span class="layout-nickname" :title="nickname">{{ nickname }}</span>
           <el-button link type="primary" size="small" @click="onLogout">退出登录</el-button>
         </div>
