@@ -1,21 +1,34 @@
-"""智聘云图 AI 服务入口（FastAPI · M0 骨架）。
+"""智聘云图 AI 服务入口（FastAPI · M1）。
 
 职责（DEV_STANDARDS §5.1 / §5.2）：
 - 装配 FastAPI 应用，仅本地开发环境（APP_ENV=dev）开启前端 localhost CORS；
 - 注册按能力拆分的全部 routers（前缀 ``/api/ai/...``，与 PRD 7.5 需求编号一一对应）；
+- 注册统一异常处理器：业务错误 ``AIError`` / LLM 异常 / 请求校验失败 / 未预期异常，
+  统一输出 ``{"code":"...","message":"...","requirement":"..."}`` 错误体；
 - 提供 ``GET /healthz`` 健康检查（返回服务状态与 LLM Key 是否已配置，不触发任何外部调用）。
 
-未实现接口统一返回 HTTP 501 + ``{"code":"NOT_IMPLEMENTED","message":"...","requirement":"..."}``，
-绝不返回编造的解析 / 评分 / 推荐结果。
+M1 已实现（真实调用 DeepSeek）：AI-PRS-01 简历解析、AI-PRS-02 简历诊断、AI-MTC-02 匹配评估、
+AI-JOB-01 职位描述与画像生成、AI-CRC-01 内容合规识别；其余接口保持 HTTP 501 占位
+``{"code":"NOT_IMPLEMENTED","message":"...","requirement":"..."}``，绝不返回编造结果。
 """
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
-from app.routers import analysis, compliance, interview, kg, matching, qa, resume, voice
+from app.core.errors import (
+    AIError,
+    LLMError,
+    ai_error_handler,
+    llm_error_handler,
+    unhandled_error_handler,
+    validation_error_handler,
+)
+from app.core.logging import setup_logging
+from app.routers import analysis, compliance, interview, job, kg, matching, qa, resume, voice
 
-API_VERSION = "0.1.0"
+API_VERSION = "0.2.0"
 
 # 本地前端 dev 端口（DEV_STANDARDS §2.1）：hr-web 5173 / h5-web 5174 / admin-web 5175
 DEV_CORS_ORIGINS = [
@@ -27,19 +40,20 @@ DEV_CORS_ORIGINS = [
     "http://127.0.0.1:5175",
 ]
 
-# 按 PRD 7.5 能力域顺序注册全部路由模块
-ROUTER_MODULES = (resume, matching, kg, interview, voice, qa, analysis, compliance)
+# 按 PRD 7.5 能力域顺序注册全部路由模块（job 为 M1 新增的职位描述与画像生成）
+ROUTER_MODULES = (resume, job, matching, kg, interview, voice, qa, analysis, compliance)
 
 
 def create_app() -> FastAPI:
     """创建并装配 FastAPI 应用。"""
+    setup_logging()
     settings = get_settings()
     app = FastAPI(
         title="智聘云图 AI 服务",
         version=API_VERSION,
         description=(
-            "AI 驱动智能招聘平台「智聘云图」的 AI 服务（M0 骨架）："
-            "接口按 PRD 7.5 需求编号占位，未实现能力统一返回 HTTP 501，不返回编造结果。"
+            "AI 驱动智能招聘平台「智聘云图」的 AI 服务（M1）：已实现简历解析 / 诊断、匹配评估、"
+            "职位描述与画像生成、内容合规识别（真实调用 DeepSeek）；其余能力保持 HTTP 501 占位，不返回编造结果。"
         ),
     )
 
@@ -52,6 +66,12 @@ def create_app() -> FastAPI:
             allow_methods=["*"],
             allow_headers=["*"],
         )
+
+    # 统一错误响应（错误体、状态码约定见 app/core/errors.py）
+    app.add_exception_handler(RequestValidationError, validation_error_handler)
+    app.add_exception_handler(AIError, ai_error_handler)
+    app.add_exception_handler(LLMError, llm_error_handler)
+    app.add_exception_handler(Exception, unhandled_error_handler)
 
     for module in ROUTER_MODULES:
         app.include_router(module.router)

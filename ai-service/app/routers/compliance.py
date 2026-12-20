@@ -1,28 +1,27 @@
 """内容合规识别路由（AI-CRC）：职位 / 企业内容违规风险识别。"""
 
-from fastapi import APIRouter, status
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter
 
-from app.core.errors import not_implemented
-from app.schemas.common import NotImplementedResponse
-from app.schemas.compliance import ComplianceCheckRequest
+from app.schemas.common import DEFAULT_ERROR_RESPONSES
+from app.schemas.compliance import ComplianceCheckRequest, ComplianceCheckResponse
+from app.services import capabilities
 
 router = APIRouter(prefix="/api/ai/compliance", tags=["内容合规识别 AI-CRC"])
 
 
 @router.post(
     "/check",
-    status_code=status.HTTP_501_NOT_IMPLEMENTED,
-    response_model=NotImplementedResponse,
+    response_model=ComplianceCheckResponse,
+    responses=DEFAULT_ERROR_RESPONSES,
     summary="内容合规识别（AI-CRC-01）",
-    response_description="M0 骨架占位：能力待实现（HTTP 501）",
 )
-async def check_compliance(payload: ComplianceCheckRequest | None = None) -> JSONResponse:
-    """AI-CRC-01 内容合规识别。
+async def check_compliance(payload: ComplianceCheckRequest) -> ComplianceCheckResponse:
+    """AI-CRC-01 内容合规识别（真实调用 DeepSeek）。
 
-    输入（见 ComplianceCheckRequest）：内容类型（职位 / 企业）+ 待检测文本。
-    输出（M1 实现）：违规风险等级与命中项（违禁词、虚假高薪、歧视性表述等），
-    支撑管理端内容风控（ADM-CRC-04）。
-    当前 M0 骨架未实现，固定返回 HTTP 501（不返回编造的风险等级）。
+    输入（见 ComplianceCheckRequest）：``{title, description, companyName?}``。
+
+    输出：``{riskLevel: "LOW"|"MEDIUM"|"HIGH", hitItems: [{category, keyword, reason}], summary}``；
+    识别违禁词、虚假高薪、歧视性表述、传销 / 刷单、违规收费等风险，无命中时 ``riskLevel=LOW`` 且
+    ``hitItems=[]``。提示词版本 ``AI-CRC-01:v1``。
     """
-    return not_implemented(requirement="AI-CRC-01", message="M1 待实现")
+    return await capabilities.check_compliance(payload)

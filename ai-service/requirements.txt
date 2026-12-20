@@ -14,6 +14,10 @@ httpx==0.29.0
 openai==3.74.1
 neo4j==6.4.1
 
+# 简历附件文本抽取（AI-PRS-01）：PDF（pypdf）与 DOCX（python-docx，传递依赖 lxml）
+pypdf==7.4.2
+python-docx==1.2.0
+
 # 编排框架（PRD HUB-02 多智能体 / 工具调用；M0 仅预装，运行代码尚未引用，M1+ 接入）
 langgraph==1.3.5
 langchain-core==1.9.5

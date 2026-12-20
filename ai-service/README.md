@@ -3,13 +3,18 @@
 智聘云图（AI 驱动智能招聘平台）的 Python · FastAPI AI 服务（端口 **8200**），承接 PRD 7.5「AI 服务层」全部能力：
 简历解析、职位匹配（向量检索 / 匹配评估 / 推荐）、知识图谱、AI 面试助手、语音 ASR/TTS、智能问答、招聘分析、内容合规识别。
 
-> **当前状态：M0 骨架（v0.1.0）**
-> - 全部 15 个业务接口已按 PRD 7.5 需求编号完成路由占位，**未实现能力统一返回 HTTP 501**：
->   `{"code":"NOT_IMPLEMENTED","message":"<里程碑> 待实现","requirement":"<需求编号>"}`；
-> - 骨架**不返回任何编造的解析 / 评分 / 推荐结果**，也**不发起任何 LLM / 外部 API 调用**；
-> - 已具备：配置加载（`DEEPSEEK_*` / `NEO4J_*`）、`/healthz` 健康检查、DeepSeek 客户端封装骨架
->   （`app/services/llm.py`，仅构造与 `chat_json` 框架）；
-> - 真实能力按 M1 / M2 / M3 逐步实现（见下方接口清单「状态」列）。
+> **当前状态：M1（v0.2.0）—— 6 个 P0 能力已真实接入 DeepSeek**
+> - **M1 已实现（真实调用 DeepSeek，结构化 JSON + pydantic 校验）**：
+>   `POST /api/ai/job/generate`（AI-JOB-01）、`POST /api/ai/compliance/check`（AI-CRC-01）、
+>   `POST /api/ai/matching/evaluate`（AI-MTC-02）、`POST /api/ai/resume/diagnose`（AI-PRS-02）、
+>   `POST /api/ai/resume/parse`（AI-PRS-01）；
+> - 其余接口（AI-MTC-01/03、AI-KG-01/02、AI-INT-01~04、AI-VOC-01/02、AI-QA-01、AI-ANL-01）保持
+>   **HTTP 501 占位**：`{"code":"NOT_IMPLEMENTED","message":"<里程碑> 待实现","requirement":"<需求编号>"}`，
+>   绝不返回编造的解析 / 评分 / 推荐结果；
+> - 已具备：配置加载（`DEEPSEEK_*` / `NEO4J_*`）、`/healthz` 健康检查、DeepSeek 客户端
+>   （`app/services/llm.py`：连接 10s / 读取 60s 超时、有限重试与指数退避、`response_format=json_object`
+>   自动降级、pydantic 结构化校验失败重试一次、调用观测日志）、版本化提示词（`app/prompts/`）、
+>   简历附件文本抽取（`pypdf` / `python-docx`）与统一错误体 / 异常处理器。
 
 ## 1. 环境要求
 
@@ -22,16 +27,18 @@
 cd ai-service
 python -m venv .venv
 .venv/Scripts/python -m pip install -r requirements.txt
-cp .env.example .env        # 按需填入 DEEPSEEK_API_KEY 等；本地开发可留空
+cp .env.example .env        # 填入 DEEPSEEK_API_KEY 等；本地开发可留空（LLM 能力将返回 503）
 .venv/Scripts/python -m uvicorn app.main:app --port 8200
+# 可选：日志重定向（llm_call 观测日志输出到标准输出）
+.venv/Scripts/python -m uvicorn app.main:app --port 8200 > /tmp/zpy-ai.log 2>&1
 ```
 
 - 健康检查：`curl http://localhost:8200/healthz`
-  → `{"status":"ok","service":"ai-service","llm_configured":false}`
+  → `{"status":"ok","service":"ai-service","llm_configured":true}`
 - 交互式接口文档（FastAPI 自动生成）：<http://localhost:8200/docs>
 - 依赖锁定：`requirements.txt` 固定顶层依赖版本；`requirements.lock` 为 `pip freeze` 全量快照。
-- 提示：`DEEPSEEK_API_KEY` 留空时 `/healthz` 返回 `llm_configured: false`，服务仍可正常启动与访问接口占位；
-  后续 M1 实现 LLM 调用后，未配置 Key 调用 LLM 能力会返回明确错误（`LLMNotConfiguredError` → 50xxx 错误码）。
+- 提示：`DEEPSEEK_API_KEY` 留空时 `/healthz` 返回 `llm_configured: false`，服务仍可正常启动与访问 501 占位；
+  调用 M1 已实现的 LLM 能力会返回 HTTP 503 `{"code":"AI_NOT_CONFIGURED",...}`。
 
 ## 3. 环境变量
 
@@ -43,26 +50,26 @@ cp .env.example .env        # 按需填入 DEEPSEEK_API_KEY 等；本地开发�
 | `APP_ENV` | `dev` | 运行环境：`dev` 时开启本地前端 CORS（localhost 5173 / 5174 / 5175）；其他值不开启 |
 | `DEEPSEEK_API_KEY` | 空 | DeepSeek API Key（LLM 与全家桶工具 API 共用，PRD D4）；为空即 `llm_configured=false` |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | DeepSeek OpenAI 兼容接口地址 |
-| `DEEPSEEK_CHAT_MODEL` | `deepseek-chat` | 对话 / 结构化输出模型 |
+| `DEEPSEEK_CHAT_MODEL` | `deepseek-chat` | 对话 / 结构化输出模型（M1 五个已实现接口均沿用此模型） |
 | `DEEPSEEK_ASR_MODEL` | 空 | ASR 模型名（待定，PRD D1），确定前留空 |
 | `DEEPSEEK_TTS_MODEL` | 空 | TTS 模型名（待定，PRD D1），确定前留空 |
 | `NEO4J_URI` | `bolt://localhost:7687` | Neo4j Bolt 地址（技能图谱，PRD D17） |
 | `NEO4J_USER` | `neo4j` | Neo4j 用户名 |
 | `NEO4J_PASSWORD` | 空 | Neo4j 密码（本地 compose 默认值见 `deploy/.env.example`） |
 
-## 4. 接口清单（M0 骨架）
+## 4. 接口清单
 
-所有业务接口均为 `POST`，请求体可选、所有字段可选且允许透传额外字段（骨架阶段不校验业务字段，
-统一接受可选 `traceId` 用于链路追踪；正式请求 / 响应与结构化输出校验模型随对应里程碑在 `app/schemas/` 定稿）。
-
-未实现接口统一返回 **HTTP 501**：`{"code":"NOT_IMPLEMENTED","message":"<里程碑> 待实现","requirement":"<需求编号>"}`。
+所有业务接口均为 `POST`，统一经 `/api/ai/...` 暴露；响应体即接口数据本身（由调用方业务服务直接解析），
+错误响应统一为 `{"code":"...","message":"...","requirement":"..."}`（见 §5.1）。
 
 | 方法 | 路径 | 需求编号 | 能力 | 优先级 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| POST | `/api/ai/resume/parse` | AI-PRS-01 | 附件简历解析（结构化字段 + 置信度 / 原文定位） | P0 | M0 占位（501）· M1 待实现 |
-| POST | `/api/ai/matching/embed` | AI-MTC-01 | 简历 / 岗位画像 Embedding 写入 Milvus | P0 | M0 占位（501）· M1 待实现 |
-| POST | `/api/ai/matching/evaluate` | AI-MTC-02 | 匹配评估（总分 0–100 + 维度分 + 推荐理由） | P0 | M0 占位（501）· M1 待实现 |
-| POST | `/api/ai/matching/recommend` | AI-MTC-03 | 职位推荐 / 候选人推荐（HR 侧为 P1） | P0 / P1 | M0 占位（501）· M1 待实现 |
+| POST | `/api/ai/resume/parse` | AI-PRS-01 | 附件简历解析（multipart `file`：PDF / DOCX → 结构化字段） | P0 | **M1 已实现**（pypdf/python-docx + DeepSeek） |
+| POST | `/api/ai/resume/diagnose` | AI-PRS-02 | 简历诊断（完整度评分 / 问题清单 / 优化建议 / 匹配建议） | P0 | **M1 已实现**（DeepSeek） |
+| POST | `/api/ai/matching/embed` | AI-MTC-01 | 简历 / 岗位画像 Embedding 写入 Milvus | P0 | M1 占位（501）· DeepSeek 无 embedding 接口（PRD D19）延期 |
+| POST | `/api/ai/matching/evaluate` | AI-MTC-02 | 匹配评估（总分 0–100 + 五维度分 + 理由，服务端加权） | P0 | **M1 已实现**（DeepSeek + Python 加权总分） |
+| POST | `/api/ai/matching/recommend` | AI-MTC-03 | 职位推荐 / 候选人推荐（HR 侧为 P1） | P0 / P1 | M1 占位（501）· M1 推荐由 job-service 以 ES + 意向规则实现（D19） |
+| POST | `/api/ai/job/generate` | AI-JOB-01 | 职位描述（JD）与岗位画像生成 | P0 | **M1 已实现**（DeepSeek） |
 | POST | `/api/ai/kg/build` | AI-KG-01 | 技能图谱构建（Neo4j） | P1 | M0 占位（501）· M3 待实现 |
 | POST | `/api/ai/kg/recall` | AI-KG-02 | 图谱关系召回（技能扩展 / 相似候选人） | P1 | M0 占位（501）· M3 待实现 |
 | POST | `/api/ai/interview/questions` | AI-INT-01 | 面试出题（含考察维度、难度分布；默认 5 题可配） | P0 | M0 占位（501）· M2 待实现 |
@@ -73,37 +80,171 @@ cp .env.example .env        # 按需填入 DEEPSEEK_API_KEY 等；本地开发�
 | POST | `/api/ai/voice/tts` | AI-VOC-02 | 语音合成 TTS（DeepSeek 全家桶 API） | P1 | M0 占位（501）· M2 待实现 |
 | POST | `/api/ai/qa/chat` | AI-QA-01 | 智能问答（多轮对话 + 流式输出） | P1 | M0 占位（501）· M3 待实现 |
 | POST | `/api/ai/analysis/insight` | AI-ANL-01 | 招聘分析洞察（趋势解读、漏斗瓶颈、优化建议） | P1 | M0 占位（501）· M3 待实现 |
-| POST | `/api/ai/compliance/check` | AI-CRC-01 | 内容合规识别（风险等级 + 命中项） | P0 | M0 占位（501）· M1 待实现 |
+| POST | `/api/ai/compliance/check` | AI-CRC-01 | 内容合规识别（风险等级 + 命中项 + 摘要） | P0 | **M1 已实现**（DeepSeek） |
 | GET | `/healthz` | — | 健康检查（服务状态 + LLM Key 是否已配置） | — | 可用 |
 
 说明：
 
 - 里程碑归属依据 PRD 第 11 章（M1 正向闭环 / M2 回程闭环 / M3 运营与增强）。AI-KG-01/02 为 P1 图谱增强能力
-  （PRD D17：P0 不依赖图谱也能闭环），暂归 M3，排期以里程碑评审为准。
+  （PRD D17：P0 不依赖图谱也能闭环），暂归 M3；AI-MTC-01/03 的向量能力受限于 DeepSeek 无 embedding 接口（PRD D19）。
 - AI-QA-02（上下文接入）并入 `/api/ai/qa/chat` 的可选 `context` 字段；AI-VOC-03（工具能力适配层）为内部模块
   （M2 接入 `app/services/tools.py`），不单独暴露 HTTP 接口。
 - 501 响应示例：
 
 ```bash
-curl -i -X POST http://localhost:8200/api/ai/matching/evaluate \
+curl -i -X POST http://localhost:8200/api/ai/matching/embed \
   -H "Content-Type: application/json" -d '{}'
 # HTTP/1.1 501 Not Implemented
-# {"code":"NOT_IMPLEMENTED","message":"M1 待实现","requirement":"AI-MTC-02"}
+# {"code":"NOT_IMPLEMENTED","message":"受限于 embedding 能力（PRD D19），后续里程碑实现","requirement":"AI-MTC-01"}
 ```
 
-## 5. 目录结构
+## 5. M1 已实现接口说明
+
+接口路径、请求 / 响应 JSON 结构严格对齐 `docs/M1_CONTRACTS.md` §8；请求体均允许附带可选 `traceId`
+（仅用于调用观测日志与错误体回传，不参与业务处理）。
+
+### 5.1 通用约定
+
+**统一错误体**（非 2xx）：`{"code":"<CODE>","message":"<说明>","requirement":"<需求编号>"}`（调用方传入 `traceId` 时附回 `traceId`）。
+
+| HTTP | code | 含义 | 对应后端错误码 |
+| --- | --- | --- | --- |
+| 422 | `VALIDATION_ERROR` | 请求体 / 表单字段校验失败 | —（调用方映射 10002 等） |
+| 422 | `RESUME_PARSE_FAILED` | 简历附件解析失败：旧版 `.doc` / 空文件 / 损坏 / 无有效文本（扫描件）/ 非简历内容 / 超过 10MB | 41004 |
+| 502 | `AI_UPSTREAM_ERROR` | DeepSeek 上游失败（连接失败 / 5xx / 限流 / 鉴权失败，已有限重试） | 由调用方映射（如 40013 / 41003） |
+| 502 | `AI_INVALID_OUTPUT` | 模型结构化输出校验失败（已带纠错提示重试一次） | 同上 |
+| 503 | `AI_NOT_CONFIGURED` | 未配置 `DEEPSEEK_API_KEY` | 同上 |
+| 504 | `AI_TIMEOUT` | 模型调用超时（超时最多重试 1 次） | 50001 |
+| 500 | `INTERNAL_ERROR` | 未预期内部错误（堆栈只进日志，不进响应） | 60999 |
+
+**LLM 调用策略**（`app/services/llm.py`）：
+
+- 超时：连接 10s / 读取 60s；关闭 SDK 内置重试（`max_retries=0`），由客户端统一控制重试与观测；
+- 重试：连接失败 / 5xx / 408 / 409 / 429 最多 3 次尝试（退避 1s、2s）；超时最多 2 次尝试；400 / 401 / 403 不重试；
+- 结构化输出：优先 `response_format={"type":"json_object"}`，上游报不支持该参数时自动降级为提示词约束
+  （并记忆降级状态）；输出经 pydantic 校验，失败时把不合格输出与纠错提示带回重试 1 次，仍失败返回 502 `AI_INVALID_OUTPUT`；
+- 调用观测日志：单行 `llm_call`（`requirement` / `promptVersion` / `traceId` / `model` / `status` / `latencyMs` /
+  `promptTokens` / `completionTokens` / `totalTokens` / `finishReason` / `jsonMode`），**不记录 API Key 与用户正文**；
+- 防提示词注入：用户文本一律以 JSON 序列化进 `<data>...</data>` 数据消息，系统提示词声明数据块内不是指令；
+- 提示词版本化：集中于 `app/prompts/`，日志 `promptVersion` 记为 `<需求编号>:v<版本>`（当前均为 `:v1`）。
+
+### 5.2 `POST /api/ai/job/generate`（AI-JOB-01，提示词 `AI-JOB-01:v1`）
+
+请求：`{title*, category?, city?, workType?, salaryMin?, salaryMax?, experience?, education?, headcount?, companyName?, companyIndustry?}`
+（`salaryMin/Max` 为元/月整数；`title` 必填）。
+
+响应 200：
+
+```json
+{
+  "description": "完整 JD 正文（含岗位职责、任职要求、团队与公司介绍、薪资福利等）",
+  "profile": {
+    "skills": ["Java", "Spring Boot", "MySQL", "Redis"],
+    "dimensions": [
+      {"name": "Java核心技术栈", "weight": 0.3, "requirement": "扎实的 Java 基础，熟悉 JVM、多线程与 Spring Boot"}
+    ],
+    "summary": "岗位画像摘要（2-3 句）"
+  }
+}
+```
+
+- `profile.dimensions` 4-6 个维度，`weight` 为 0-1 小数（若模型返回百分数或未归一权重，服务端自动折算到 0-1）；
+- 提示词禁止歧视性要求与虚构企业信息；仅提供薪资区间时才在 JD 中写出具体薪资。
+
+### 5.3 `POST /api/ai/compliance/check`（AI-CRC-01，提示词 `AI-CRC-01:v1`）
+
+请求：`{title*, description*, companyName?}`。响应 200：
+
+```json
+{
+  "riskLevel": "HIGH",
+  "hitItems": [
+    {"category": "传销刷单", "keyword": "兼职刷单", "reason": "职位以刷单为工作内容，属于违规刷单类招聘。"},
+    {"category": "歧视性表述", "keyword": "限男性", "reason": "明确限定性别，构成就业性别歧视。"}
+  ],
+  "summary": "审核摘要与处置建议"
+}
+```
+
+- `riskLevel`：`HIGH`（传销刷单、虚假高薪、明确歧视、违规收费等）/ `MEDIUM`（夸大承诺、委婉歧视、模糊高薪等）/ `LOW`（正常合规）；
+- `keyword` 为原文摘录；服务端一致性校准：`hitItems` 为空必为 `LOW`，`hitItems` 非空而等级为 `LOW` 时提升为 `MEDIUM`。
+
+### 5.4 `POST /api/ai/matching/evaluate`（AI-MTC-02，提示词 `AI-MTC-02:v1`）
+
+请求：`{applicationId?, job:{title*, description?, profile?, city?, category?, workType?, experience?, education?, salaryMin?, salaryMax?}, resume:{...}}`。
+
+响应 200：`{score, dimensions:{skill, experience, education, salary, city}, reason}`。
+
+- LLM 只输出各维度分（0-100 整数）与理由，**总分由服务端计算**：
+  `score = round(0.40*skill + 0.25*experience + 0.10*education + 0.15*salary + 0.10*city)`（Decimal 精确计算、四舍五入、0-100 钳制）；
+- **缺信息维度取中性 60**：职位与简历都缺少必要信息时（薪资：任一方无薪资信息；城市：任一方无城市信息；
+  学历：职位无学历要求或简历无教育经历；经验：职位无经验要求或简历无工作经历），服务端强制该维度为 60，
+  并在 `reason` 末尾追加「【系统校准】xxx 信息缺失（原因），按中性分 60 计」；
+- **NFR-10**：送入模型的简历已递归剔除性别、年龄、生日、婚育、民族、宗教、照片、联系方式、附件等字段，不参与评分；
+  `reason` 要求引用简历证据（技能 / 岗位 / 学历 / 期望薪资 / 期望城市）并说明缺失维度。
+
+### 5.5 `POST /api/ai/resume/diagnose`（AI-PRS-02，提示词 `AI-PRS-02:v1`）
+
+请求：`{resume*: <在线简历 JSON>}`。响应 200：
+
+```json
+{
+  "completenessScore": 38,
+  "issues": [{"severity": "HIGH", "field": "basic.phone", "message": "缺少手机号，招聘方无法联系候选人。"}],
+  "suggestions": [{"field": "intent.expectedCategory", "suggestion": "填写明确的期望职位，如「行政专员」"}],
+  "matchAdvice": "求职匹配建议（2-3 句）",
+  "summary": "总体评价（2-3 句）"
+}
+```
+
+- `issues[].severity ∈ {HIGH, MEDIUM, LOW}`；`field` 为简历字段路径（如 `basic.phone` / `intent.expectedCity` /
+  `experiences[0].description`）；`completenessScore` 按板块完整度评分（0-100 整数）；
+- 提示词禁止给出添加性别、年龄、婚育、照片等敏感信息的建议。
+
+### 5.6 `POST /api/ai/resume/parse`（AI-PRS-01，提示词 `AI-PRS-01:v1`）
+
+请求：multipart 表单，字段 `file`（PDF 或 DOCX，≤10MB；可选表单字段 `traceId`）。
+
+响应 200：
+
+```json
+{
+  "parsed": {
+    "basic": {"name": "王小明", "phone": "13912345678", "email": "wangxm@example.com", "gender": "男", "birthday": "1997-03-15"},
+    "intent": {"expectedCity": "上海", "expectedCategory": "Java 后端开发工程师", "expectedSalaryMin": 18000, "expectedSalaryMax": 25000, "workType": "FULL_TIME"},
+    "educations": [{"school": "华东理工大学", "major": "计算机科学与技术", "degree": "本科", "startDate": "2015-09", "endDate": "2019-06"}],
+    "experiences": [{"company": "上海某软件科技有限公司", "title": "Java开发工程师", "startDate": "2019-07", "endDate": "2022-06", "description": "负责订单与支付模块开发"}],
+    "projects": [{"name": "智能招聘平台", "role": "后端负责人", "startDate": "2023-01", "endDate": "2023-12", "description": "负责匹配服务设计"}],
+    "skills": ["Java", "Spring Boot", "Redis"],
+    "selfEvaluation": "6年后端开发经验，责任心强，善于团队协作。"
+  }
+}
+```
+
+- 抽取流程：校验大小 / 扩展名 → `pypdf`（PDF）/ `python-docx`（DOCX，含段落与表格）抽取文本 →
+  DeepSeek 结构化抽取 → pydantic 清洗（日期 `YYYY-MM`、薪资整数元/月、「至今」、`workType` 枚举、`skills` 去重等）；
+- **只抽取原文事实**：未提供的字段为 `null`，列表为空数组，`selfEvaluation` 为空字符串；
+- 失败统一 HTTP 422 `{"code":"RESUME_PARSE_FAILED","message":"...","requirement":"AI-PRS-01"}`：旧版 `.doc`
+  （需另存为 `.docx` / PDF）、非 PDF/DOCX、空文件、超过 10MB、加密 / 损坏文件、无有效文本（扫描件 / 空白）、
+  LLM 判定非简历内容（`isResume=false`）。PDF 仅支持可复制文本的文件，不做 OCR。
+
+## 6. 目录结构
 
 ```text
 ai-service/
 ├─ app/
-│  ├─ main.py               FastAPI 装配、CORS（仅 dev 开启）、注册全部 routers、GET /healthz
+│  ├─ main.py               FastAPI 装配、CORS（仅 dev 开启）、注册全部 routers、统一异常处理器、GET /healthz
 │  ├─ core/
 │  │  ├─ config.py          pydantic-settings 配置（DEEPSEEK_* / NEO4J_* / APP_ENV），llm_configured 属性
-│  │  └─ errors.py          统一错误响应构造（当前仅 501 未实现占位）
-│  ├─ routers/              按能力拆分路由：resume / matching / kg / interview / voice / qa / analysis / compliance
-│  ├─ schemas/              pydantic 请求 / 响应模型（common 基类 + 各能力请求占位）
+│  │  ├─ errors.py          LLM 异常层次、AIError、统一错误体构造、异常处理器（HTTP 404/422/502/503/504/500）
+│  │  └─ logging.py         ai_service 日志命名空间（输出到标准输出，不记录密钥与正文）
+│  ├─ routers/              resume / job / matching / kg / interview / voice / qa / analysis / compliance
+│  ├─ schemas/              pydantic 请求 / 响应模型与 LLM 结构化输出校验模型（job / compliance / matching / resume / common + 占位）
+│  ├─ prompts/              版本化提示词模板（_shared.py / job.py / compliance.py / matching.py / resume.py）
 │  └─ services/
-│     └─ llm.py             DeepSeek OpenAI 兼容客户端封装骨架（仅构造 + chat_json 框架，不发请求）
+│     ├─ llm.py             DeepSeek OpenAI 兼容客户端（超时 / 重试 / json_object 降级 / pydantic 校验 / 观测日志）
+│     ├─ resume_parser.py   简历附件纯文本抽取（pypdf / python-docx，AI-PRS-01）
+│     └─ capabilities.py    M1 六个能力编排（提示词 → LLM → 确定性后处理；匹配总分加权与缺信息中性分）
 ├─ .env.example             环境变量模板（无真实 Key）
 ├─ .gitignore               .venv/、__pycache__/、.env、logs/ 等
 ├─ requirements.txt         顶层依赖（版本锁定）
@@ -111,38 +252,41 @@ ai-service/
 └─ README.md
 ```
 
-后续随 M1+ 接入：`app/services/`（tools.py、embedding、milvus、neo4j）、`app/prompts/`（版本化提示词模板）、
-`tests/`（pytest 单测，外部调用打桩）。
+后续随 M2 / M3 接入：`app/services/`（tools.py、embedding、milvus、neo4j）、`tests/`（pytest 单测，外部调用打桩）。
 
-## 6. 依赖说明（DEV_STANDARDS §1.3）
+## 7. 依赖说明（DEV_STANDARDS §1.3）
 
 | 依赖 | 版本 | 用途 | 许可证 |
 | --- | --- | --- | --- |
 | fastapi | 0.168.3 | Web 框架 / OpenAPI 文档 | MIT |
 | uvicorn[standard] | 0.58.0 | ASGI 服务器 | BSD-3-Clause |
-| httpx | 0.29.0 | 异步 HTTP 客户端（后续外部工具 API 调用） | BSD-3-Clause |
+| httpx | 0.29.0 | HTTP 客户端（测试验证 / 后续外部工具 API 调用） | BSD-3-Clause |
 | pydantic-settings | 2.16.4 | 环境变量 / `.env` 配置加载 | MIT |
 | python-multipart | 0.0.37 | multipart 表单与文件上传支持 | Apache-2.0 |
 | openai | 3.74.1 | DeepSeek OpenAI 兼容 SDK（LLM 调用） | Apache-2.0 |
+| pypdf | 7.4.2 | **M1 新增**：PDF 简历附件文本抽取（AI-PRS-01） | BSD-3-Clause |
+| python-docx | 1.2.0 | **M1 新增**：DOCX 简历附件文本抽取（段落 + 表格，AI-PRS-01） | MIT |
+| lxml | 6.2.1 | **M1 新增（传递依赖）**：python-docx 的 XML 解析后端 | BSD-3-Clause |
 | neo4j | 6.4.1 | Neo4j 官方驱动（技能图谱 AI-KG-01/02） | Apache-2.0 |
-| langgraph | 1.3.5 | 多智能体 / 工具调用编排（PRD HUB-02；M0 仅预装，运行代码尚未引用，M1+ 接入） | MIT |
+| langgraph | 1.3.5 | 多智能体 / 工具调用编排（PRD HUB-02；仅预装，运行代码尚未引用，M2+ 接入） | MIT |
 | langchain-core | 1.9.5 | LangGraph 基础抽象（同上） | MIT |
 
-- 维护活跃度：以上均为各领域主流、持续活跃维护的开源库（FastAPI / Pydantic / OpenAI SDK / Neo4j 官方驱动 / LangChain 生态）。
+- 维护活跃度：以上均为各领域主流、持续活跃维护的开源库（FastAPI / Pydantic / OpenAI SDK / pypdf / python-docx / Neo4j 官方驱动 / LangChain 生态）。
 - 无额外计费服务或付费依赖（用户红线）。`langgraph` / `langchain-core` 经清华镜像可正常安装、与核心依赖无冲突；
   其传递依赖含 `langsmith` SDK（仅在显式开启 tracing 环境变量时上报，默认关闭、不产生外部调用）。
-- 体积 / 性能风险：`langgraph` + `langchain-core` 及传递依赖合计约十余 MB，仅影响安装体积，不影响运行时性能；
-  M0 阶段未在运行代码中 import，如后续评估不需要可随时移除，不影响核心接口。
+- 体积 / 性能风险：`pypdf` 为纯 Python（约 1MB）；`python-docx` + `lxml` 含二进制 wheel（合计约 4-5MB），仅影响安装体积，
+  仅在 AI-PRS-01 解析附件时加载，不影响其他接口性能；`langgraph` + `langchain-core` 及传递依赖合计约十余 MB，
+  目前未在运行代码中 import，如后续评估不需要可随时移除。
 - 版本统一：`requirements.txt` 锁定顶层依赖版本，完整传递依赖快照见 `requirements.lock`（安装时可加
   `-i https://pypi.tuna.tsinghua.edu.cn/simple` 加速）。
 
-## 7. 后续接入（M1+）
+## 8. 后续接入（M2 / M3）
 
-- `app/services/llm.py`：补齐 `chat_json` 真实调用（连接 / 读取超时、有限重试与指数退避、熔断降级、
-  pydantic 结构化输出校验、traceId / 模型 / token 用量 / 耗时 / 结果状态观测日志）。
-- `app/services/`：`tools.py`（AI-VOC-03 工具能力适配层：ASR/TTS 密钥配置、超时重试、限流与用量统计、失败降级）、
-  `embedding`、`milvus`、`neo4j` 封装；`app/prompts/` 版本化提示词模板。
-- `app/schemas/`：各接口正式请求 / 响应模型与结构化输出校验模型；错误体扩展为
-  `{"code":"AI_TIMEOUT","message":"...","requirement":"...","traceId":"..."}` 并与后端 50xxx 错误码对齐
-  （见 `docs/error-codes.md`）。
-- 测试：pytest 单测 + 外部调用打桩；验收按 PRD 12.1 真实调用 DeepSeek API。
+- `app/services/llm.py`：按需补充熔断 / 并发限流（HUB-06）；结构化输出校验、重试、降级与观测日志已在 M1 完成；
+- `app/services/`：`tools.py`（AI-VOC-03 工具能力适配层：ASR/TTS 密钥配置、超时重试、限流与用量统计、失败降级）；
+  引入 embedding 能力后接入 `embedding` / `milvus`（AI-MTC-01/03），`neo4j` 封装（AI-KG-01/02）；
+- M2 面试能力（AI-INT-01~04）：沿用 `chat_json` + `app/prompts/` 版本化模板 + `capabilities.py` 编排模式，
+  出题 / 评分提示词同样禁止性别、民族、婚育等歧视性维度（NFR-10）；
+- 测试：pytest 单测 + 外部调用打桩；验收按 PRD 12.1 真实调用 DeepSeek API；
+- 已知限制：PDF 仅支持可复制文本（不做 OCR / 扫描件识别）；旧版 `.doc` 不支持（返回 422 提示另存为 docx / PDF）；
+  AI-MTC-01/03 受限于 embedding 能力（PRD D19）保持 501。
