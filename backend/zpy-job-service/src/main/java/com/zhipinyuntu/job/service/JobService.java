@@ -20,8 +20,6 @@ import com.zhipinyuntu.job.error.JobErrorCode;
 import com.zhipinyuntu.job.repository.JobRepository;
 import com.zhipinyuntu.job.repository.JobReviewRepository;
 import com.zhipinyuntu.job.search.JobSearchService;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -34,8 +32,12 @@ import java.util.Optional;
  * 职位 HR 侧业务（HR-JOB-01 ~ HR-JOB-04，M1_CONTRACTS §4）。
  *
  * <p>状态机：DRAFT →(submit)→ REVIEWING →(approve)→ PUBLISHED / →(reject)→ REJECTED（可编辑后重新 submit）；
- * PUBLISHED ⇄ PAUSED；PUBLISHED / PAUSED →(offline)→ OFFLINE。所有按 id 的操作校验归属
- * （{@code job.hrUserId == uid}，否则 20003）；非法状态流转返回 40011。</p>
+ * PUBLISHED ⇄ PAUSED；PUBLISHED / PAUSED →(offline)→ OFFLINE。</p>
+ *
+ * <p>M5_CONTRACTS §1.3：HR 归属校验从「{@code job.hrUserId == uid}」改为「{@code job.companyId == 当前 HR 所属 companyId}」
+ * （经 company-service {@code /api/company/companies/mine} 转发 HR Authorization 取得，owner 或成员均返回公司）；
+ * 同企业成员共享职位列表与管理权限，企业不一致 → 20003；当前 HR 无所属企业时写操作 → 40012、{@code mine} 返回空分页。
+ * 创建职位时 {@code hr_user_id} 仍记录创建者 uid、{@code company_id} 为当前公司。非法状态流转返回 40011。</p>
  *
  * <p>外部副作用（ES 同步、Redis 缓存失效）在事务提交后执行：仅 PUBLISHED 写入 ES 索引，
  * 暂停 / 下线时从 ES 删除文档并失效详情缓存，保证搜索与详情秒级反映最新状态。</p>
@@ -44,8 +46,6 @@ import java.util.Optional;
  */
 @Service
 public class JobService {
-
-    private static final Logger log = LoggerFactory.getLogger(JobService.class);
 
     /** 合规检查降级时的审核摘要。 */
     static final String COMPLIANCE_DEGRADED_SUMMARY = "合规检查服务暂不可用，已转人工审核";
@@ -71,7 +71,8 @@ public class JobService {
     }
 
     /**
-     * 新建职位草稿（HR-JOB-01）：校验 HR 已有企业（company-service，无 → 40012），创建 DRAFT。
+     * 新建职位草稿（HR-JOB-01）：校验 HR 已有企业（company-service，无 → 40012），创建 DRAFT；
+     * {@code hr_user_id} 记录创建者 uid、{@code company_id} 为当前 HR 所属公司。
      */
     @Transactional
     public JobDetailResponse create(long uid, String authorization, CreateJobRequest request) {
@@ -87,12 +88,14 @@ public class JobService {
     }
 
     /**
-     * 更新职位（HR-JOB-01）：仅 DRAFT / REJECTED 可编辑（否则 40011）；归属不符 20003。
+     * 更新职位（HR-JOB-01）：仅 DRAFT / REJECTED 可编辑（否则 40011）；
+     * 归属校验按企业（同企业成员均可编辑，跨企业 20003，无企业 40012）。
      */
     @Transactional
-    public JobDetailResponse update(long uid, long id, UpdateJobRequest request) {
+    public JobDetailResponse update(long uid, String authorization, long id, UpdateJobRequest request) {
         validateSalary(request.salaryMin(), request.salaryMax());
-        Job job = requireOwnedJobForUpdate(id, uid);
+        Job job = requireJobForUpdate(id);
+        requireSameCompany(job, authorization);
         if (!job.status().editable()) {
             throw new BizException(JobErrorCode.JOB_STATE_INVALID);
         }
@@ -111,30 +114,20 @@ public class JobService {
 
     /**
      * AI 生成职位描述与岗位画像（HR-JOB-02）：调 AI-JOB-01，成功后写入职位 description / profile 并返回。
-     * 仅 DRAFT / REJECTED 可生成（否则 40011）；AI 失败 → 40013。
+     * 归属按企业（同企业成员可用，跨企业 20003，无企业 40012）；仅 DRAFT / REJECTED 可生成（否则 40011）；
+     * AI 失败 → 40013。行业上下文取自当前 HR 所属企业（归属校验时已获取）。
      */
     public GenerateResponse generate(long uid, String authorization, long id) {
-        Job job = requireOwnedJob(id, uid);
+        Job job = requireJob(id);
+        CompanyClient.CompanyInfo company = requireSameCompany(job, authorization);
         if (!job.status().editable()) {
             throw new BizException(JobErrorCode.JOB_STATE_INVALID);
         }
-        // 行业上下文来自 company-service（best-effort：不可用时降级为职位已存的企业名称）
-        String companyName = job.companyName();
-        String companyIndustry = null;
-        try {
-            Optional<CompanyClient.CompanyInfo> company = companyClient.fetchMine(authorization);
-            if (company.isPresent()) {
-                if (company.get().name() != null) {
-                    companyName = company.get().name();
-                }
-                companyIndustry = company.get().industry();
-            }
-        } catch (RuntimeException ex) {
-            log.warn("生成职位时获取企业信息失败，降级使用职位快照企业名 jobId={}: {}", id, ex.toString());
-        }
+        // 行业上下文来自 company-service（当前 HR 所属企业；名称为空时回退职位已存的企业名称快照）
+        String companyName = company.name() != null ? company.name() : job.companyName();
         AiClient.JobGenerateResult result = aiClient.generate(new AiClient.GeneratePrompt(
                 job.title(), job.category(), job.city(), job.workType(), job.salaryMin(), job.salaryMax(),
-                job.experience(), job.education(), job.headcount(), companyName, companyIndustry));
+                job.experience(), job.education(), job.headcount(), companyName, company.industry()));
         int updated = jobRepository.updateGenerated(id, result.description(), result.profile());
         if (updated == 0) {
             throw new BizException(JobErrorCode.JOB_STATE_INVALID);
@@ -147,16 +140,16 @@ public class JobService {
      * 提交发布（HR-JOB-03）：仅 DRAFT / REJECTED（否则 40011）；公司需 APPROVED（无公司 40012，未认证 30001）；
      * description 非空（否则 10002）；调 AI-CRC-01 写 job_reviews（decision 空）→ REVIEWING。
      *
-     * <p>AI 合规检查失败时降级：riskLevel=null、hitItems=[]、summary 标注降级，仍进入人工审核队列。</p>
+     * <p>归属按企业（同企业成员可提交，跨企业 20003）。AI 合规检查失败时降级：riskLevel=null、hitItems=[]、
+     * summary 标注降级，仍进入人工审核队列。</p>
      */
     @Transactional
     public JobDetailResponse submit(long uid, String authorization, long id) {
-        Job job = requireOwnedJobForUpdate(id, uid);
+        Job job = requireJobForUpdate(id);
+        CompanyClient.CompanyInfo company = requireSameCompany(job, authorization);
         if (!job.status().editable()) {
             throw new BizException(JobErrorCode.JOB_STATE_INVALID);
         }
-        CompanyClient.CompanyInfo company = companyClient.fetchMine(authorization)
-                .orElseThrow(() -> new BizException(JobErrorCode.JOB_COMPANY_REQUIRED));
         if (!"APPROVED".equals(company.certStatus())) {
             throw new BizException(CommonErrorCode.COMPANY_NOT_VERIFIED);
         }
@@ -186,11 +179,13 @@ public class JobService {
     }
 
     /**
-     * 暂停招聘（HR-JOB-04）：PUBLISHED → PAUSED（否则 40011）；事务提交后删除 ES 文档并失效详情缓存。
+     * 暂停招聘（HR-JOB-04）：PUBLISHED → PAUSED（否则 40011）；归属按企业（同企业成员可操作，跨企业 20003，无企业 40012）；
+     * 事务提交后删除 ES 文档并失效详情缓存。
      */
     @Transactional
-    public JobDetailResponse pause(long uid, long id) {
-        Job job = requireOwnedJobForUpdate(id, uid);
+    public JobDetailResponse pause(long uid, String authorization, long id) {
+        Job job = requireJobForUpdate(id);
+        requireSameCompany(job, authorization);
         if (!job.status().canPause()) {
             throw new BizException(JobErrorCode.JOB_STATE_INVALID);
         }
@@ -204,11 +199,13 @@ public class JobService {
     }
 
     /**
-     * 恢复招聘（HR-JOB-04）：PAUSED → PUBLISHED（否则 40011）；事务提交后失效缓存并写 ES 索引。
+     * 恢复招聘（HR-JOB-04）：PAUSED → PUBLISHED（否则 40011）；归属按企业（同企业成员可操作，跨企业 20003，无企业 40012）；
+     * 事务提交后失效缓存并写 ES 索引。
      */
     @Transactional
-    public JobDetailResponse resume(long uid, long id) {
-        Job job = requireOwnedJobForUpdate(id, uid);
+    public JobDetailResponse resume(long uid, String authorization, long id) {
+        Job job = requireJobForUpdate(id);
+        requireSameCompany(job, authorization);
         if (!job.status().canResume()) {
             throw new BizException(JobErrorCode.JOB_STATE_INVALID);
         }
@@ -222,11 +219,13 @@ public class JobService {
     }
 
     /**
-     * HR 下线职位（HR-JOB-04）：PUBLISHED / PAUSED → OFFLINE（否则 40011）；删除 ES 文档并失效缓存。
+     * HR 下线职位（HR-JOB-04）：PUBLISHED / PAUSED → OFFLINE（否则 40011）；归属按企业（同企业成员可操作，
+     * 跨企业 20003，无企业 40012）；删除 ES 文档并失效缓存。
      */
     @Transactional
-    public JobDetailResponse offline(long uid, long id) {
-        Job job = requireOwnedJobForUpdate(id, uid);
+    public JobDetailResponse offline(long uid, String authorization, long id) {
+        Job job = requireJobForUpdate(id);
+        requireSameCompany(job, authorization);
         if (!job.status().canOffline()) {
             throw new BizException(JobErrorCode.JOB_STATE_INVALID);
         }
@@ -240,26 +239,40 @@ public class JobService {
     }
 
     /**
-     * 本 HR 发布的职位分页（HR-JOB-04）：可按状态筛选。
+     * 当前 HR 所属企业的职位分页（HR-JOB-04，M5_CONTRACTS §1.3）：按 {@code company_id} 过滤（同企业成员共享），
+     * 可按状态筛选；当前 HR 无所属企业时返回空分页。
      */
     @Transactional(readOnly = true)
-    public PageResult<JobManageCard> listMine(long uid, String statusParam, int pageParam, int pageSizeParam) {
+    public PageResult<JobManageCard> listMine(long uid, String authorization, String statusParam,
+                                              int pageParam, int pageSizeParam) {
         String status = (statusParam == null || statusParam.isBlank()) ? null : JobStatus.parse(statusParam).name();
         int page = PageResult.clampPage(pageParam);
         int pageSize = PageResult.clampPageSize(pageSizeParam, 10);
-        long total = jobRepository.countByHr(uid, status);
+        Long myCompanyId = companyClient.fetchMine(authorization)
+                .map(CompanyClient.CompanyInfo::id)
+                .orElse(null);
+        if (myCompanyId == null) {
+            // 当前 HR 无所属企业（非 owner 且非任何企业成员）：空分页
+            return PageResult.of(0, page, pageSize, List.of());
+        }
+        long total = jobRepository.countByCompany(myCompanyId, status);
         List<JobManageCard> items = total == 0
                 ? List.of()
-                : jobRepository.listByHr(uid, status, pageSize, (long) (page - 1) * pageSize);
+                : jobRepository.listByCompany(myCompanyId, status, pageSize, (long) (page - 1) * pageSize);
         return PageResult.of(total, page, pageSize, items);
     }
 
     /**
-     * 本人职位详情（HR-JOB-04）：含 description / profile / 最新 review；归属不符 20003。
+     * 职位详情（HR-JOB-04）：含 description / profile / 最新 review；
+     * 归属按企业（同企业成员可查看，跨企业 / 无企业 20003；不存在 40010）。
      */
     @Transactional(readOnly = true)
-    public JobDetailResponse manage(long uid, long id) {
-        Job job = requireOwnedJob(id, uid);
+    public JobDetailResponse manage(long uid, String authorization, long id) {
+        Job job = requireJob(id);
+        Optional<CompanyClient.CompanyInfo> company = companyClient.fetchMine(authorization);
+        if (company.isEmpty() || job.companyId() != company.get().id()) {
+            throw new BizException(CommonErrorCode.FORBIDDEN);
+        }
         return JobDetailResponse.from(job, reviewRepository.findLatestByJobId(id).orElse(null));
     }
 
@@ -270,23 +283,24 @@ public class JobService {
                 .orElseThrow(() -> new BizException(JobErrorCode.JOB_NOT_FOUND));
     }
 
-    private Job requireOwnedJob(long id, long uid) {
-        Job job = requireJob(id);
-        checkOwner(job, uid);
-        return job;
-    }
-
-    private Job requireOwnedJobForUpdate(long id, long uid) {
-        Job job = jobRepository.findByIdForUpdate(id)
+    private Job requireJobForUpdate(long id) {
+        return jobRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new BizException(JobErrorCode.JOB_NOT_FOUND));
-        checkOwner(job, uid);
-        return job;
     }
 
-    private static void checkOwner(Job job, long uid) {
-        if (job.hrUserId() == null || job.hrUserId() != uid) {
+    /**
+     * 企业归属校验（M5_CONTRACTS §1.3）：当前 HR 所属企业（owner 或成员均返回）须与职位所属企业一致。
+     *
+     * @return 当前 HR 所属企业信息（供后续认证状态 / 行业上下文复用）
+     * @throws BizException 40012：当前 HR 无所属企业；20003：职位属于其它企业
+     */
+    private CompanyClient.CompanyInfo requireSameCompany(Job job, String authorization) {
+        CompanyClient.CompanyInfo company = companyClient.fetchMine(authorization)
+                .orElseThrow(() -> new BizException(JobErrorCode.JOB_COMPANY_REQUIRED));
+        if (job.companyId() != company.id()) {
             throw new BizException(CommonErrorCode.FORBIDDEN);
         }
+        return company;
     }
 
     private static void validateSalary(Integer salaryMin, Integer salaryMax) {

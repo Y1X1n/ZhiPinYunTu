@@ -15,6 +15,14 @@ public enum CompanyErrorCode implements ErrorCode {
     COMPANY_INFO_INCOMPLETE(30004, "请完善企业资料与资质后再提交"),
     /** 当前认证状态不可执行该操作。 */
     COMPANY_AUDIT_STATE_INVALID(30005, "当前认证状态不可执行该操作"),
+    /** 该用户已是企业成员（M5_CONTRACTS §0）。 */
+    MEMBER_ALREADY_EXISTS(30010, "该用户已是企业成员"),
+    /** 企业成员不存在（M5_CONTRACTS §0）。 */
+    MEMBER_NOT_FOUND(30011, "企业成员不存在"),
+    /** 仅招聘端 HR 账号可加入企业（M5_CONTRACTS §0）。 */
+    MEMBER_USER_INVALID(30012, "仅招聘端 HR 账号可加入企业"),
+    /** 用户不存在（复用 user-service 已登记码 21001；内部按手机号查询无结果 / 调用失败）。 */
+    USER_NOT_FOUND(21001, "用户不存在"),
     /** 文件上传失败（对象存储异常）。 */
     FILE_UPLOAD_FAILED(60004, "文件上传失败"),
     /** 文件大小超出限制（> 10MB）。 */

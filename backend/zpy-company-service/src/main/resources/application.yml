@@ -50,7 +50,8 @@ zpy:
     access-key: ${S3_ACCESS_KEY:minioadmin}
     secret-key: ${S3_SECRET_KEY:minioadmin}
     bucket: ${S3_BUCKET:zpy}
-  # 服务间内部接口 Token（@InternalApi 的 X-Internal-Token）
+  # 服务间 HTTP 地址与内部接口 Token（@InternalApi 的 X-Internal-Token；M5_CONTRACTS §1.2）
+  user-service-url: ${ZPY_USER_SERVICE_URL:http://127.0.0.1:8101}
   internal-token: ${INTERNAL_TOKEN:zpy-internal-dev-token}
 
 management:

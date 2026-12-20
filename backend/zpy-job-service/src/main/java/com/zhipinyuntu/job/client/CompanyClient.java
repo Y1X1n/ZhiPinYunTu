@@ -17,10 +17,11 @@ import org.springframework.web.client.RestClientException;
 import java.util.Optional;
 
 /**
- * company-service 客户端（M1_CONTRACTS §4 公司校验）。
+ * company-service 客户端（M1_CONTRACTS §4 公司校验；M5_CONTRACTS §1.3 企业归属）。
  *
  * <p>调用 {@code GET /api/company/companies/mine} 并转发当前 HR 的 {@code Authorization} 头：
- * {@code data=null} 表示 HR 尚无企业（由调用方按场景映射 40012）；服务不可用 / 返回异常映射 60003。</p>
+ * {@code data=null} 表示 HR 既非企业 owner 也非任何企业成员（由调用方按场景映射 40012 / 空分页 / 20003）；
+ * 服务不可用 / 返回异常映射 60003。M5 起 owner 与企业成员均返回其所属企业（含 {@code myRole}）。</p>
  *
  * @author zhipinyuntu
  */

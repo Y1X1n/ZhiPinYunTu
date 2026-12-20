@@ -2,7 +2,6 @@ package com.zhipinyuntu.job.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.zhipinyuntu.common.error.BizException;
 import com.zhipinyuntu.common.error.CommonErrorCode;
 import com.zhipinyuntu.common.result.PageResult;
@@ -49,15 +48,18 @@ import static org.mockito.Mockito.when;
 
 /**
  * JobService 单测：状态机流转（DRAFT/REJECTED → REVIEWING；PUBLISHED ⇄ PAUSED；→ OFFLINE）、
- * 归属校验（20003）、非法流转（40011）、公司与描述校验（40012/30001/10002）、AI 生成失败（40013）与降级。
+ * M5 企业归属校验（{@code job.companyId == 当前 HR 所属 companyId}：同企业成员共享 manage/PUT/generate/submit/
+ * pause/resume/offline 与 mine 列表，跨企业 20003，无企业写操作 40012、mine 空分页）、
+ * 非法流转（40011）、公司与描述校验（40012/30001/10002）、AI 生成失败（40013）与降级。
  */
 @ExtendWith(MockitoExtension.class)
 class JobServiceTest {
 
     private static final long UID = 42L;
-    private static final long OTHER_UID = 99L;
+    private static final long MEMBER_UID = 43L;
     private static final long JOB_ID = 1001L;
     private static final long COMPANY_ID = 7L;
+    private static final long OTHER_COMPANY_ID = 8L;
     private static final String AUTH = "Bearer hr-token";
 
     @Mock
@@ -83,15 +85,15 @@ class JobServiceTest {
                 jobSearchService, jobCache, objectMapper);
     }
 
-    private static Job job(JobStatus status, Long hrUserId, String description) {
+    private static Job job(JobStatus status, long companyId, String description) {
         OffsetDateTime now = OffsetDateTime.of(2026, 12, 20, 10, 0, 0, 0, OffsetDateTime.now().getOffset());
-        return new Job(JOB_ID, hrUserId, COMPANY_ID, "某某科技", "Java后端开发工程师", "技术", "上海", "FULL_TIME",
+        return new Job(JOB_ID, UID, companyId, "某某科技", "Java后端开发工程师", "技术", "上海", "FULL_TIME",
                 15000, 25000, false, "3-5年", "本科", 2, description, null, status, null, null, null,
                 10, 3, 1, now, now);
     }
 
     private static Job job(JobStatus status) {
-        return job(status, UID, "负责后端开发");
+        return job(status, COMPANY_ID, "负责后端开发");
     }
 
     private static CompanyClient.CompanyInfo company(String certStatus) {
@@ -119,12 +121,12 @@ class JobServiceTest {
     // ------------------------------------------------------------------ create
 
     @Test
-    void create_success_insertsDraftWithCompanyAndHr() {
+    void create_success_insertsDraftWithCreatorUidAndCompanyId() {
         when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
         when(jobRepository.insert(anyLong(), anyLong(), any(), anyString(), any(), anyString(), any(),
                 any(), any(), anyBoolean(), any(), any(), any(), any(), any(), anyString(), any()))
                 .thenReturn(JOB_ID);
-        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, UID, null)));
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, null)));
 
         JobDetailResponse result = service.create(UID, AUTH, createRequest(15000, 25000));
 
@@ -163,11 +165,24 @@ class JobServiceTest {
     // ------------------------------------------------------------------ update
 
     @Test
-    void update_notOwner_throws20003() {
-        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, OTHER_UID, null)));
+    void update_otherCompany_throws20003() {
+        when(jobRepository.findByIdForUpdate(JOB_ID))
+                .thenReturn(Optional.of(job(JobStatus.DRAFT, OTHER_COMPANY_ID, null)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
 
-        assertThatThrownBy(() -> service.update(UID, JOB_ID, updateRequest("desc", null)))
+        assertThatThrownBy(() -> service.update(UID, AUTH, JOB_ID, updateRequest("desc", null)))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20003));
+        verify(jobRepository, never()).updateDraft(anyLong(), any(), any(), any(), any(), any(), any(),
+                anyBoolean(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void update_noCompany_throws40012() {
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, null)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.update(UID, AUTH, JOB_ID, updateRequest("desc", null)))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40012));
         verify(jobRepository, never()).updateDraft(anyLong(), any(), any(), any(), any(), any(), any(),
                 anyBoolean(), any(), any(), any(), any(), any(), any());
     }
@@ -176,37 +191,41 @@ class JobServiceTest {
     void update_notFound_throws40010() {
         when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.update(UID, JOB_ID, updateRequest("desc", null)))
+        assertThatThrownBy(() -> service.update(UID, AUTH, JOB_ID, updateRequest("desc", null)))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40010));
+        verifyNoInteractions(companyClient);
     }
 
     @Test
     void update_published_throws40011() {
         when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PUBLISHED)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
 
-        assertThatThrownBy(() -> service.update(UID, JOB_ID, updateRequest("desc", null)))
+        assertThatThrownBy(() -> service.update(UID, AUTH, JOB_ID, updateRequest("desc", null)))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40011));
     }
 
     @Test
     void update_reviewing_throws40011() {
         when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.REVIEWING)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
 
-        assertThatThrownBy(() -> service.update(UID, JOB_ID, updateRequest("desc", null)))
+        assertThatThrownBy(() -> service.update(UID, AUTH, JOB_ID, updateRequest("desc", null)))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40011));
     }
 
     @Test
     void update_draft_success_updatesFieldsAndEvictsCache() {
         JobProfile profile = new JobProfile(List.of("Java"), List.of(new JobProfile.Dimension("技能", 0.5, "熟悉 Java")), "摘要");
-        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, UID, null)));
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, null)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
         when(jobRepository.updateDraft(eq(JOB_ID), eq("Java后端开发工程师"), eq("技术"), eq("上海"), eq("FULL_TIME"),
                 eq(15000), eq(25000), eq(false), eq("3-5年"), eq("本科"), eq(2), eq("负责后端开发"), any(), any()))
                 .thenReturn(1);
         when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT)));
         when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.empty());
 
-        JobDetailResponse result = service.update(UID, JOB_ID, updateRequest("负责后端开发", profile));
+        JobDetailResponse result = service.update(UID, AUTH, JOB_ID, updateRequest("负责后端开发", profile));
 
         assertThat(result.status()).isEqualTo("DRAFT");
         verify(jobRepository).updateDraft(eq(JOB_ID), eq("Java后端开发工程师"), eq("技术"), eq("上海"),
@@ -216,14 +235,33 @@ class JobServiceTest {
     }
 
     @Test
+    void update_memberOfSameCompany_allowedOnJobCreatedByOwnerHr() {
+        // 职位 hr_user_id=UID（创建者），同企业成员 MEMBER_UID 的 companyId 与职位一致 → 可编辑
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, null)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+        when(jobRepository.updateDraft(anyLong(), anyString(), any(), anyString(), any(), any(), any(),
+                anyBoolean(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT)));
+        when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.empty());
+
+        JobDetailResponse result = service.update(MEMBER_UID, AUTH, JOB_ID, updateRequest("成员修改", null));
+
+        assertThat(result.id()).isEqualTo(JOB_ID);
+        verify(jobRepository).updateDraft(eq(JOB_ID), eq("Java后端开发工程师"), eq("技术"), eq("上海"),
+                eq("FULL_TIME"), eq(15000), eq(25000), eq(false), eq("3-5年"), eq("本科"), eq(2),
+                eq("成员修改"), any(), eq(LocalDate.of(2027, 1, 31)));
+    }
+
+    @Test
     void update_rejected_success_allowed() {
         when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.REJECTED)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
         when(jobRepository.updateDraft(anyLong(), anyString(), any(), anyString(), any(), any(), any(),
                 anyBoolean(), any(), any(), any(), any(), any(), any())).thenReturn(1);
         when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.REJECTED)));
         when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.empty());
 
-        JobDetailResponse result = service.update(UID, JOB_ID, updateRequest("重新修改的描述", null));
+        JobDetailResponse result = service.update(UID, AUTH, JOB_ID, updateRequest("重新修改的描述", null));
 
         assertThat(result.status()).isEqualTo("REJECTED");
         verify(jobCache).evict(JOB_ID);
@@ -234,6 +272,7 @@ class JobServiceTest {
     @Test
     void generate_nonEditable_throws40011() {
         when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PUBLISHED)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
 
         assertThatThrownBy(() -> service.generate(UID, AUTH, JOB_ID))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40011));
@@ -241,16 +280,28 @@ class JobServiceTest {
     }
 
     @Test
-    void generate_notOwner_throws20003() {
-        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, OTHER_UID, null)));
+    void generate_otherCompany_throws20003() {
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, OTHER_COMPANY_ID, null)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
 
         assertThatThrownBy(() -> service.generate(UID, AUTH, JOB_ID))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20003));
+        verifyNoInteractions(aiClient);
+    }
+
+    @Test
+    void generate_noCompany_throws40012() {
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, null)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.generate(UID, AUTH, JOB_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40012));
+        verifyNoInteractions(aiClient);
     }
 
     @Test
     void generate_success_writesDescriptionAndProfile() {
-        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, UID, null)));
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, null)));
         when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
         JsonNode profile = json("{\"skills\":[\"Java\"],\"dimensions\":[],\"summary\":\"摘要\"}");
         AiClient.GeneratePrompt expectedPrompt = new AiClient.GeneratePrompt("Java后端开发工程师", "技术", "上海",
@@ -268,23 +319,18 @@ class JobServiceTest {
     }
 
     @Test
-    void generate_companyServiceDown_stillGeneratesUsingJobCompanyName() {
-        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, UID, null)));
+    void generate_companyServiceUnavailable_propagates60003() {
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, null)));
         when(companyClient.fetchMine(AUTH)).thenThrow(new BizException(CommonErrorCode.SERVICE_UNAVAILABLE));
-        JsonNode profile = json("{\"skills\":[\"Java\"],\"dimensions\":[],\"summary\":\"摘要\"}");
-        when(aiClient.generate(new AiClient.GeneratePrompt("Java后端开发工程师", "技术", "上海", "FULL_TIME",
-                15000, 25000, "3-5年", "本科", 2, "某某科技", null)))
-                .thenReturn(new AiClient.JobGenerateResult("生成的 JD", profile));
-        when(jobRepository.updateGenerated(JOB_ID, "生成的 JD", profile)).thenReturn(1);
 
-        GenerateResponse result = service.generate(UID, AUTH, JOB_ID);
-
-        assertThat(result.description()).isEqualTo("生成的 JD");
+        assertThatThrownBy(() -> service.generate(UID, AUTH, JOB_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(60003));
+        verifyNoInteractions(aiClient);
     }
 
     @Test
     void generate_aiFailed_propagates40013() {
-        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, UID, null)));
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, null)));
         when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
         when(aiClient.generate(any())).thenThrow(new BizException(JobErrorCode.AI_GENERATE_FAILED));
 
@@ -295,7 +341,7 @@ class JobServiceTest {
 
     @Test
     void generate_stateChangedConcurrently_casZero_throws40011() {
-        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, UID, null)));
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, null)));
         when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
         JsonNode profile = json("{\"skills\":[\"Java\"],\"dimensions\":[],\"summary\":\"摘要\"}");
         when(aiClient.generate(any())).thenReturn(new AiClient.JobGenerateResult("JD", profile));
@@ -308,8 +354,10 @@ class JobServiceTest {
     // ------------------------------------------------------------------ submit
 
     @Test
-    void submit_notOwner_throws20003() {
-        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, OTHER_UID, "desc")));
+    void submit_otherCompany_throws20003() {
+        when(jobRepository.findByIdForUpdate(JOB_ID))
+                .thenReturn(Optional.of(job(JobStatus.DRAFT, OTHER_COMPANY_ID, "desc")));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
 
         assertThatThrownBy(() -> service.submit(UID, AUTH, JOB_ID))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20003));
@@ -318,6 +366,7 @@ class JobServiceTest {
     @Test
     void submit_reviewing_throws40011() {
         when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.REVIEWING)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
 
         assertThatThrownBy(() -> service.submit(UID, AUTH, JOB_ID))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40011));
@@ -326,7 +375,7 @@ class JobServiceTest {
 
     @Test
     void submit_noCompany_throws40012() {
-        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, UID, "desc")));
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, "desc")));
         when(companyClient.fetchMine(AUTH)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.submit(UID, AUTH, JOB_ID))
@@ -335,7 +384,7 @@ class JobServiceTest {
 
     @Test
     void submit_companyNotApproved_throws30001() {
-        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, UID, "desc")));
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, "desc")));
         when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("REVIEWING")));
 
         assertThatThrownBy(() -> service.submit(UID, AUTH, JOB_ID))
@@ -345,7 +394,7 @@ class JobServiceTest {
 
     @Test
     void submit_blankDescription_throws10002() {
-        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, UID, "  ")));
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, "  ")));
         when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
 
         assertThatThrownBy(() -> service.submit(UID, AUTH, JOB_ID))
@@ -356,7 +405,8 @@ class JobServiceTest {
 
     @Test
     void submit_success_writesReviewAndMovesToReviewing() {
-        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, UID, "负责后端开发")));
+        when(jobRepository.findByIdForUpdate(JOB_ID))
+                .thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, "负责后端开发")));
         when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
         JsonNode hitItems = json("[{\"category\":\"歧视性表述\",\"keyword\":\"限男性\",\"reason\":\"性别歧视\"}]");
         when(aiClient.checkCompliance("Java后端开发工程师", "负责后端开发", "某某科技"))
@@ -372,6 +422,23 @@ class JobServiceTest {
         assertThat(result.review().decision()).isNull();
         verify(jobRepository).updateStatus(JOB_ID, "REVIEWING", null);
         verify(reviewRepository).insert(JOB_ID, "HIGH", hitItems, "存在高风险表述");
+    }
+
+    @Test
+    void submit_memberOfSameCompany_allowed() {
+        when(jobRepository.findByIdForUpdate(JOB_ID))
+                .thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, "负责后端开发")));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+        JsonNode noHits = objectMapper.createArrayNode();
+        when(aiClient.checkCompliance("Java后端开发工程师", "负责后端开发", "某某科技"))
+                .thenReturn(Optional.of(new AiClient.ComplianceResult("LOW", noHits, "合规")));
+        when(reviewRepository.insert(JOB_ID, "LOW", noHits, "合规")).thenReturn(503L);
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.REVIEWING)));
+
+        JobDetailResponse result = service.submit(MEMBER_UID, AUTH, JOB_ID);
+
+        assertThat(result.status()).isEqualTo("REVIEWING");
+        verify(jobRepository).updateStatus(JOB_ID, "REVIEWING", null);
     }
 
     @Test
@@ -395,7 +462,8 @@ class JobServiceTest {
 
     @Test
     void submit_complianceUnavailable_degradesToManualReview() {
-        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, UID, "负责后端开发")));
+        when(jobRepository.findByIdForUpdate(JOB_ID))
+                .thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, "负责后端开发")));
         when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
         when(aiClient.checkCompliance(anyString(), anyString(), any())).thenReturn(Optional.empty());
         when(reviewRepository.insert(eq(JOB_ID), isNull(), any(), eq(JobService.COMPLIANCE_DEGRADED_SUMMARY)))
@@ -415,10 +483,11 @@ class JobServiceTest {
     @Test
     void pause_published_movesToPausedAndDeletesEsDoc() {
         when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PUBLISHED)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
         when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PAUSED)));
         when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.empty());
 
-        JobDetailResponse result = service.pause(UID, JOB_ID);
+        JobDetailResponse result = service.pause(UID, AUTH, JOB_ID);
 
         assertThat(result.status()).isEqualTo("PAUSED");
         verify(jobRepository).updateStatus(JOB_ID, "PAUSED", null);
@@ -429,28 +498,56 @@ class JobServiceTest {
     @Test
     void pause_notPublished_throws40011() {
         when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PAUSED)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
 
-        assertThatThrownBy(() -> service.pause(UID, JOB_ID))
+        assertThatThrownBy(() -> service.pause(UID, AUTH, JOB_ID))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40011));
         verifyNoInteractions(jobSearchService);
     }
 
     @Test
-    void pause_notOwner_throws20003() {
-        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PUBLISHED, OTHER_UID, "d")));
+    void pause_otherCompany_throws20003() {
+        when(jobRepository.findByIdForUpdate(JOB_ID))
+                .thenReturn(Optional.of(job(JobStatus.PUBLISHED, OTHER_COMPANY_ID, "d")));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
 
-        assertThatThrownBy(() -> service.pause(UID, JOB_ID))
+        assertThatThrownBy(() -> service.pause(UID, AUTH, JOB_ID))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20003));
+        verifyNoInteractions(jobSearchService);
+    }
+
+    @Test
+    void pause_noCompany_throws40012() {
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PUBLISHED)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.pause(UID, AUTH, JOB_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40012));
+        verifyNoInteractions(jobSearchService);
+    }
+
+    @Test
+    void pause_memberOfSameCompany_canOperateOwnerCreatedJob() {
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PUBLISHED)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PAUSED)));
+        when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.empty());
+
+        JobDetailResponse result = service.pause(MEMBER_UID, AUTH, JOB_ID);
+
+        assertThat(result.status()).isEqualTo("PAUSED");
+        verify(jobRepository).updateStatus(JOB_ID, "PAUSED", null);
     }
 
     @Test
     void resume_paused_movesToPublishedAndIndexesEs() {
         when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PAUSED)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
         Job published = job(JobStatus.PUBLISHED);
         when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(published));
         when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.empty());
 
-        JobDetailResponse result = service.resume(UID, JOB_ID);
+        JobDetailResponse result = service.resume(UID, AUTH, JOB_ID);
 
         assertThat(result.status()).isEqualTo("PUBLISHED");
         verify(jobRepository).updateStatus(JOB_ID, "PUBLISHED", null);
@@ -461,18 +558,20 @@ class JobServiceTest {
     @Test
     void resume_published_throws40011() {
         when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PUBLISHED)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
 
-        assertThatThrownBy(() -> service.resume(UID, JOB_ID))
+        assertThatThrownBy(() -> service.resume(UID, AUTH, JOB_ID))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40011));
     }
 
     @Test
     void offline_published_movesToOffline() {
         when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PUBLISHED)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
         when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.OFFLINE)));
         when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.empty());
 
-        JobDetailResponse result = service.offline(UID, JOB_ID);
+        JobDetailResponse result = service.offline(UID, AUTH, JOB_ID);
 
         assertThat(result.status()).isEqualTo("OFFLINE");
         verify(jobRepository).updateStatus(JOB_ID, "OFFLINE", null);
@@ -483,31 +582,44 @@ class JobServiceTest {
     @Test
     void offline_paused_movesToOffline() {
         when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PAUSED)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
         when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.OFFLINE)));
         when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.empty());
 
-        JobDetailResponse result = service.offline(UID, JOB_ID);
+        JobDetailResponse result = service.offline(UID, AUTH, JOB_ID);
 
         assertThat(result.status()).isEqualTo("OFFLINE");
     }
 
     @Test
     void offline_draft_throws40011() {
-        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, UID, null)));
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, null)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
 
-        assertThatThrownBy(() -> service.offline(UID, JOB_ID))
+        assertThatThrownBy(() -> service.offline(UID, AUTH, JOB_ID))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40011));
+    }
+
+    @Test
+    void offline_otherCompany_throws20003() {
+        when(jobRepository.findByIdForUpdate(JOB_ID))
+                .thenReturn(Optional.of(job(JobStatus.PUBLISHED, OTHER_COMPANY_ID, null)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+
+        assertThatThrownBy(() -> service.offline(UID, AUTH, JOB_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20003));
     }
 
     // ------------------------------------------------------------------ mine / manage
 
     @Test
-    void listMine_filtersByStatusAndClampsPage() {
+    void listMine_filtersByCompanyIdStatusAndClampsPage() {
         JobManageCard card = JobManageCard.from(job(JobStatus.PUBLISHED));
-        when(jobRepository.countByHr(UID, "PUBLISHED")).thenReturn(1L);
-        when(jobRepository.listByHr(UID, "PUBLISHED", 100, 100L)).thenReturn(List.of(card));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+        when(jobRepository.countByCompany(COMPANY_ID, "PUBLISHED")).thenReturn(1L);
+        when(jobRepository.listByCompany(COMPANY_ID, "PUBLISHED", 100, 100L)).thenReturn(List.of(card));
 
-        PageResult<JobManageCard> result = service.listMine(UID, "published", 2, 500);
+        PageResult<JobManageCard> result = service.listMine(UID, AUTH, "published", 2, 500);
 
         assertThat(result.total()).isEqualTo(1);
         assertThat(result.page()).isEqualTo(2);
@@ -516,31 +628,60 @@ class JobServiceTest {
     }
 
     @Test
-    void listMine_blankStatus_noFilter() {
-        when(jobRepository.countByHr(UID, null)).thenReturn(0L);
+    void listMine_memberOfSameCompany_seesCompanyJobs() {
+        JobManageCard card = JobManageCard.from(job(JobStatus.PUBLISHED));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+        when(jobRepository.countByCompany(COMPANY_ID, null)).thenReturn(1L);
+        when(jobRepository.listByCompany(COMPANY_ID, null, 10, 0L)).thenReturn(List.of(card));
 
-        PageResult<JobManageCard> result = service.listMine(UID, "  ", 0, 0);
+        PageResult<JobManageCard> result = service.listMine(MEMBER_UID, AUTH, null, 1, 10);
+
+        assertThat(result.items()).containsExactly(card);
+        verify(jobRepository).countByCompany(COMPANY_ID, null);
+    }
+
+    @Test
+    void listMine_blankStatus_noFilter() {
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+        when(jobRepository.countByCompany(COMPANY_ID, null)).thenReturn(0L);
+
+        PageResult<JobManageCard> result = service.listMine(UID, AUTH, "  ", 0, 0);
 
         assertThat(result.page()).isEqualTo(1);
         assertThat(result.pageSize()).isEqualTo(10);
         assertThat(result.items()).isEmpty();
-        verify(jobRepository, never()).listByHr(anyLong(), any(), anyInt(), anyLong());
+        verify(jobRepository, never()).listByCompany(anyLong(), any(), anyInt(), anyLong());
+    }
+
+    @Test
+    void listMine_noCompany_returnsEmptyPageWithoutQueryingJobs() {
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.empty());
+
+        PageResult<JobManageCard> result = service.listMine(UID, AUTH, "PUBLISHED", 2, 20);
+
+        assertThat(result.total()).isZero();
+        assertThat(result.page()).isEqualTo(2);
+        assertThat(result.pageSize()).isEqualTo(20);
+        assertThat(result.items()).isEmpty();
+        verifyNoInteractions(jobRepository);
     }
 
     @Test
     void listMine_invalidStatus_throws10002() {
-        assertThatThrownBy(() -> service.listMine(UID, "UNKNOWN", 1, 10))
+        assertThatThrownBy(() -> service.listMine(UID, AUTH, "UNKNOWN", 1, 10))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
+        verifyNoInteractions(companyClient, jobRepository);
     }
 
     @Test
     void manage_owner_returnsJobWithLatestReview() {
         when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.REJECTED)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
         JobReview review = new JobReview(500L, JOB_ID, "HIGH", json("[]"), "摘要", "REJECT", "含违规词", 1L,
                 OffsetDateTime.now());
         when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.of(review));
 
-        JobDetailResponse result = service.manage(UID, JOB_ID);
+        JobDetailResponse result = service.manage(UID, AUTH, JOB_ID);
 
         assertThat(result.id()).isEqualTo(JOB_ID);
         assertThat(result.review()).isNotNull();
@@ -549,10 +690,33 @@ class JobServiceTest {
     }
 
     @Test
-    void manage_notOwner_throws20003() {
-        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, OTHER_UID, null)));
+    void manage_memberOfSameCompany_returnsOwnerCreatedJob() {
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, null)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+        when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.manage(UID, JOB_ID))
+        JobDetailResponse result = service.manage(MEMBER_UID, AUTH, JOB_ID);
+
+        assertThat(result.id()).isEqualTo(JOB_ID);
+        assertThat(result.hrUserId()).isEqualTo(UID);
+        assertThat(result.companyId()).isEqualTo(COMPANY_ID);
+    }
+
+    @Test
+    void manage_otherCompany_throws20003() {
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, OTHER_COMPANY_ID, null)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+
+        assertThatThrownBy(() -> service.manage(UID, AUTH, JOB_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20003));
+    }
+
+    @Test
+    void manage_noCompany_throws20003() {
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, null)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.manage(UID, AUTH, JOB_ID))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20003));
     }
 
@@ -560,16 +724,18 @@ class JobServiceTest {
     void manage_notFound_throws40010() {
         when(jobRepository.findById(JOB_ID)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.manage(UID, JOB_ID))
+        assertThatThrownBy(() -> service.manage(UID, AUTH, JOB_ID))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40010));
+        verifyNoInteractions(companyClient);
     }
 
     @Test
     void manage_withoutReview_returnsNullReview() {
-        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, UID, null)));
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, null)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
         when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.empty());
 
-        JobDetailResponse result = service.manage(UID, JOB_ID);
+        JobDetailResponse result = service.manage(UID, AUTH, JOB_ID);
 
         assertThat(result.review()).isNull();
     }

@@ -3,11 +3,13 @@ package com.zhipinyuntu.company.service;
 import com.zhipinyuntu.common.error.BizException;
 import com.zhipinyuntu.company.domain.CertStatus;
 import com.zhipinyuntu.company.domain.Company;
+import com.zhipinyuntu.company.domain.CompanyMember;
 import com.zhipinyuntu.company.domain.QualFile;
 import com.zhipinyuntu.company.dto.CompanyPublicResponse;
 import com.zhipinyuntu.company.dto.CompanyResponse;
 import com.zhipinyuntu.company.dto.UpdateCompanyRequest;
 import com.zhipinyuntu.company.repository.CompanyAuditRepository;
+import com.zhipinyuntu.company.repository.CompanyMemberRepository;
 import com.zhipinyuntu.company.repository.CompanyRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,7 +34,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * CompanyService 单测：资料新建/更新状态守卫、提交认证状态机与错误码分支（30002/30003/30004/30005）、
- * 企业主页仅 APPROVED 可见。
+ * 企业主页仅 APPROVED 可见；M5：mine 的 owner/member/null 语义、成员调用写操作 20003。
  */
 @ExtendWith(MockitoExtension.class)
 class CompanyServiceTest {
@@ -46,11 +48,14 @@ class CompanyServiceTest {
     @Mock
     private CompanyAuditRepository auditRepository;
 
+    @Mock
+    private CompanyMemberRepository memberRepository;
+
     private CompanyService service;
 
     @BeforeEach
     void setUp() {
-        service = new CompanyService(companyRepository, auditRepository);
+        service = new CompanyService(companyRepository, auditRepository, memberRepository);
     }
 
     private static Company company(CertStatus status, String rejectReason, List<QualFile> qualFiles) {
@@ -67,13 +72,15 @@ class CompanyServiceTest {
     }
 
     @Test
-    void getMine_noCompany_returnsNull() {
+    void getMine_noCompanyAndNotMember_returnsNull() {
         when(companyRepository.findByOwnerUserId(UID)).thenReturn(Optional.empty());
+        when(memberRepository.findFirstByUserId(UID)).thenReturn(Optional.empty());
+
         assertThat(service.getMine(UID)).isNull();
     }
 
     @Test
-    void getMine_existing_returnsResponseWithEmptyQualFilesWhenNull() {
+    void getMine_existingOwner_returnsResponseWithOwnerRoleAndEmptyQualFilesWhenNull() {
         when(companyRepository.findByOwnerUserId(UID)).thenReturn(Optional.of(company(CertStatus.DRAFT, null, null)));
 
         CompanyResponse response = service.getMine(UID);
@@ -81,6 +88,47 @@ class CompanyServiceTest {
         assertThat(response.id()).isEqualTo(COMPANY_ID);
         assertThat(response.certStatus()).isEqualTo("DRAFT");
         assertThat(response.qualFiles()).isEmpty();
+        assertThat(response.myRole()).isEqualTo("OWNER");
+        verify(memberRepository, never()).findFirstByUserId(anyLong());
+    }
+
+    @Test
+    void getMine_member_returnsMemberCompanyWithMemberRole() {
+        OffsetDateTime now = OffsetDateTime.now();
+        when(companyRepository.findByOwnerUserId(UID)).thenReturn(Optional.empty());
+        when(memberRepository.findFirstByUserId(UID))
+                .thenReturn(Optional.of(new CompanyMember(3L, COMPANY_ID, UID, "13912345678", "小招", now)));
+        when(companyRepository.findById(COMPANY_ID))
+                .thenReturn(Optional.of(company(CertStatus.APPROVED, null, List.of())));
+
+        CompanyResponse response = service.getMine(UID);
+
+        assertThat(response).isNotNull();
+        assertThat(response.id()).isEqualTo(COMPANY_ID);
+        assertThat(response.ownerUserId()).isEqualTo(UID);
+        assertThat(response.myRole()).isEqualTo("MEMBER");
+    }
+
+    @Test
+    void getMine_memberButCompanyMissing_returnsNull() {
+        OffsetDateTime now = OffsetDateTime.now();
+        when(companyRepository.findByOwnerUserId(UID)).thenReturn(Optional.empty());
+        when(memberRepository.findFirstByUserId(UID))
+                .thenReturn(Optional.of(new CompanyMember(3L, COMPANY_ID, UID, "13912345678", "小招", now)));
+        when(companyRepository.findById(COMPANY_ID)).thenReturn(Optional.empty());
+
+        assertThat(service.getMine(UID)).isNull();
+    }
+
+    @Test
+    void saveMine_memberOnly_throws20003AndNeverInserts() {
+        when(companyRepository.findByOwnerUserIdForUpdate(UID)).thenReturn(Optional.empty());
+        when(memberRepository.existsByUserId(UID)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.saveMine(UID, request("某某科技", "91310000XXXX", "上海", null)))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20003));
+        verify(companyRepository, never()).insert(anyLong(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any());
     }
 
     @Test
@@ -155,9 +203,20 @@ class CompanyServiceTest {
     @Test
     void submitMine_noCompany_throws30003() {
         when(companyRepository.findByOwnerUserIdForUpdate(UID)).thenReturn(Optional.empty());
+        when(memberRepository.existsByUserId(UID)).thenReturn(false);
 
         assertThatThrownBy(() -> service.submitMine(UID))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(30003));
+    }
+
+    @Test
+    void submitMine_memberOnly_throws20003() {
+        when(companyRepository.findByOwnerUserIdForUpdate(UID)).thenReturn(Optional.empty());
+        when(memberRepository.existsByUserId(UID)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.submitMine(UID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20003));
+        verify(companyRepository, never()).markSubmitted(anyLong());
     }
 
     @Test

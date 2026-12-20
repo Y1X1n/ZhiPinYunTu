@@ -210,12 +210,12 @@ public class JobRepository {
     }
 
     /**
-     * 本 HR 职位总数（status 为空时不过滤）。
+     * 本企业职位总数（status 为空时不过滤；M5_CONTRACTS §1.3：按 company_id 归属，同企业成员共享）。
      */
-    public long countByHr(long hrUserId, String status) {
-        String sql = "SELECT COUNT(*) FROM job_svc.jobs WHERE hr_user_id = :hrUserId"
+    public long countByCompany(long companyId, String status) {
+        String sql = "SELECT COUNT(*) FROM job_svc.jobs WHERE company_id = :companyId"
                 + (status != null ? " AND status = :status" : "");
-        JdbcClient.StatementSpec spec = jdbcClient.sql(sql).param("hrUserId", hrUserId);
+        JdbcClient.StatementSpec spec = jdbcClient.sql(sql).param("companyId", companyId);
         if (status != null) {
             spec = spec.param("status", status);
         }
@@ -224,14 +224,14 @@ public class JobRepository {
     }
 
     /**
-     * 本 HR 职位分页列表（按更新时间倒序）。
+     * 本企业职位分页列表（按更新时间倒序；M5_CONTRACTS §1.3：按 company_id 归属，同企业成员共享）。
      */
-    public List<JobManageCard> listByHr(long hrUserId, String status, int limit, long offset) {
-        String sql = "SELECT " + JOB_COLUMNS + " FROM job_svc.jobs WHERE hr_user_id = :hrUserId"
+    public List<JobManageCard> listByCompany(long companyId, String status, int limit, long offset) {
+        String sql = "SELECT " + JOB_COLUMNS + " FROM job_svc.jobs WHERE company_id = :companyId"
                 + (status != null ? " AND status = :status" : "")
                 + " ORDER BY updated_at DESC, id DESC LIMIT :limit OFFSET :offset";
         JdbcClient.StatementSpec spec = jdbcClient.sql(sql)
-                .param("hrUserId", hrUserId)
+                .param("companyId", companyId)
                 .param("limit", limit)
                 .param("offset", offset);
         if (status != null) {
