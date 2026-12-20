@@ -24,3 +24,100 @@ body {
   margin: 0 auto;
   background-color: #ffffff;
 }
+
+/* ============================== M1 业务页面通用样式 ============================== */
+
+/* 页面容器：灰底 + 预留底部 tabbar（H5Layout padding 72px）高度 */
+.page-shell {
+  min-height: calc(100vh - 72px);
+  padding-bottom: 16px;
+  background-color: #f7f8fa;
+}
+
+/* 带底部固定操作栏的页面额外留白，避免内容被操作栏遮挡 */
+.page-shell.has-action-bar {
+  padding-bottom: 84px;
+}
+
+.page-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: #323233;
+}
+
+/* 白色圆角卡片 */
+.card {
+  margin: 10px 12px 0;
+  padding: 14px 12px;
+  background-color: #ffffff;
+  border-radius: 10px;
+}
+
+.section-title {
+  margin: 0 0 10px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #323233;
+}
+
+/* 加载中 / 错误 / 空态 居中区块 */
+.state-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 48px 24px;
+  text-align: center;
+}
+
+.error-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #ee0a24;
+}
+
+.muted-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #969799;
+}
+
+/* 列表「加载更多 / 没有更多了」 */
+.list-more {
+  display: flex;
+  justify-content: center;
+  padding: 14px 0 4px;
+}
+
+.list-more-end {
+  font-size: 12px;
+  color: #969799;
+}
+
+/* 底部固定操作栏：位于 tabbar（高 50px + 安全区）之上，与 #app 同宽居中 */
+.action-bar {
+  position: fixed;
+  bottom: calc(50px + constant(safe-area-inset-bottom));
+  bottom: calc(50px + env(safe-area-inset-bottom));
+  left: 50%;
+  z-index: 10;
+  display: flex;
+  width: 100%;
+  max-width: 480px;
+  padding: 8px 16px;
+  background-color: #ffffff;
+  border-top: 1px solid #ebedf0;
+  transform: translateX(-50%);
+}
+
+/* 底部 ActionSheet 在桌面预览时与 #app 同宽居中（不改变 Vant 的滑入动画） */
+.van-popup--bottom.van-action-sheet {
+  right: 0;
+  left: 0;
+  max-width: 480px;
+  margin-right: auto;
+  margin-left: auto;
+}

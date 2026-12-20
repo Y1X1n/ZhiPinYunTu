@@ -1,0 +1,274 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { showToast } from 'vant';
+import { ApiError } from '@zpy/shared';
+import { getApplicationDetail } from '../api';
+import type { ApplicationDetail, ApplicationTimelineNode } from '../api';
+import { applicationStatusLabel, applicationStatusTagType } from '../utils/constants';
+import { formatDateTime, getErrorMessage, toText } from '../utils/format';
+import { goBackOr } from '../utils/navigation';
+
+/**
+ * 投递详情（`/h5/applications/:id`）：
+ * - GET /api/application/applications/{id}（候选人视角，不展示匹配评分）；
+ * - 顶部展示职位 / 公司 / 当前状态；
+ * - 时间线：按 createdAt 升序展示 toStatus 中文 + remark + 时间（后端可能倒序返回，前端统一排序）。
+ */
+const NOT_FOUND_CODE = 40030;
+
+const route = useRoute();
+const router = useRouter();
+
+const loading = ref(true);
+const errorMessage = ref('');
+const notFound = ref(false);
+const detail = ref<ApplicationDetail | null>(null);
+
+const timeline = computed<ApplicationTimelineNode[]>(() => {
+  const list = Array.isArray(detail.value?.timeline) ? detail.value.timeline : [];
+  return list
+    .map((node, index) => ({ node, index }))
+    .sort((a, b) => {
+      const timeA = new Date(a.node.createdAt || '').getTime();
+      const timeB = new Date(b.node.createdAt || '').getTime();
+      const valueA = Number.isNaN(timeA) ? 0 : timeA;
+      const valueB = Number.isNaN(timeB) ? 0 : timeB;
+      if (valueA !== valueB) {
+        return valueA - valueB;
+      }
+      return a.index - b.index;
+    })
+    .map((entry) => entry.node);
+});
+
+async function loadDetail(): Promise<void> {
+  loading.value = true;
+  errorMessage.value = '';
+  notFound.value = false;
+  try {
+    detail.value = await getApplicationDetail(String(route.params.id ?? ''));
+  } catch (err) {
+    detail.value = null;
+    if (err instanceof ApiError && err.code === NOT_FOUND_CODE) {
+      notFound.value = true;
+    } else {
+      errorMessage.value = getErrorMessage(err, '投递详情加载失败，请稍后重试');
+      showToast(errorMessage.value);
+    }
+  } finally {
+    loading.value = false;
+  }
+}
+
+function goJobDetail(): void {
+  const jobId = detail.value?.jobId;
+  if (jobId !== null && jobId !== undefined && String(jobId) !== '') {
+    void router.push(`/h5/jobs/${jobId}`);
+  }
+}
+
+function goApplications(): void {
+  void router.replace('/h5/applications');
+}
+
+function goBack(): void {
+  goBackOr(router, '/h5/applications');
+}
+
+onMounted(() => {
+  void loadDetail();
+});
+</script>
+
+<template>
+  <div class="page-shell application-detail-page">
+    <van-nav-bar title="投递详情" left-arrow safe-area-inset-top @click-left="goBack" />
+
+    <div v-if="loading" class="state-block">
+      <van-loading size="24px" vertical>加载中…</van-loading>
+    </div>
+
+    <van-empty v-else-if="notFound" image="error" description="投递记录不存在">
+      <van-button round type="primary" size="small" @click="goApplications">返回投递记录</van-button>
+    </van-empty>
+
+    <div v-else-if="errorMessage" class="state-block">
+      <p class="error-text">{{ errorMessage }}</p>
+      <van-button size="small" round type="primary" plain @click="loadDetail">重试</van-button>
+    </div>
+
+    <template v-else-if="detail">
+      <section class="card summary-card">
+        <div class="summary-head">
+          <h1 class="summary-title">{{ detail.jobTitle }}</h1>
+          <van-tag :type="applicationStatusTagType(detail.status)" round>
+            {{ applicationStatusLabel(detail.status) }}
+          </van-tag>
+        </div>
+        <p class="summary-company">{{ toText(detail.companyName) || '企业名称待完善' }}</p>
+        <div class="summary-meta">
+          <span>投递时间：{{ formatDateTime(detail.createdAt) }}</span>
+          <span v-if="detail.updatedAt">最近更新：{{ formatDateTime(detail.updatedAt) }}</span>
+        </div>
+        <van-button
+          v-if="detail.jobId !== null && detail.jobId !== undefined"
+          class="summary-job-btn"
+          size="small"
+          round
+          plain
+          type="primary"
+          @click="goJobDetail"
+        >
+          查看职位详情
+        </van-button>
+      </section>
+
+      <section class="card timeline-card">
+        <h2 class="section-title">进度时间线</h2>
+        <ol v-if="timeline.length > 0" class="timeline">
+          <li
+            v-for="(node, index) in timeline"
+            :key="`${node.toStatus}-${node.createdAt}-${index}`"
+            class="timeline-item"
+          >
+            <div class="timeline-axis">
+              <span class="timeline-dot" :class="{ current: index === timeline.length - 1 }" />
+            </div>
+            <div class="timeline-content">
+              <div class="timeline-head">
+                <span class="timeline-status">{{ applicationStatusLabel(node.toStatus) }}</span>
+                <span class="timeline-time">{{ formatDateTime(node.createdAt) }}</span>
+              </div>
+              <p v-if="toText(node.remark)" class="timeline-remark">{{ node.remark }}</p>
+            </div>
+          </li>
+        </ol>
+        <p v-else class="muted-text">暂无进度记录</p>
+      </section>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.summary-card {
+  margin-top: 10px;
+}
+
+.summary-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.summary-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #323233;
+  word-break: break-word;
+}
+
+.summary-company {
+  margin: 8px 0 0;
+  font-size: 14px;
+  color: #646566;
+}
+
+.summary-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: #969799;
+}
+
+.summary-job-btn {
+  margin-top: 12px;
+}
+
+.timeline {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.timeline-item {
+  display: flex;
+  gap: 10px;
+}
+
+.timeline-axis {
+  position: relative;
+  display: flex;
+  flex: 0 0 12px;
+  justify-content: center;
+}
+
+.timeline-item:not(:last-child) .timeline-axis::after {
+  position: absolute;
+  top: 16px;
+  bottom: -4px;
+  left: 50%;
+  width: 2px;
+  content: '';
+  background-color: #ebedf0;
+  transform: translateX(-50%);
+}
+
+.timeline-dot {
+  position: relative;
+  z-index: 1;
+  width: 12px;
+  height: 12px;
+  margin-top: 4px;
+  background-color: #c8c9cc;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #c8c9cc;
+}
+
+.timeline-dot.current {
+  background-color: #1989fa;
+  box-shadow: 0 0 0 1px #1989fa;
+}
+
+.timeline-content {
+  flex: 1;
+  min-width: 0;
+  padding-bottom: 18px;
+}
+
+.timeline-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.timeline-status {
+  font-size: 15px;
+  font-weight: 600;
+  color: #323233;
+}
+
+.timeline-time {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: #969799;
+}
+
+.timeline-remark {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #646566;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+</style>

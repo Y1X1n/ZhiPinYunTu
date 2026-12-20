@@ -101,6 +101,21 @@ onMounted(() => {
     </section>
 
     <van-cell-group inset class="me-cells">
+      <van-cell
+        title="我的简历"
+        icon="description"
+        is-link
+        @click="router.push('/h5/resume')"
+      />
+      <van-cell
+        title="AI 简历诊断"
+        icon="bulb-o"
+        is-link
+        @click="router.push('/h5/resume/diagnosis')"
+      />
+    </van-cell-group>
+
+    <van-cell-group inset class="me-cells">
       <van-cell title="昵称" :value="nicknameText" />
       <van-cell title="手机号" :value="phoneText" />
       <van-cell title="账号角色" :value="roleText" />

@@ -6,6 +6,16 @@ import H5Layout from '../layouts/H5Layout.vue';
 import PlaceholderPage from '../components/PlaceholderPage.vue';
 import LoginView from '../views/LoginView.vue';
 import MeView from '../views/MeView.vue';
+import HomeView from '../views/HomeView.vue';
+import JobsView from '../views/JobsView.vue';
+import JobDetailView from '../views/JobDetailView.vue';
+import CompanyView from '../views/CompanyView.vue';
+import ResumeView from '../views/ResumeView.vue';
+import ResumeUploadView from '../views/ResumeUploadView.vue';
+import ResumeDiagnosisView from '../views/ResumeDiagnosisView.vue';
+import ApplicationsView from '../views/ApplicationsView.vue';
+import ApplicationDetailView from '../views/ApplicationDetailView.vue';
+import MessagesView from '../views/MessagesView.vue';
 
 /** 本端允许的角色：应聘端仅 SEEKER 可登录（ACC-03 三端角色隔离） */
 const EXPECTED_ROLE: UserRole = 'SEEKER';
@@ -15,7 +25,8 @@ const HOME_PATH = '/h5';
 
 /**
  * 应聘端 H5 路由表：与 PRD 8.2 页面清单一一对应（路径不得随意修改，要改先改 PRD）。
- * M0 阶段除登录页外均为占位页，占位页展示「页面建设中」+ 页面名 + PRD 需求编号。
+ * M1 已实现：首页推荐、职位搜索/详情、企业主页、在线简历编辑/附件解析/AI 诊断、
+ * 投递记录/详情、消息中心；面试邀约 / AI 面试 / Offer / 求职助手仍为后续里程碑占位页。
  */
 const routes: RouteRecordRaw[] = [
   {
@@ -35,64 +46,55 @@ const routes: RouteRecordRaw[] = [
       {
         path: '',
         name: 'h5-home',
-        component: PlaceholderPage,
-        props: { title: '首页', requirement: 'JS-JOB-01 / JS-JOB-02' },
+        component: HomeView,
         meta: { title: '首页' },
       },
       {
         path: 'jobs',
         name: 'h5-jobs',
-        component: PlaceholderPage,
-        props: { title: '职位搜索', requirement: 'JS-JOB-01' },
+        component: JobsView,
         meta: { title: '职位搜索' },
       },
       {
         path: 'jobs/:id',
         name: 'h5-job-detail',
-        component: PlaceholderPage,
-        props: { title: '职位详情', requirement: 'JS-JOB-03 / JS-JOB-04' },
+        component: JobDetailView,
         meta: { title: '职位详情' },
       },
       {
         path: 'companies/:id',
         name: 'h5-company-detail',
-        component: PlaceholderPage,
-        props: { title: '企业主页', requirement: 'JS-JOB-06' },
+        component: CompanyView,
         meta: { title: '企业主页' },
       },
       {
         path: 'resume',
         name: 'h5-resume',
-        component: PlaceholderPage,
-        props: { title: '我的简历', requirement: 'JS-RES-01' },
+        component: ResumeView,
         meta: { title: '我的简历' },
       },
       {
         path: 'resume/upload',
         name: 'h5-resume-upload',
-        component: PlaceholderPage,
-        props: { title: '附件解析', requirement: 'JS-RES-02' },
+        component: ResumeUploadView,
         meta: { title: '附件解析' },
       },
       {
         path: 'resume/diagnosis',
         name: 'h5-resume-diagnosis',
-        component: PlaceholderPage,
-        props: { title: 'AI 简历诊断', requirement: 'JS-RES-03' },
+        component: ResumeDiagnosisView,
         meta: { title: 'AI 简历诊断' },
       },
       {
         path: 'applications',
         name: 'h5-applications',
-        component: PlaceholderPage,
-        props: { title: '投递记录', requirement: 'JS-JOB-05' },
+        component: ApplicationsView,
         meta: { title: '投递记录' },
       },
       {
         path: 'applications/:id',
         name: 'h5-application-detail',
-        component: PlaceholderPage,
-        props: { title: '投递详情', requirement: 'JS-JOB-05' },
+        component: ApplicationDetailView,
         meta: { title: '投递详情' },
       },
       {
@@ -126,8 +128,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'messages',
         name: 'h5-messages',
-        component: PlaceholderPage,
-        props: { title: '消息中心', requirement: 'NTF-01' },
+        component: MessagesView,
         meta: { title: '消息中心' },
       },
       {

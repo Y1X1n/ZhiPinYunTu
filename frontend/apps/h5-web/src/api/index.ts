@@ -1,6 +1,7 @@
 /**
- * 业务接口层入口：统一转出 `@zpy/shared` 的请求封装、登录态存储与认证 API。
- * 后续业务 API 统一通过 `@zpy/shared` 发起请求（baseURL `/api`）。
+ * 业务接口层入口：统一转出 `@zpy/shared` 的请求封装、登录态存储与认证 API，
+ * 以及应聘端各业务域 API（职责拆分见同目录 resume/job/application/notify/company.ts）。
+ * 所有请求统一经 `@zpy/shared` 发起（baseURL `/api`，自动携带 token 与错误封装）。
  */
 export {
   API_BASE_URL,
@@ -28,3 +29,10 @@ export type {
   RequestOptions,
   UserRole,
 } from '@zpy/shared';
+
+export * from './types';
+export * from './resume';
+export * from './job';
+export * from './application';
+export * from './notify';
+export * from './company';
