@@ -80,6 +80,16 @@
 - 相关提交：`ba57336`（admin 日志页）、`710611b`（hr 人才搜索）、`6b7b914`（job 收藏）、`d0f2c13`（h5 收藏+简历 UI）、`f09edc9`（resume 可见性/人才搜索）、`6af925d`（AI KG）、`67d3446`（OPS 后端）、`8c47c73`（M4 契约）。
 - Neo4j 实测：Skill 8 / Job 1 / Candidate 2，recall `["Java","MySQL"]`→score 2.5、JOB recall 3.5，非法入参 422。
 
+## 3.2 M5 收口验收（2026-12-21 追加）
+
+**M5 交付**：企业成员协作（HR-ENT-05：邀请/移除成员、`/mine` 带 myRole、成员共享同企业职位与候选人数据、owner-only 写操作）+ 按职位推荐候选人（HR-CAND-07 规则版：职位快照关键词匹配开放简历打分，脱敏摘要 + matchedSkills/matchCount；D19 规则版）。
+
+- 后端单测合计更新为约 **856**（user 29、company 79、job 155、resume 139、其余同前）。
+- **M5 E2E：26 / 26 通过**（`scripts/e2e/e2e_m5.py`，经网关）：邀请 SEEKER→30012、邀请 HR2 成功（脱敏手机号）、重复→30010、成员收到「已加入企业」站内信、成员 `/mine` 同公司 MEMBER、共享看/管理职位、成员新建职位进入企业共享列表、成员改企业资料/提交认证/邀请/移除均 20003、外部 HR 20003、推荐候选人命中开放简历（matchedSkills Java/Spring Boot、姓名脱敏）、SEEKER 调推荐 20003、职位不存在 40010、移除成员成功/再删 30011/归属消失、HR 候选人列表回归可用。
+- **M5 UI 检查：3 / 3 通过**（`scripts/e2e/ui_check_m5.mjs`）：`/members` 企业成员页（OWNER 视角）、`/talent` 按职位推荐 Tab 切换、选择职位点击推荐出结果。
+- 新增截图：`hr_members.png`、`hr_talent_recommend.png`。
+- 相关提交：`bd852e1`（M5 契约）、`55fdd23`（hr-web 成员页+推荐）、`a1502de`（company/user/job 成员后端）、`156d4ca`（resume 推荐接口）。
+
 ## 4. 明确未完成 / 延期项（如实记录）
 
 | 项 | 状态 | 原因/说明 |
