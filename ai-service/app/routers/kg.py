@@ -1,48 +1,60 @@
-"""知识图谱路由（AI-KG）：技能图谱构建与关系召回（Neo4j，P1）。"""
+"""知识图谱路由（AI-KG）：技能图谱构建与关系召回（Neo4j，M4 真实实现）。"""
 
-from fastapi import APIRouter, status
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter
 
-from app.core.errors import not_implemented
-from app.schemas.common import NotImplementedResponse
-from app.schemas.kg import KgBuildRequest, KgRecallRequest
+from app.schemas.common import DEFAULT_ERROR_RESPONSES
+from app.schemas.kg import KgBuildRequest, KgBuildResponse, KgRecallRequest, KgRecallResponse
+from app.services import kg as kg_service
 
 router = APIRouter(prefix="/api/ai/kg", tags=["知识图谱 AI-KG"])
 
 
 @router.post(
     "/build",
-    status_code=status.HTTP_501_NOT_IMPLEMENTED,
-    response_model=NotImplementedResponse,
+    response_model=KgBuildResponse,
+    responses=DEFAULT_ERROR_RESPONSES,
     summary="技能图谱构建（AI-KG-01）",
-    response_description="M0 骨架占位：能力待实现（HTTP 501）",
 )
-async def build_skill_graph(payload: KgBuildRequest | None = None) -> JSONResponse:
-    """AI-KG-01 知识图谱（技能图谱构建，Neo4j）。
+async def build_skill_graph(payload: KgBuildRequest) -> KgBuildResponse:
+    """AI-KG-01 技能图谱构建（Neo4j + DeepSeek，真实实现）。
 
-    输入（见 KgBuildRequest）：来源类型（岗位画像 / 简历）、待抽取技能实体的内容或业务 id 列表、
-    是否全量重建。
-    输出（M3 实现，P1）：从岗位画像与简历抽取技能实体并归一 / 同义合并，建立技能共现与关联关系
-    写入 Neo4j（节点 Candidate / Job / Skill / Company，关系 HAS_SKILL / REQUIRES_SKILL /
-    RELATED_TO / POSTS）；支持增量更新与全量重建（DEV_STANDARDS §6.4）。
-    当前 M0 骨架未实现，固定返回 HTTP 501（不返回编造结果）。
+    输入（见 KgBuildRequest）：``{type:"JOB"|"RESUME", sourceId, text?, skills?}``；
+    校验：``type`` 非法、``sourceId`` 为空、``skills`` 与 ``text`` 同时为空 → HTTP 422 ``VALIDATION_ERROR``
+    （requirement ``AI-KG-01``）。
+
+    处理：``skills`` 提供（非空）时用 LLM 归一为规范技能名（同义合并如 Vue.js / Vue3 → Vue3、
+    Java / J2SE → Java、SpringBoot → Spring Boot，未识别项保留原样）；仅提供 ``text`` 时用 LLM 抽取
+    关键技能（≤ 15 个）。随后写入 Neo4j：``MERGE (s:Skill {name})``、
+    ``MERGE (e:Job|Candidate {sourceId})``、``(e)-[:REQUIRES_SKILL|HAS_SKILL]->(s)``；同来源技能两两
+    共现 ``(a)-[:RELATED_TO {weight}]->(b)``（规范名字典序方向、weight 累加）。
+
+    输出：``{type, sourceId, skills:[规范名去重], relationships}``；``relationships`` 为本次合并的
+    来源-技能关系数与技能共现关系数之和。Neo4j 连接 / 认证失败 → HTTP 503 ``KG_UNAVAILABLE``；
+    LLM 失败沿用 502 / 503 / 504。提示词版本 ``AI-KG-01:v1``。
     """
-    return not_implemented(requirement="AI-KG-01", message="M3 待实现（P1）")
+    return await kg_service.build(payload)
 
 
 @router.post(
     "/recall",
-    status_code=status.HTTP_501_NOT_IMPLEMENTED,
-    response_model=NotImplementedResponse,
+    response_model=KgRecallResponse,
+    responses=DEFAULT_ERROR_RESPONSES,
     summary="图谱关系召回（AI-KG-02）",
-    response_description="M0 骨架占位：能力待实现（HTTP 501）",
 )
-async def recall_from_graph(payload: KgRecallRequest | None = None) -> JSONResponse:
-    """AI-KG-02 知识图谱（关系召回）。
+async def recall_from_graph(payload: KgRecallRequest) -> KgRecallResponse:
+    """AI-KG-02 图谱关系召回（Neo4j + DeepSeek，真实实现）。
 
-    输入（见 KgRecallRequest）：技能列表（用于图谱扩展）、目标业务 id（候选人 / 职位）、Top-K 数量。
-    输出（M3 实现，P1）：基于 Neo4j 图谱查询做技能扩展与相似候选人 / 职位关系召回，
-    与 Milvus 向量召回、ES 检索融合用于推荐，并为匹配理由提供图谱解释。
-    当前 M0 骨架未实现，固定返回 HTTP 501（不返回编造结果）。
+    输入（见 KgRecallRequest）：``{targetType:"RESUME"|"JOB", skills:[...], limit?}``；
+    校验：``targetType`` 非法、``skills`` 为空 → HTTP 422 ``VALIDATION_ERROR``（requirement ``AI-KG-02``）；
+    ``limit`` 默认 10、最大 50（越界钳制）。
+
+    处理：入参技能先经 LLM 归一并与图内已有 ``Skill.name`` 对齐（规范化后精确匹配 + 不区分大小写兜底），
+    再经 ``RELATED_TO`` 一跳（无向）扩展；对目标节点（``targetType=RESUME`` → Candidate / ``HAS_SKILL``，
+    ``JOB`` → Job / ``REQUIRES_SKILL``）计算 ``score = c1*1.0 + c2*0.5``（c1 为直接共享技能数，
+    c2 为扩展共享技能数），仅返回 score > 0 的节点，按 score DESC 取 ``limit``。
+
+    输出：``{expandedSkills:[通过 RELATED_TO 扩展出的技能名], matches:[{sourceType, sourceId, score, sharedSkills}]}``。
+    Neo4j 连接 / 认证失败 → HTTP 503 ``KG_UNAVAILABLE``；LLM 失败沿用 502 / 503 / 504。
+    提示词版本 ``AI-KG-02:v1``（复用归一模板）。
     """
-    return not_implemented(requirement="AI-KG-02", message="M3 待实现（P1）")
+    return await kg_service.recall(payload)

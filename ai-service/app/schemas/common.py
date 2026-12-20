@@ -45,6 +45,7 @@ class ErrorResponse(BaseModel):
     - ``AI_TIMEOUT`` → HTTP 504（对应 50001 模型调用超时）
     - ``AI_UPSTREAM_ERROR`` / ``AI_INVALID_OUTPUT`` → HTTP 502（模型上游失败 / 结构化输出校验失败）
     - ``AI_NOT_CONFIGURED`` → HTTP 503（未配置 DEEPSEEK_API_KEY）
+    - ``KG_UNAVAILABLE`` → HTTP 503（Neo4j 连接 / 认证失败，知识图谱服务暂不可用，AI-KG-01/02）
     - ``RESUME_PARSE_FAILED`` → HTTP 422（对应 41004 简历解析失败）
     - ``VALIDATION_ERROR`` → HTTP 422（请求参数校验失败）
     """
@@ -59,7 +60,7 @@ class ErrorResponse(BaseModel):
 DEFAULT_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     422: {"model": ErrorResponse, "description": "请求参数校验失败 / 附件解析失败 / 非简历内容"},
     502: {"model": ErrorResponse, "description": "模型上游失败或结构化输出校验失败"},
-    503: {"model": ErrorResponse, "description": "AI 服务未配置模型密钥"},
+    503: {"model": ErrorResponse, "description": "AI 服务未配置模型密钥 / 知识图谱服务暂不可用（KG_UNAVAILABLE）"},
     504: {"model": ErrorResponse, "description": "模型调用超时（已有限重试）"},
 }
 

@@ -3,7 +3,7 @@
 智聘云图（AI 驱动智能招聘平台）的 Python · FastAPI AI 服务（端口 **8200**），承接 PRD 7.5「AI 服务层」全部能力：
 简历解析、职位匹配（向量检索 / 匹配评估 / 推荐）、知识图谱、AI 面试助手、语音 ASR/TTS、智能问答、招聘分析、内容合规识别。
 
-> **当前状态：M3（v0.4.0）—— M1 / M2 全部已实现能力 + M3 求职助手（AI-QA-01/02）与招聘分析洞察（AI-ANL-01）已真实接入**
+> **当前状态：M4（v0.5.0）—— M1 / M2 / M3 全部已实现能力 + M4 Neo4j 技能图谱（AI-KG-01/02）已真实接入**
 > - **M1 已实现（真实调用 DeepSeek，结构化 JSON + pydantic 校验）**：
 >   `POST /api/ai/job/generate`（AI-JOB-01）、`POST /api/ai/compliance/check`（AI-CRC-01）、
 >   `POST /api/ai/matching/evaluate`（AI-MTC-02）、`POST /api/ai/resume/diagnose`（AI-PRS-02）、
@@ -17,13 +17,19 @@
 >   面试准备 / 职位解读 / 平台使用答疑，结合 context 简历 / 职位，安全边界与防提示词注入，JSON 校验失败
 >   重试一次后降级纯文本）、`POST /api/ai/analysis/insight`（AI-ANL-01 招聘分析洞察：HR / PLATFORM 视角的
 >   摘要、关键发现与可执行建议，只引用 stats 中的真实数字）；
-> - 其余接口（AI-MTC-01/03、AI-KG-01/02、AI-VOC-02）保持
+> - **M4 已实现（DeepSeek + Neo4j，`neo4j` 官方异步驱动）**：`POST /api/ai/kg/build`（AI-KG-01 技能图谱构建：
+>   LLM 技能归一 / 文本技能抽取 → MERGE 写入 `Skill` / `Job` / `Candidate` 节点与 `REQUIRES_SKILL` /
+>   `HAS_SKILL` / `RELATED_TO` 共现关系）、`POST /api/ai/kg/recall`（AI-KG-02 图谱关系召回：直接共享 1.0 +
+>   `RELATED_TO` 一跳扩展 0.5 打分排序）；Neo4j 连接 / 认证失败返回 HTTP 503 `KG_UNAVAILABLE`，
+>   不影响 `/healthz` 与其他接口；
+> - 其余接口（AI-MTC-01/03、AI-VOC-02）保持
 >   **HTTP 501 占位**：`{"code":"NOT_IMPLEMENTED","message":"<里程碑> 待实现","requirement":"<需求编号>"}`，
 >   绝不返回编造的解析 / 评分 / 推荐结果；
 > - 已具备：配置加载（`DEEPSEEK_*` / `NEO4J_*` / `INTERVIEW_QUESTION_COUNT`）、`/healthz` 健康检查、DeepSeek 客户端
 >   （`app/services/llm.py`：连接 10s / 读取 60s 超时、有限重试与指数退避、`response_format=json_object`
 >   自动降级、pydantic 结构化校验失败重试一次、纯文本调用 `chat_text`（M3，结构化输出失败降级用）、调用观测日志）、
->   版本化提示词（`app/prompts/`）、简历附件文本抽取（`pypdf` / `python-docx`）与统一错误体 / 异常处理器。
+>   Neo4j 图谱服务（`app/services/kg.py`，M4）、版本化提示词（`app/prompts/`）、简历附件文本抽取
+>   （`pypdf` / `python-docx`）与统一错误体 / 异常处理器。
 
 ## 1. 环境要求
 
@@ -81,8 +87,8 @@ cp .env.example .env        # 填入 DEEPSEEK_API_KEY 等；本地开发可留�
 | POST | `/api/ai/matching/evaluate` | AI-MTC-02 | 匹配评估（总分 0–100 + 五维度分 + 理由，服务端加权） | P0 | **M1 已实现**（DeepSeek + Python 加权总分） |
 | POST | `/api/ai/matching/recommend` | AI-MTC-03 | 职位推荐 / 候选人推荐（HR 侧为 P1） | P0 / P1 | M1 占位（501）· M1 推荐由 job-service 以 ES + 意向规则实现（D19） |
 | POST | `/api/ai/job/generate` | AI-JOB-01 | 职位描述（JD）与岗位画像生成 | P0 | **M1 已实现**（DeepSeek） |
-| POST | `/api/ai/kg/build` | AI-KG-01 | 技能图谱构建（Neo4j） | P1 | M0 占位（501）· M3 待实现 |
-| POST | `/api/ai/kg/recall` | AI-KG-02 | 图谱关系召回（技能扩展 / 相似候选人） | P1 | M0 占位（501）· M3 待实现 |
+| POST | `/api/ai/kg/build` | AI-KG-01 | 技能图谱构建（Neo4j：技能归一 / 抽取 → MERGE 写入实体、技能与共现关系） | P1 | **M4 已实现**（DeepSeek + Neo4j；不可用 503 `KG_UNAVAILABLE`） |
+| POST | `/api/ai/kg/recall` | AI-KG-02 | 图谱关系召回（技能归一 + 图内对齐 + `RELATED_TO` 一跳扩展打分） | P1 | **M4 已实现**（DeepSeek + Neo4j；不可用 503 `KG_UNAVAILABLE`） |
 | POST | `/api/ai/interview/questions` | AI-INT-01 | 面试出题（岗位 + 简历 + 考察重点 → N 题，覆盖 4 个固定维度） | P0 | **M2 已实现**（DeepSeek） |
 | POST | `/api/ai/interview/followup` | AI-INT-02 | 面试追问决策（FOLLOW_UP / NEXT；FOLLOW_UP 必填针对性追问） | P0 | **M2 已实现**（DeepSeek） |
 | POST | `/api/ai/interview/score` | AI-INT-03 | 作答评分（维度分 0-100、要点覆盖、评语） | P0 | **M2 已实现**（DeepSeek） |
@@ -97,7 +103,8 @@ cp .env.example .env        # 填入 DEEPSEEK_API_KEY 等；本地开发可留�
 说明：
 
 - 里程碑归属依据 PRD 第 11 章（M1 正向闭环 / M2 回程闭环 / M3 运营与增强）。AI-KG-01/02 为 P1 图谱增强能力
-  （PRD D17：P0 不依赖图谱也能闭环），暂归 M3；AI-MTC-01/03 的向量能力受限于 DeepSeek 无 embedding 接口（PRD D19）。
+  （PRD D17：P0 不依赖图谱也能闭环），按 M4 契约（`docs/M4_CONTRACTS.md` §4）于 M4 落地；AI-MTC-01/03 的向量能力
+  受限于 DeepSeek 无 embedding 接口（PRD D19）保持 501。
 - AI-QA-02（上下文接入）并入 `/api/ai/qa/chat` 的可选 `context` 字段；AI-VOC-03（工具能力适配层）为内部模块
   （M2 接入 `app/services/tools.py`），不单独暴露 HTTP 接口。
 - 501 响应示例：
@@ -125,6 +132,7 @@ curl -i -X POST http://localhost:8200/api/ai/matching/embed \
 | 502 | `AI_UPSTREAM_ERROR` | DeepSeek 上游失败（连接失败 / 5xx / 限流 / 鉴权失败，已有限重试） | 由调用方映射（如 40013 / 41003） |
 | 502 | `AI_INVALID_OUTPUT` | 模型结构化输出校验失败（已带纠错提示重试一次） | 同上 |
 | 503 | `AI_NOT_CONFIGURED` | 未配置 `DEEPSEEK_API_KEY` | 同上 |
+| 503 | `KG_UNAVAILABLE` | **M4 新增（AI-KG-01/02）**：知识图谱服务暂不可用（Neo4j 连接失败 / 认证失败 / 查询异常），`message` 固定为「知识图谱服务暂不可用」 | 由调用方映射（图谱增强能力可降级跳过） |
 | 503 | `ASR_NOT_CONFIGURED` | **M2 新增（AI-VOC-01）**：语音识别未配置（`DEEPSEEK_ASR_BASE_URL` 或 `DEEPSEEK_ASR_MODEL` 为空），`message` 固定为「语音识别未配置，请改用文字作答」 | 由调用方映射为 50002（降级文字作答） |
 | 502 / 504 | `ASR_FAILED` | **M2 新增（AI-VOC-01）**：语音识别上游非 2xx / 连接异常 / 响应非法（502）或调用超时（504） | 由调用方映射为 50002（降级文字作答） |
 | 504 | `AI_TIMEOUT` | 模型调用超时（超时最多重试 1 次） | 50001 |
@@ -333,7 +341,7 @@ AI-INT-01~04 均禁止询问或评价性别、婚育、民族、宗教、健康�
   默认未配置（503 降级为文字作答）；观测日志 `asr_call` 仅记录 traceId / 模型 / 耗时 / 字节数 / 上游状态码，
   不记录 Key 与音频 / 转写正文。`/api/ai/voice/tts`（AI-VOC-02）保持 HTTP 501（P1 延后）。
 
-## 7. M3 已实现接口说明（AI-QA-01/02 求职助手 + AI-ANL-01 招聘分析洞察）
+## 7. M3 / M4 已实现接口说明（AI-QA-01/02 求职助手 + AI-ANL-01 招聘分析洞察 + AI-KG-01/02 技能图谱）
 
 接口路径、请求 / 响应 JSON 结构严格对齐 `docs/M3_CONTRACTS.md` §5；请求体均允许附带可选 `traceId`。
 提示词位于 `app/prompts/qa.py`（`AI-QA-01:v1`）与 `app/prompts/analysis.py`（`AI-ANL-01:v1`），沿用 M1/M2 的
@@ -388,6 +396,67 @@ AI-INT-01~04 均禁止询问或评价性别、婚育、民族、宗教、健康�
 - pydantic 校验：`highlights` / `suggestions` 超限截断至 5 条；不足 2 条校验失败并带纠错提示重试一次
   （仍失败 → 502 `AI_INVALID_OUTPUT`）；`stats` 超长时按 JSON 长度上限裁剪（数值指标保持原值）。
 
+### 7.3 `POST /api/ai/kg/build`（AI-KG-01，提示词 `AI-KG-01:v1`，Neo4j 技能图谱构建）
+
+接口路径、请求 / 响应 JSON 结构严格对齐 `docs/M4_CONTRACTS.md` §4；提示词位于 `app/prompts/kg.py`（`v1`），
+Neo4j 访问封装于 `app/services/kg.py`（`neo4j` 官方异步驱动 6.x，按需惰性创建连接）。
+
+请求：`{type:"JOB"|"RESUME", sourceId, text?, skills?}`；`type` 非法、`sourceId` 为空（或缺失）、`skills` 与
+`text` 同时为空 → HTTP 422 `VALIDATION_ERROR`（requirement `AI-KG-01`）。`skills` 服务端清洗为去空白、忽略大小写
+去重、最多 50 个；`text` 超长截断到 8000 字符。
+
+- 技能归一 / 抽取（DeepSeek，`temperature=0`，`<data>` 数据块防注入）：
+  · `skills` 提供（非空）时用 LLM 归一为规范名（同义 / 别名 / 大小写合并：`Vue.js` / `Vue2` / `Vue3` → `Vue3`、
+    `Java` / `J2SE` → `Java`、`SpringBoot` / `Spring Boot` → `Spring Boot`；未识别项保留原样；LLM 漏掉的条目
+    兜底保留原词；规范名去重保序），输出 `{normalized:[{raw, canonical}]}` 经 pydantic 校验；
+  · 仅提供 `text`（`skills` 为空 / 未提供）时用 LLM 抽取关键技能（≤ 15 个，规范写法），输出 `{skills:[...]}`；
+  · 两者都提供时以 `skills` 为准（不做文本抽取）；
+- 写入 Neo4j（幂等 `MERGE`；首次使用自动 `CREATE CONSTRAINT ... IF NOT EXISTS` 建立 `Skill.name`、`Job.sourceId`、
+  `Candidate.sourceId` 唯一约束，约束创建失败仅告警容错）：
+  · 先删除该来源旧的实体-技能关系（`MATCH (e:Job|Candidate {sourceId})-[r:REQUIRES_SKILL|HAS_SKILL]->(:Skill) DELETE r`），
+    来源技能变化时不留脏关系（`Skill` 节点保留供共现复用）；
+  · `MERGE (e:Job|Candidate {sourceId: $sourceId})`、`UNWIND $skills ... MERGE (s:Skill {name: name})`、
+    `MERGE (e)-[:REQUIRES_SKILL|HAS_SKILL]->(s)`（`type=JOB` → `Job` + `REQUIRES_SKILL`；`type=RESUME` →
+    `Candidate` + `HAS_SKILL`）；
+  · 同来源技能两两共现：`MERGE (a)-[r:RELATED_TO]->(b) ON CREATE SET r.weight = 1 ON MATCH SET r.weight =
+    coalesce(r.weight, 0) + 1`，每对无序技能按规范名字典序统一 `a→b` 方向，避免双向重复；
+- 响应 200：`{type, sourceId, skills:[规范名去重], relationships}`；`relationships` 为本次合并的来源-技能关系数
+  （`len(skills)`）与技能共现关系数（`n*(n-1)/2`）之和；
+- 异常：Neo4j 连接失败 / 认证失败 / 查询异常 → HTTP 503
+  `{"code":"KG_UNAVAILABLE","message":"知识图谱服务暂不可用","requirement":"AI-KG-01"}`（在调用 LLM 之前先校验
+  连通性，避免图谱不可用时浪费模型调用）；LLM 超时 / 上游失败 / 校验失败 / 未配置沿用 504 / 502 / 503；
+- 幂等性说明（简化实现，契约允许）：重复 build 同一来源不会重复创建 `Job` / `Candidate` / `Skill` 节点与
+  `REQUIRES_SKILL` / `HAS_SKILL` 关系（节点 / 关系数不变），但每次 build 都会对本次来源内技能配对执行
+  `RELATED_TO.weight += 1`，即同一来源多次 build 会使共现权重累加虚增；如需精确按来源去重需引入来源级
+  共现标记（后续可扩展）。
+
+### 7.4 `POST /api/ai/kg/recall`（AI-KG-02，提示词 `AI-KG-02:v1` 复用归一模板，图谱关系召回）
+
+请求：`{targetType:"RESUME"|"JOB", skills:[...], limit?}`；`targetType` 非法、`skills` 为空（或全为空白项）→
+HTTP 422 `VALIDATION_ERROR`（requirement `AI-KG-02`）；`limit` 默认 10、最大 50（越界钳制到 1-50）。
+
+- 技能归一 + 图内对齐：入参 `skills` 先用 build 同一归一函数（LLM）得到规范名，再与图内已有 `Skill.name` 对齐
+  （规范化后精确匹配优先，不区分大小写 `toLower` 兜底；图中不存在的技能不参与打分）；
+- 扩展：从对齐后的技能出发，沿 `RELATED_TO` 一跳（无向）扩展出邻居技能（排除直接传入的技能本身），
+  作为响应的 `expandedSkills`（按权重降序、名称升序）；
+- 打分：目标节点 `targetType=RESUME` → `Candidate`（`-[:HAS_SKILL]->`），`JOB` → `Job`（`-[:REQUIRES_SKILL]->`）：
+  `c1` = 与直接技能集合的交集数，`c2` = 与扩展技能集合（已排除直接技能）的交集数，
+  `score = round(c1*1.0 + c2*0.5, 2)`；仅返回 `score > 0`，按 `score DESC`（并列按直接命中数、`sourceId`）取 `limit`；
+- 响应 200：
+
+```json
+{
+  "expandedSkills": ["Redis", "Spring Boot"],
+  "matches": [
+    {"sourceType": "RESUME", "sourceId": "kg-test-resume-1", "score": 2.5, "sharedSkills": ["Java"]}
+  ]
+}
+```
+
+  `sourceId` 恒为字符串；`sharedSkills` 为直接共享的规范技能名（图内 `Skill.name`，按入参顺序排列）；无命中时
+  `matches=[]`；
+- 异常：Neo4j 不可用 → HTTP 503 `KG_UNAVAILABLE`（requirement `AI-KG-02`）；LLM 失败沿用 502 / 503 / 504。
+
 ## 8. 目录结构
 
 ```text
@@ -399,8 +468,8 @@ ai-service/
 │  │  ├─ errors.py          LLM 异常层次、AIError、统一错误体构造、异常处理器（HTTP 404/422/502/503/504/500）
 │  │  └─ logging.py         ai_service 日志命名空间（输出到标准输出，不记录密钥与正文）
 │  ├─ routers/              resume / job / matching / kg / interview / voice / qa / analysis / compliance
-│  ├─ schemas/              pydantic 请求 / 响应模型与 LLM 结构化输出校验模型（job / compliance / matching / resume / interview / voice / qa / analysis / common + 占位）
-│  ├─ prompts/              版本化提示词模板（_shared.py / job.py / compliance.py / matching.py / resume.py / interview.py / qa.py / analysis.py）
+│  ├─ schemas/              pydantic 请求 / 响应模型与 LLM 结构化输出校验模型（job / compliance / matching / resume / interview / voice / qa / analysis / kg + common + 占位）
+│  ├─ prompts/              版本化提示词模板（_shared.py / job.py / compliance.py / matching.py / resume.py / interview.py / qa.py / analysis.py / kg.py）
 │  └─ services/
 │     ├─ llm.py             DeepSeek OpenAI 兼容客户端（超时 / 重试 / json_object 降级 / pydantic 校验 / chat_text 纯文本调用 / 观测日志）
 │     ├─ resume_parser.py   简历附件纯文本抽取（pypdf / python-docx，AI-PRS-01）
@@ -408,7 +477,8 @@ ai-service/
 │     ├─ interview.py       M2 面试能力编排（AI-INT-01~04；报告综合分 / 维度分 Python 确定性计算）
 │     ├─ asr.py             M2 语音识别适配层（AI-VOC-01；OpenAI 兼容 /audio/transcriptions，未配置 503 / 上游失败 502 / 超时 504）
 │     ├─ qa.py              M3 求职助手编排（AI-QA-01/02；JSON 校验失败重试一次，仍失败降级纯文本）
-│     └─ analysis.py        M3 招聘分析洞察编排（AI-ANL-01；HR / PLATFORM 视角，条目 2-5 条校验）
+│     ├─ analysis.py        M3 招聘分析洞察编排（AI-ANL-01；HR / PLATFORM 视角，条目 2-5 条校验）
+│     └─ kg.py              M4 Neo4j 技能图谱服务（AI-KG-01 构建 / AI-KG-02 召回；惰性驱动、唯一约束、503 KG_UNAVAILABLE 映射）
 ├─ .env.example             环境变量模板（无真实 Key）
 ├─ .gitignore               .venv/、__pycache__/、.env、logs/ 等
 ├─ requirements.txt         顶层依赖（版本锁定）
@@ -416,7 +486,8 @@ ai-service/
 └─ README.md
 ```
 
-后续随 M4 接入：`app/services/`（tools.py、embedding、milvus、neo4j）、`tests/`（pytest 单测，外部调用打桩）。
+后续随 M4 接入：`app/services/`（tools.py、embedding、milvus）、`tests/`（pytest 单测，外部调用打桩）。
+M4 已落地 `app/services/kg.py`（Neo4j 技能图谱 AI-KG-01/02）。
 
 ## 9. 依赖说明（DEV_STANDARDS §1.3）
 
@@ -444,16 +515,18 @@ ai-service/
 - 版本统一：`requirements.txt` 锁定顶层依赖版本，完整传递依赖快照见 `requirements.lock`（安装时可加
   `-i https://pypi.tuna.tsinghua.edu.cn/simple` 加速）。
 
-## 10. 后续接入（M4）
+## 10. 后续接入（M4 剩余项与后续）
 
 - `app/services/llm.py`：按需补充熔断 / 并发限流（HUB-06）；结构化输出校验、重试、降级（`chat_text` 纯文本降级）
   与观测日志已在 M1/M3 完成；
 - `app/services/`：`tools.py`（AI-VOC-03 工具能力适配层：ASR/TTS 密钥配置、超时重试、限流与用量统计、失败降级；
-  M2 已按契约在 `asr.py` 落地 AI-VOC-01 适配与失败降级）；引入 embedding 能力后接入 `embedding` / `milvus`
-  （AI-MTC-01/03），`neo4j` 封装（AI-KG-01/02）；
+  M2 已按契约在 `asr.py` 落地 AI-VOC-01 适配与失败降级）；`neo4j` 封装已在 M4 落地于 `kg.py`（AI-KG-01/02，
+  见 §7.3 / §7.4）；引入 embedding 能力后接入 `embedding` / `milvus`（AI-MTC-01/03）；
 - M3 求职助手（AI-QA-01/02）与招聘分析洞察（AI-ANL-01）已完成：沿用 `chat_json` + `app/prompts/` 版本化模板
   + 服务编排模式；提示词安全边界 / 防注入 / 真实数字约束见 §7；
 - 测试：pytest 单测 + 外部调用打桩；验收按 PRD 12.1 真实调用 DeepSeek API；
 - 已知限制：PDF 仅支持可复制文本（不做 OCR / 扫描件识别）；旧版 `.doc` 不支持（返回 422 提示另存为 docx / PDF）；
-  AI-MTC-01/03 受限于 embedding 能力（PRD D19）保持 501；AI-KG-01/02 保持 501；AI-VOC-02 TTS 为 P1 延后保持 501；
-  ASR 上游未配置（PRD D20：DeepSeek 官方无 `/audio/transcriptions`）时返回 503，由调用方降级为文字作答。
+  AI-MTC-01/03 受限于 embedding 能力（PRD D19）保持 501；AI-VOC-02 TTS 为 P1 延后保持 501；
+  ASR 上游未配置（PRD D20：DeepSeek 官方无 `/audio/transcriptions`）时返回 503，由调用方降级为文字作答；
+  AI-KG-01 重复 build 同一来源会使 `RELATED_TO.weight` 累加虚增（节点与实体-技能关系幂等，见 §7.3 幂等性说明），
+  且共现关系不区分来源类型（职位与简历的同源技能对共享同一 `RELATED_TO` 权重）。
