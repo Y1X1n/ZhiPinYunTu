@@ -1,0 +1,19 @@
+# 智聘云图 AI 服务依赖（Python 3.13；顶层版本已锁定，完整传递依赖见 requirements.lock）
+# 第三方依赖用途 / 许可证 / 体积风险说明见 README.md「依赖说明」（DEV_STANDARDS §1.3）
+
+# Web 框架与 ASGI 服务器
+fastapi==0.168.3
+uvicorn[standard]==0.58.0
+python-multipart==0.0.37
+
+# 配置与 HTTP 客户端
+pydantic-settings==2.16.4
+httpx==0.29.0
+
+# LLM（DeepSeek OpenAI 兼容协议）与图数据库（Neo4j 技能图谱）
+openai==3.74.1
+neo4j==6.4.1
+
+# 编排框架（PRD HUB-02 多智能体 / 工具调用；M0 仅预装，运行代码尚未引用，M1+ 接入）
+langgraph==1.3.5
+langchain-core==1.9.5
