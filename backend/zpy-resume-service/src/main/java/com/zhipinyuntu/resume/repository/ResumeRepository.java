@@ -1,10 +1,12 @@
 package com.zhipinyuntu.resume.repository;
 
 import com.zhipinyuntu.resume.domain.ResumeDocument;
+import com.zhipinyuntu.resume.domain.ResumeVisibility;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -49,6 +51,27 @@ public class ResumeRepository {
                 .with(Sort.by(Sort.Order.asc("createdAt"), Sort.Order.asc("_id")))
                 .limit(1);
         return Optional.ofNullable(mongoTemplate.findOne(query, ResumeDocument.class));
+    }
+
+    /**
+     * 取消某用户全部简历的默认标记（M4_CONTRACTS §2：设默认前先全部置 false）。
+     *
+     * @return 被更新的文档数
+     */
+    public long clearDefaultFlag(long userId) {
+        Query query = new Query(Criteria.where("userId").is(userId));
+        Update update = new Update().set("isDefault", false);
+        return mongoTemplate.updateMulti(query, update, ResumeDocument.class).getModifiedCount();
+    }
+
+    /**
+     * 全部对 HR 人才搜索开放的简历（仅 {@code visibility == OPEN_TO_RECOMMEND}；历史文档缺省字段不算），
+     * 按 {@code updatedAt} 降序（字符串序与 ISO-8601 同偏移一致，服务层再做精确时间排序与过滤分页）。
+     */
+    public List<ResumeDocument> findOpenToRecommend() {
+        Query query = new Query(Criteria.where("visibility").is(ResumeVisibility.OPEN_TO_RECOMMEND.name()))
+                .with(Sort.by(Sort.Order.desc("updatedAt"), Sort.Order.asc("_id")));
+        return mongoTemplate.find(query, ResumeDocument.class);
     }
 
     public ResumeDocument save(ResumeDocument document) {

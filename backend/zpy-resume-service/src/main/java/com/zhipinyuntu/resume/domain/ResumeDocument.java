@@ -30,6 +30,12 @@ public class ResumeDocument {
     @Field("isDefault")
     private boolean isDefault;
 
+    /**
+     * 简历可见性（M4_CONTRACTS §2）：{@code APPLICATIONS_ONLY} | {@code OPEN_TO_RECOMMEND}。
+     * 历史文档缺省 / 为空一律视同 {@code APPLICATIONS_ONLY}（见 {@link ResumeVisibility#normalize(String)}）。
+     */
+    private String visibility;
+
     private BasicInfo basic;
     private Intent intent;
     private List<Education> educations = new ArrayList<>();
@@ -66,6 +72,14 @@ public class ResumeDocument {
 
     public void setIsDefault(boolean isDefault) {
         this.isDefault = isDefault;
+    }
+
+    public String getVisibility() {
+        return visibility;
+    }
+
+    public void setVisibility(String visibility) {
+        this.visibility = visibility;
     }
 
     public BasicInfo getBasic() {
