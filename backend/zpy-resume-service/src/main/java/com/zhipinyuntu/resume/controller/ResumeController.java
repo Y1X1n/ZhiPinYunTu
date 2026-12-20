@@ -1,0 +1,105 @@
+package com.zhipinyuntu.resume.controller;
+
+import com.zhipinyuntu.common.auth.AuthUser;
+import com.zhipinyuntu.common.auth.UserContext;
+import com.zhipinyuntu.common.result.Result;
+import com.zhipinyuntu.resume.dto.AttachmentParseResponse;
+import com.zhipinyuntu.resume.dto.ResumeRequest;
+import com.zhipinyuntu.resume.dto.ResumeResponse;
+import com.zhipinyuntu.resume.service.ResumeAttachmentService;
+import com.zhipinyuntu.resume.service.ResumeService;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 简历接口（M1_CONTRACTS §5 {@code /api/resume}）。
+ *
+ * <p>除附件解析外均要求登录（AuthInterceptor 校验 JWT 并写入 {@link UserContext}）；
+ * 归属校验在 {@link ResumeService} 内完成（本人 / ADMIN），越权返回 20003。</p>
+ *
+ * @author zhipinyuntu
+ */
+@RestController
+@RequestMapping("/api/resume")
+public class ResumeController {
+
+    private final ResumeService resumeService;
+    private final ResumeAttachmentService attachmentService;
+
+    public ResumeController(ResumeService resumeService, ResumeAttachmentService attachmentService) {
+        this.resumeService = resumeService;
+        this.attachmentService = attachmentService;
+    }
+
+    /**
+     * 本人简历列表（默认简历排前）。
+     */
+    @GetMapping("/resumes/mine")
+    public Result<List<ResumeResponse>> listMine() {
+        return Result.ok(resumeService.listMine(UserContext.requireUid()));
+    }
+
+    /**
+     * 创建简历（首份自动 isDefault=true）；body 为除 {@code _id/userId/isDefault} 外字段。
+     */
+    @PostMapping("/resumes")
+    public Result<ResumeResponse> create(@RequestBody ResumeRequest request) {
+        return Result.ok(resumeService.create(UserContext.requireUid(), request));
+    }
+
+    /**
+     * 更新简历（本人）；非本人 20003，不存在 41001。
+     */
+    @PutMapping("/resumes/{id}")
+    public Result<ResumeResponse> update(@PathVariable("id") String id, @RequestBody ResumeRequest request) {
+        return Result.ok(resumeService.update(UserContext.requireUid(), id, request));
+    }
+
+    /**
+     * 单份简历（本人或 ADMIN）。
+     */
+    @GetMapping("/resumes/{id}")
+    public Result<ResumeResponse> get(@PathVariable("id") String id) {
+        AuthUser user = UserContext.require();
+        return Result.ok(resumeService.get(user.uid(), user.role(), id));
+    }
+
+    /**
+     * 删除简历（本人）；删除默认简历时把最早一份设为默认。
+     */
+    @DeleteMapping("/resumes/{id}")
+    public Result<Map<String, Object>> delete(@PathVariable("id") String id) {
+        long uid = UserContext.requireUid();
+        resumeService.delete(uid, id);
+        return Result.ok(Map.of("id", id, "deleted", true));
+    }
+
+    /**
+     * AI 简历诊断（本人）：调 AI-PRS-02，失败 41003；保存 lastDiagnosis + diagnosedAt；返回诊断结果。
+     */
+    @PostMapping("/resumes/{id}/diagnose")
+    public Result<Map<String, Object>> diagnose(@PathVariable("id") String id) {
+        return Result.ok(resumeService.diagnose(UserContext.requireUid(), id));
+    }
+
+    /**
+     * 附件简历上传解析（multipart {@code file}，pdf/doc/docx ≤10MB）；存 S3 并转发 AI 解析，不落库。
+     */
+    @PostMapping("/attachments")
+    public Result<AttachmentParseResponse> uploadAttachment(
+            @RequestParam(value = "file", required = false) MultipartFile file) {
+        UserContext.require();
+        return Result.ok(attachmentService.uploadAndParse(file));
+    }
+}

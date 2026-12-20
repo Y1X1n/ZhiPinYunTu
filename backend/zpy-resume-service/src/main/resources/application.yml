@@ -4,6 +4,11 @@ server:
 spring:
   application:
     name: zpy-resume-service
+  servlet:
+    multipart:
+      # 业务层显式校验 10MB 上限（超出返回 60005）；容器层放宽以避免未到业务校验即被容器拒绝
+      max-file-size: 20MB
+      max-request-size: 25MB
   cloud:
     nacos:
       discovery:
@@ -12,23 +17,24 @@ spring:
         server-addr: "${NACOS_ADDR:127.0.0.1:8848}"
         namespace: "${NACOS_NAMESPACE:}"
         group: "${NACOS_GROUP:DEFAULT_GROUP}"
-  # M0 占位：后续引入对应依赖后启用（当前不引 jdbc / redis / kafka 客户端，禁止提前引入未使用依赖）
-  # datasource:
-  #   url: jdbc:postgresql://127.0.0.1:5432/zpy_resume
-  #   username: ${POSTGRES_USER}
-  #   password: ${POSTGRES_PASSWORD}
-  # data:
-  #   redis:
-  #     host: 127.0.0.1
-  #     port: 6379
-  # kafka:
-  #   bootstrap-servers: 127.0.0.1:9092
+  # 简历文档存储（MongoDB 集合 resumes；M1_CONTRACTS §5）
+  data:
+    mongodb:
+      uri: ${MONGO_URI:mongodb://127.0.0.1:27017/zpy}
 
 # JWT（ACC-02）：所有业务服务与网关共用同一 secret；生产环境必须用环境变量 JWT_SECRET 覆盖默认开发密钥
 zpy:
   jwt:
     secret: ${JWT_SECRET:zpy-dev-jwt-secret-change-me-0123456789}
     expire-hours: ${JWT_EXPIRE_HOURS:168}
+  # AI 服务地址（简历诊断 / 附件解析；M1_CONTRACTS §0 / §5）
+  ai-service-url: ${AI_SERVICE_URL:http://127.0.0.1:8200}
+  # 对象存储（S3 兼容 RustFS；M1_CONTRACTS §0 / §1.2）
+  s3:
+    endpoint: ${S3_ENDPOINT:http://127.0.0.1:9000}
+    access-key: ${S3_ACCESS_KEY:minioadmin}
+    secret-key: ${S3_SECRET_KEY:minioadmin}
+    bucket: ${S3_BUCKET:zpy}
 
 management:
   endpoints:
