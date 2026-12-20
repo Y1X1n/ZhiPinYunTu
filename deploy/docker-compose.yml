@@ -6,7 +6,7 @@ name: zhipinyuntu
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
     container_name: zpy-postgres
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-zpy}
@@ -23,7 +23,7 @@ services:
       retries: 10
 
   redis:
-    image: redis:7-alpine
+    image: ${REDIS_IMAGE:-redis:7-alpine}
     container_name: zpy-redis
     command: ["redis-server", "--appendonly", "yes"]
     ports:
@@ -37,7 +37,7 @@ services:
       retries: 10
 
   mongodb:
-    image: mongo:7
+    image: ${MONGO_IMAGE:-mongo:7}
     container_name: zpy-mongodb
     ports:
       - "27017:27017"
@@ -50,7 +50,7 @@ services:
       retries: 10
 
   elasticsearch:
-    image: docker.elastic.co/elasticsearch/elasticsearch:${ES_VERSION:-8.15.3}
+    image: ${ES_IMAGE:-docker.elastic.co/elasticsearch/elasticsearch:8.15.3}
     container_name: zpy-elasticsearch
     environment:
       discovery.type: single-node
@@ -97,7 +97,7 @@ services:
       retries: 10
 
   milvus:
-    image: milvusdb/milvus:${MILVUS_VERSION:-v2.4.15}
+    image: ${MILVUS_IMAGE:-milvusdb/milvus:v2.4.15}
     container_name: zpy-milvus
     command: ["milvus", "run", "standalone"]
     security_opt:
@@ -115,7 +115,7 @@ services:
       - minio
 
   neo4j:
-    image: neo4j:${NEO4J_VERSION:-5.26-community}
+    image: ${NEO4J_IMAGE:-neo4j:5.26-community}
     container_name: zpy-neo4j
     environment:
       NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-zpy_dev_password}
@@ -153,7 +153,7 @@ services:
       - kafkadata:/var/lib/kafka/data
 
   nacos:
-    image: nacos/nacos-server:${NACOS_VERSION:-v2.4.3}
+    image: ${NACOS_IMAGE:-nacos/nacos-server:v2.4.3}
     container_name: zpy-nacos
     environment:
       MODE: standalone

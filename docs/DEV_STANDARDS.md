@@ -342,7 +342,7 @@ ai-service/app/
 | Maven | 3.9.9 在 `~/.m2/wrapper/dists/apache-maven-3.9.9-bin/33b4b2b4/apache-maven-3.9.9/bin/mvn`（不在 PATH；建议项目加 Maven Wrapper） |
 | Python | 3.13（`E:\Develop\Python`），项目内 `.venv` |
 | Node / pnpm | Node v24.x；pnpm 12.x |
-| Docker | Docker CLI 29.7 + Compose v5.3；**Docker Desktop 需用户手动启动**，不自动拉起 GUI；Docker Hub API 不可达，镜像 tag 可在 `deploy/.env` 覆盖 |
+| Docker | Docker CLI 29.7 + Compose v5.3；**Docker Desktop 需用户手动启动**，不自动拉起 GUI；Docker Hub 直连不通，镜像统一用 compose 的 `*_IMAGE` 变量在本地 `deploy/.env` 覆盖（本机实测 `docker.m.daocloud.io` 可用）；`quay.io`（etcd）可直连 |
 | 进程卫生 | 后台进程（java/uvicorn/dev server）验证完即 kill，不留占用端口；测试不得弹可见窗口 |
 | 中间件 | `deploy/docker-compose.yml`（PostgreSQL、Redis、MongoDB、ES、MinIO、Milvus+etcd、Neo4j、Kafka、Nacos）；端口见 §2.1 |
 

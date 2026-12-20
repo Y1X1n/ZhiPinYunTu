@@ -25,7 +25,7 @@ AI 驱动的智能招聘平台：招聘端 Web（PC）/ 应聘端 Web（H5）/ �
 
 ```bash
 cd deploy
-cp .env.example .env    # 按需修改密码 / 镜像版本
+cp .env.example .env    # 按需修改密码；Docker Hub 直连不通时把 *_IMAGE 换成镜像源（如 docker.m.daocloud.io）
 docker compose up -d
 ```
 
