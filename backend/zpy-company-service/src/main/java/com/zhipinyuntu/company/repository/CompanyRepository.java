@@ -33,7 +33,7 @@ public class CompanyRepository {
     private static final String COLUMNS =
             "id, owner_user_id, name, credit_code, industry, scale, city, address, description, "
                     + "logo_url, qual_files, cert_status, reject_reason, submitted_at, reviewed_at, "
-                    + "reviewer_id, created_at, updated_at";
+                    + "reviewer_id, created_at, updated_at, frozen, frozen_at, frozen_reason";
 
     private static final TypeReference<List<QualFile>> QUAL_FILE_LIST = new TypeReference<>() {
     };
@@ -201,10 +201,11 @@ public class CompanyRepository {
     }
 
     /**
-     * 管理端审核队列分页列表：按提交时间倒序（未提交的排后）。
+     * 管理端审核队列分页列表：按提交时间倒序（未提交的排后）；M6 起附带 {@code frozen} 冻结标记。
      */
     public List<AuditListItem> listAudits(String status, String keywordPattern, int limit, long offset) {
-        String sql = "SELECT id, name, credit_code, industry, scale, city, cert_status, submitted_at, reject_reason "
+        String sql = "SELECT id, name, credit_code, industry, scale, city, cert_status, submitted_at, "
+                + "reject_reason, frozen "
                 + "FROM company_svc.companies WHERE cert_status = :status"
                 + (keywordPattern != null ? " AND name ILIKE :keyword ESCAPE '\\'" : "")
                 + " ORDER BY submitted_at DESC NULLS LAST, id DESC LIMIT :limit OFFSET :offset";
@@ -224,7 +225,35 @@ public class CompanyRepository {
                 rs.getString("city"),
                 rs.getString("cert_status"),
                 toLocal(rs.getObject("submitted_at", OffsetDateTime.class)),
-                rs.getString("reject_reason"))).list();
+                rs.getString("reject_reason"),
+                rs.getBoolean("frozen"))).list();
+    }
+
+    /**
+     * 冻结企业（M6_CONTRACTS §3）：置 frozen=true、frozen_at=now、frozen_reason=reason（幂等可重复）。
+     */
+    public int markFrozen(long id, String reason) {
+        return jdbcClient.sql("""
+                        UPDATE company_svc.companies
+                        SET frozen = TRUE, frozen_at = now(), frozen_reason = :reason, updated_at = now()
+                        WHERE id = :id
+                        """)
+                .param("id", id)
+                .param("reason", reason, Types.VARCHAR)
+                .update();
+    }
+
+    /**
+     * 解冻企业（M6_CONTRACTS §3）：置 frozen=false、清空 frozen_at / frozen_reason（幂等可重复）。
+     */
+    public int markUnfrozen(long id) {
+        return jdbcClient.sql("""
+                        UPDATE company_svc.companies
+                        SET frozen = FALSE, frozen_at = NULL, frozen_reason = NULL, updated_at = now()
+                        WHERE id = :id
+                        """)
+                .param("id", id)
+                .update();
     }
 
     private Company mapCompany(ResultSet rs, int rowNum) throws SQLException {
@@ -246,7 +275,10 @@ public class CompanyRepository {
                 toLocal(rs.getObject("reviewed_at", OffsetDateTime.class)),
                 rs.getObject("reviewer_id", Long.class),
                 toLocal(rs.getObject("created_at", OffsetDateTime.class)),
-                toLocal(rs.getObject("updated_at", OffsetDateTime.class)));
+                toLocal(rs.getObject("updated_at", OffsetDateTime.class)),
+                rs.getBoolean("frozen"),
+                toLocal(rs.getObject("frozen_at", OffsetDateTime.class)),
+                rs.getString("frozen_reason"));
     }
 
     private List<QualFile> parseQualFiles(String json) {

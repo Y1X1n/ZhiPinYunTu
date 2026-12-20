@@ -26,5 +26,8 @@ public record Company(
         OffsetDateTime reviewedAt,
         Long reviewerId,
         OffsetDateTime createdAt,
-        OffsetDateTime updatedAt) {
+        OffsetDateTime updatedAt,
+        boolean frozen,
+        OffsetDateTime frozenAt,
+        String frozenReason) {
 }

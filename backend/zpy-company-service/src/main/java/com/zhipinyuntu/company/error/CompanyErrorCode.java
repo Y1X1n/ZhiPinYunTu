@@ -21,6 +21,8 @@ public enum CompanyErrorCode implements ErrorCode {
     MEMBER_NOT_FOUND(30011, "企业成员不存在"),
     /** 仅招聘端 HR 账号可加入企业（M5_CONTRACTS §0）。 */
     MEMBER_USER_INVALID(30012, "仅招聘端 HR 账号可加入企业"),
+    /** 企业已被冻结，暂不可发布职位（M6_CONTRACTS §0）。 */
+    COMPANY_FROZEN(30013, "企业已被冻结，暂不可发布职位"),
     /** 用户不存在（复用 user-service 已登记码 21001；内部按手机号查询无结果 / 调用失败）。 */
     USER_NOT_FOUND(21001, "用户不存在"),
     /** 文件上传失败（对象存储异常）。 */

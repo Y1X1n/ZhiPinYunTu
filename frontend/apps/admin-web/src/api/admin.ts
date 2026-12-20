@@ -51,7 +51,7 @@ export type CertStatus = 'DRAFT' | 'REVIEWING' | 'APPROVED' | 'REJECTED';
 /** 认证审核列表 Tab 可选状态（§9.3：待审核 / 已通过 / 已驳回） */
 export type AuditTabStatus = 'REVIEWING' | 'APPROVED' | 'REJECTED';
 
-/** GET /api/company/admin/audits 列表项 */
+/** GET /api/company/admin/audits 列表项（M6 新增 frozen：企业是否已冻结） */
 export interface CompanyAuditListItem {
   id: number;
   name: string;
@@ -62,6 +62,7 @@ export interface CompanyAuditListItem {
   certStatus: CertStatus | string;
   submittedAt: string | null;
   rejectReason: string | null;
+  frozen: boolean;
 }
 
 /** 公司资质文件（存储 key + 原始文件名） */
@@ -70,7 +71,7 @@ export interface CompanyQualFile {
   fileName: string;
 }
 
-/** 公司对象（§2 前端/管理端共用） */
+/** 公司对象（§2 前端/管理端共用；M6 新增冻结字段 frozen / frozenReason / frozenAt） */
 export interface CompanyInfo {
   id: number;
   ownerUserId: number;
@@ -89,6 +90,9 @@ export interface CompanyInfo {
   reviewedAt: string | null;
   createdAt: string | null;
   updatedAt: string | null;
+  frozen: boolean;
+  frozenReason: string | null;
+  frozenAt: string | null;
 }
 
 /** 资质文件 + 预签名访问 URL（S3 presignedGetUrl 600s） */
@@ -161,6 +165,22 @@ export function rejectCompanyAudit(
   return post<unknown>(
     `/company/admin/audits/${encodeURIComponent(String(companyId))}/reject`,
     { reason },
+  );
+}
+
+/** 冻结企业（M6_CONTRACTS §3：POST /api/company/admin/companies/{id}/freeze，body { reason? } 选填） */
+export function freezeCompany(companyId: number | string, reason?: string): Promise<unknown> {
+  const trimmed = reason?.trim();
+  return post<unknown>(
+    `/company/admin/companies/${encodeURIComponent(String(companyId))}/freeze`,
+    trimmed ? { reason: trimmed } : {},
+  );
+}
+
+/** 解冻企业（M6_CONTRACTS §3：POST /api/company/admin/companies/{id}/unfreeze） */
+export function unfreezeCompany(companyId: number | string): Promise<unknown> {
+  return post<unknown>(
+    `/company/admin/companies/${encodeURIComponent(String(companyId))}/unfreeze`,
   );
 }
 

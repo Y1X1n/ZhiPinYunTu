@@ -62,7 +62,8 @@ class CompanyMemberServiceTest {
     private static Company company() {
         OffsetDateTime now = OffsetDateTime.now();
         return new Company(COMPANY_ID, OWNER_UID, "某某科技", "91310000XXXX", "互联网", "100-499人", "上海",
-                "张江路1号", "简介", null, List.of(), CertStatus.APPROVED, null, now, now, null, now, now);
+                "张江路1号", "简介", null, List.of(), CertStatus.APPROVED, null, now, now, null, now, now,
+                false, null, null);
     }
 
     private static CompanyMember member(long userId, String phone, String nickname) {

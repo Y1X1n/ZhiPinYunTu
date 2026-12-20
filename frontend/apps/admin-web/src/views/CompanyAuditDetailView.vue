@@ -7,17 +7,21 @@ import {
   ApiError,
   approveCompanyAudit,
   fetchCompanyAuditDetail,
+  freezeCompany,
   rejectCompanyAudit,
+  unfreezeCompany,
 } from '../api';
 import type { CompanyAuditDetail, CompanyQualFileUrl } from '../api';
 import { auditActionMeta, certStatusMeta } from '../utils/dict';
 import { displayText, formatDateTime } from '../utils/format';
 
 /**
- * 企业认证审核详情（PRD 8.3 / ADM-AUD-02 / ADM-AUD-03 / ADM-AUD-04，M1_CONTRACTS §2、§9.3）：
+ * 企业认证审核详情（PRD 8.3 / ADM-AUD-02 / ADM-AUD-03 / ADM-AUD-04，M1_CONTRACTS §2、§9.3；
+ * M6_CONTRACTS §3 企业冻结/解冻）：
  * - GET /api/company/admin/audits/{id} → 企业资料全字段 + 资质文件（presigned URL）+ 审核记录；
  * - certStatus=REVIEWING 时可「通过」（confirm → POST .../approve）或「驳回」（reason* → POST .../reject）；
- * - 操作成功后提示并返回列表页；非 REVIEWING 不显示操作按钮，仅展示当前状态与驳回原因。
+ * - certStatus=APPROVED 时显示冻结状态与「冻结 / 解冻」按钮（冻结弹窗可填原因 → POST .../freeze，解冻 confirm → POST .../unfreeze）；
+ * - 操作成功后提示并刷新详情；非 REVIEWING 不显示审核通过/驳回按钮。
  */
 
 const LIST_PATH = '/admin/company-audits';
@@ -39,6 +43,12 @@ const rejecting = ref(false);
 const rejectDialogVisible = ref(false);
 const rejectFormRef = ref<FormInstance>();
 const rejectForm = reactive({ reason: '' });
+
+/** 冻结 / 解冻状态（M6_CONTRACTS §3） */
+const freezing = ref(false);
+const unfreezing = ref(false);
+const freezeDialogVisible = ref(false);
+const freezeReason = ref('');
 
 const rejectRules: FormRules = {
   reason: [
@@ -71,8 +81,25 @@ const audits = computed(() => {
   return Array.isArray(list) ? list : [];
 });
 const isReviewing = computed(() => company.value?.certStatus === 'REVIEWING');
+const isApproved = computed(() => company.value?.certStatus === 'APPROVED');
+const isFrozen = computed(() => company.value?.frozen === true);
 const statusMeta = computed(() => certStatusMeta(company.value?.certStatus));
-const busy = computed(() => approving.value || rejecting.value);
+const busy = computed(
+  () => approving.value || rejecting.value || freezing.value || unfreezing.value,
+);
+
+/** 冻结说明：原因（未填写回退「平台风控」）+ 冻结时间 */
+const freezeSummary = computed(() => {
+  const current = company.value;
+  if (!current) {
+    return '';
+  }
+  const parts = [`冻结原因：${current.frozenReason || '平台风控'}`];
+  if (current.frozenAt) {
+    parts.push(`冻结时间：${formatDateTime(current.frozenAt)}`);
+  }
+  return parts.join('；');
+});
 
 const imagePreviewUrls = computed(() =>
   qualFiles.value.filter((file) => Boolean(file.url) && isImageFile(file)).map((file) => file.url),
@@ -116,6 +143,8 @@ watch(
   () => {
     rejectDialogVisible.value = false;
     rejectForm.reason = '';
+    freezeDialogVisible.value = false;
+    freezeReason.value = '';
     void loadDetail();
   },
   { immediate: true },
@@ -248,6 +277,65 @@ async function submitReject(): Promise<void> {
     rejecting.value = false;
   }
 }
+
+/* -------------------- 冻结 / 解冻（M6_CONTRACTS §3） -------------------- */
+
+function openFreezeDialog(): void {
+  if (busy.value) {
+    return;
+  }
+  freezeReason.value = '';
+  freezeDialogVisible.value = true;
+}
+
+async function submitFreeze(): Promise<void> {
+  const target = company.value;
+  if (!target || freezing.value) {
+    return;
+  }
+  freezing.value = true;
+  try {
+    await freezeCompany(companyId.value, freezeReason.value);
+    freezeDialogVisible.value = false;
+    ElMessage.success('已冻结该企业');
+    await loadDetail();
+  } catch (err) {
+    ElMessage.error(errorMessage(err, '冻结失败，请稍后重试'));
+  } finally {
+    freezing.value = false;
+  }
+}
+
+async function onUnfreeze(): Promise<void> {
+  const target = company.value;
+  if (!target || unfreezing.value) {
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确认解冻「${target.name}」吗？解冻后企业主页恢复对外展示，并可重新发布职位。`,
+      '解冻企业',
+      {
+        type: 'warning',
+        confirmButtonText: '确认解冻',
+        cancelButtonText: '取消',
+      },
+    );
+  } catch {
+    return;
+  }
+
+  unfreezing.value = true;
+  try {
+    await unfreezeCompany(companyId.value);
+    ElMessage.success('企业已解冻');
+    await loadDetail();
+  } catch (err) {
+    ElMessage.error(errorMessage(err, '解冻失败，请稍后重试'));
+  } finally {
+    unfreezing.value = false;
+  }
+}
 </script>
 
 <template>
@@ -301,8 +389,50 @@ async function submitReject(): Promise<void> {
           <div class="state-line">
             <span class="state-label">当前认证状态：</span>
             <el-tag :type="statusMeta.type" effect="light">{{ statusMeta.label }}</el-tag>
-            <span class="state-tip">当前状态不可执行审核操作。</span>
+            <template v-if="isApproved">
+              <span class="state-label">冻结状态：</span>
+              <el-tag :type="isFrozen ? 'danger' : 'success'" effect="light">
+                {{ isFrozen ? '已冻结' : '正常' }}
+              </el-tag>
+            </template>
+            <span v-else class="state-tip">当前状态不可执行审核操作。</span>
           </div>
+
+          <template v-if="isApproved">
+            <el-alert
+              v-if="isFrozen"
+              class="state-alert"
+              type="error"
+              :closable="false"
+              title="企业账号已被冻结"
+              :description="`${freezeSummary}。冻结期间企业主页对外不可见、不可发布新职位（已在架职位不自动下架）。`"
+              show-icon
+            />
+            <p v-else class="action-tip freeze-tip">
+              该企业已通过认证。冻结后企业主页对外不可见、不可发布新职位；解冻后恢复正常。
+            </p>
+            <div class="action-buttons">
+              <el-button
+                v-if="!isFrozen"
+                type="danger"
+                :loading="freezing"
+                :disabled="busy"
+                @click="openFreezeDialog"
+              >
+                冻结企业
+              </el-button>
+              <el-button
+                v-else
+                type="success"
+                :loading="unfreezing"
+                :disabled="busy"
+                @click="onUnfreeze"
+              >
+                解冻企业
+              </el-button>
+            </div>
+          </template>
+
           <el-alert
             v-if="company.certStatus === 'REJECTED' || company.rejectReason"
             class="state-alert"
@@ -349,6 +479,11 @@ async function submitReject(): Promise<void> {
           </el-descriptions-item>
           <el-descriptions-item label="认证状态">
             <el-tag :type="statusMeta.type" effect="light">{{ statusMeta.label }}</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="冻结状态">
+            <el-tag v-if="isFrozen" type="danger" effect="light">已冻结</el-tag>
+            <el-tag v-else type="success" effect="light">正常</el-tag>
+            <span v-if="isFrozen" class="freeze-detail">{{ freezeSummary }}</span>
           </el-descriptions-item>
           <el-descriptions-item label="详细地址" :span="2">
             {{ displayText(company.address) }}
@@ -489,6 +624,37 @@ async function submitReject(): Promise<void> {
         <el-button type="danger" :loading="rejecting" @click="submitReject">确认驳回</el-button>
       </template>
     </el-dialog>
+
+    <!-- 冻结弹窗：原因选填（未填写时按「平台风控」通知企业） -->
+    <el-dialog
+      v-model="freezeDialogVisible"
+      title="冻结企业"
+      width="480px"
+      append-to-body
+      :close-on-click-modal="false"
+      :close-on-press-escape="!freezing"
+      :show-close="!freezing"
+    >
+      <p class="freeze-dialog-tip">
+        冻结「{{ company ? displayText(company.name) : '' }}」后：企业主页对外不可见，且不可发布新职位；已在架职位不自动下架。将通知企业 HR。
+      </p>
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="冻结原因（选填）">
+          <el-input
+            v-model="freezeReason"
+            type="textarea"
+            :rows="4"
+            maxlength="500"
+            show-word-limit
+            placeholder="请填写冻结原因（选填），未填写将按「平台风控」通知企业 HR"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="freezing" @click="freezeDialogVisible = false">取消</el-button>
+        <el-button type="danger" :loading="freezing" @click="submitFreeze">确认冻结</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -574,6 +740,26 @@ async function submitReject(): Promise<void> {
 
 .state-alert {
   margin-top: 14px;
+}
+
+.freeze-tip {
+  margin: 14px 0 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #606266;
+}
+
+.freeze-detail {
+  margin-left: 8px;
+  font-size: 12px;
+  color: #909399;
+}
+
+.freeze-dialog-tip {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #606266;
 }
 
 .pre-text {

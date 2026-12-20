@@ -177,6 +177,24 @@ public class JobRepository {
     }
 
     /**
+     * 过期扫描（M6_CONTRACTS §2）：将 {@code status='PUBLISHED' AND deadline IS NOT NULL AND deadline < CURRENT_DATE}
+     * 的职位批量置为 {@code EXPIRED}（updated_at=now、version+1），返回本次过期的职位 id（升序）。
+     */
+    public List<Long> expireOverdueJobs() {
+        return jdbcClient.sql("""
+                        WITH expired AS (
+                            UPDATE job_svc.jobs
+                            SET status = 'EXPIRED', version = version + 1, updated_at = now()
+                            WHERE status = 'PUBLISHED' AND deadline IS NOT NULL AND deadline < CURRENT_DATE
+                            RETURNING id
+                        )
+                        SELECT id FROM expired ORDER BY id
+                        """)
+                .query(Long.class)
+                .list();
+    }
+
+    /**
      * 投递数 +1（application-service 内部接口调用），返回最新投递数；职位不存在返回空。
      */
     public Optional<Integer> incrementApplyCount(long id) {

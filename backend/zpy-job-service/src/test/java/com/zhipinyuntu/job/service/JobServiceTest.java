@@ -97,7 +97,11 @@ class JobServiceTest {
     }
 
     private static CompanyClient.CompanyInfo company(String certStatus) {
-        return new CompanyClient.CompanyInfo(COMPANY_ID, "某某科技", "互联网", certStatus);
+        return company(certStatus, false);
+    }
+
+    private static CompanyClient.CompanyInfo company(String certStatus, boolean frozen) {
+        return new CompanyClient.CompanyInfo(COMPANY_ID, "某某科技", "互联网", certStatus, frozen);
     }
 
     private static CreateJobRequest createRequest(Integer salaryMin, Integer salaryMax) {
@@ -390,6 +394,39 @@ class JobServiceTest {
         assertThatThrownBy(() -> service.submit(UID, AUTH, JOB_ID))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(30001));
         verifyNoInteractions(aiClient);
+    }
+
+    @Test
+    void submit_frozenApprovedCompany_throws30013AndCreatesNoReview() {
+        when(jobRepository.findByIdForUpdate(JOB_ID))
+                .thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, "负责后端开发")));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED", true)));
+
+        assertThatThrownBy(() -> service.submit(UID, AUTH, JOB_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(30013);
+                    assertThat(ex.getMessage()).isEqualTo("企业已被冻结，暂不可发布职位");
+                });
+        verifyNoInteractions(aiClient);
+        verify(jobRepository, never()).updateStatus(anyLong(), anyString(), any());
+        verifyNoInteractions(reviewRepository);
+    }
+
+    @Test
+    void submit_frozenRejectedCompany_stillThrows30001ForNotApproved() {
+        when(jobRepository.findByIdForUpdate(JOB_ID))
+                .thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, "负责后端开发")));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("REVIEWING", true)));
+
+        assertThatThrownBy(() -> service.submit(UID, AUTH, JOB_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(30001));
+        verifyNoInteractions(aiClient);
+    }
+
+    @Test
+    void jobCompanyFrozenErrorCode_is30013() {
+        assertThat(JobErrorCode.COMPANY_FROZEN.code()).isEqualTo(30013);
+        assertThat(JobErrorCode.COMPANY_FROZEN.message()).isEqualTo("企业已被冻结，暂不可发布职位");
     }
 
     @Test

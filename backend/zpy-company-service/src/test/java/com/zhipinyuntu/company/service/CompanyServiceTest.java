@@ -59,10 +59,16 @@ class CompanyServiceTest {
     }
 
     private static Company company(CertStatus status, String rejectReason, List<QualFile> qualFiles) {
+        return company(status, rejectReason, qualFiles, false);
+    }
+
+    private static Company company(CertStatus status, String rejectReason, List<QualFile> qualFiles,
+                                   boolean frozen) {
         OffsetDateTime now = OffsetDateTime.now();
         return new Company(COMPANY_ID, UID, "某某科技", "91310000XXXX", "互联网", "100-499人", "上海",
                 "张江路1号", "简介", "https://logo.example.com/a.png", qualFiles, status, rejectReason,
-                status == CertStatus.REVIEWING ? now : null, null, null, now, now);
+                status == CertStatus.REVIEWING ? now : null, null, null, now, now,
+                frozen, frozen ? now : null, frozen ? "验收测试" : null);
     }
 
     private static UpdateCompanyRequest request(String name, String creditCode, String city,
@@ -180,7 +186,7 @@ class CompanyServiceTest {
                 "上海", "新地址", "新简介", null, null);
         Company updated = new Company(COMPANY_ID, UID, "新名称", "91310000YYYY", "互联网", "100-499人", "上海",
                 "新地址", "新简介", existing.logoUrl(), existingFiles, CertStatus.REJECTED, "资质模糊",
-                null, null, null, existing.createdAt(), existing.updatedAt());
+                null, null, null, existing.createdAt(), existing.updatedAt(), false, null, null);
         when(companyRepository.findById(COMPANY_ID)).thenReturn(Optional.of(updated));
 
         CompanyResponse response = service.saveMine(UID, req);
@@ -243,7 +249,7 @@ class CompanyServiceTest {
     void submitMine_missingCreditCode_throws30004() {
         Company incomplete = new Company(COMPANY_ID, UID, "某某科技", " ", "互联网", "100-499人", "上海",
                 "张江路1号", "简介", null, List.of(new QualFile("k", "f")), CertStatus.DRAFT, null,
-                null, null, null, OffsetDateTime.now(), OffsetDateTime.now());
+                null, null, null, OffsetDateTime.now(), OffsetDateTime.now(), false, null, null);
         when(companyRepository.findByOwnerUserIdForUpdate(UID)).thenReturn(Optional.of(incomplete));
 
         assertThatThrownBy(() -> service.submitMine(UID))
@@ -264,7 +270,7 @@ class CompanyServiceTest {
     void submitMine_missingCity_throws30004() {
         Company incomplete = new Company(COMPANY_ID, UID, "某某科技", "91310000XXXX", "互联网", "100-499人", null,
                 "张江路1号", "简介", null, List.of(new QualFile("k", "f")), CertStatus.DRAFT, null,
-                null, null, null, OffsetDateTime.now(), OffsetDateTime.now());
+                null, null, null, OffsetDateTime.now(), OffsetDateTime.now(), false, null, null);
         when(companyRepository.findByOwnerUserIdForUpdate(UID)).thenReturn(Optional.of(incomplete));
 
         assertThatThrownBy(() -> service.submitMine(UID))
@@ -278,7 +284,7 @@ class CompanyServiceTest {
         Company reviewing = new Company(COMPANY_ID, UID, rejected.name(), rejected.creditCode(), rejected.industry(),
                 rejected.scale(), rejected.city(), rejected.address(), rejected.description(), rejected.logoUrl(),
                 rejected.qualFiles(), CertStatus.REVIEWING, null, OffsetDateTime.now(), null, null,
-                rejected.createdAt(), OffsetDateTime.now());
+                rejected.createdAt(), OffsetDateTime.now(), false, null, null);
         when(companyRepository.findById(COMPANY_ID)).thenReturn(Optional.of(reviewing));
 
         CompanyResponse response = service.submitMine(UID);
@@ -307,6 +313,27 @@ class CompanyServiceTest {
                     .as("status %s", status)
                     .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(30003));
         }
+    }
+
+    @Test
+    void getPublicCompany_frozen_throws30003() {
+        when(companyRepository.findById(COMPANY_ID))
+                .thenReturn(Optional.of(company(CertStatus.APPROVED, null, List.of(), true)));
+
+        assertThatThrownBy(() -> service.getPublicCompany(COMPANY_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(30003));
+    }
+
+    @Test
+    void getMine_frozen_returnsFrozenFields() {
+        when(companyRepository.findByOwnerUserId(UID))
+                .thenReturn(Optional.of(company(CertStatus.APPROVED, null, List.of(), true)));
+
+        CompanyResponse response = service.getMine(UID);
+
+        assertThat(response.frozen()).isTrue();
+        assertThat(response.frozenReason()).isEqualTo("验收测试");
+        assertThat(response.frozenAt()).isNotNull();
     }
 
     @Test

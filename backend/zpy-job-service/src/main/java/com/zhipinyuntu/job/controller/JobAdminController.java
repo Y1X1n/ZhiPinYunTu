@@ -7,6 +7,7 @@ import com.zhipinyuntu.job.dto.OfflineRequest;
 import com.zhipinyuntu.job.dto.RejectRequest;
 import com.zhipinyuntu.job.dto.ReviewQueueItem;
 import com.zhipinyuntu.job.service.JobAuditService;
+import com.zhipinyuntu.job.service.JobExpireService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -28,9 +29,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class JobAdminController {
 
     private final JobAuditService jobAuditService;
+    private final JobExpireService jobExpireService;
 
-    public JobAdminController(JobAuditService jobAuditService) {
+    public JobAdminController(JobAuditService jobAuditService, JobExpireService jobExpireService) {
         this.jobAuditService = jobAuditService;
+        this.jobExpireService = jobExpireService;
     }
 
     /**
@@ -84,5 +87,15 @@ public class JobAdminController {
                                              @RequestBody(required = false) OfflineRequest request) {
         long adminUid = Roles.requireAdmin();
         return Result.ok(jobAuditService.offline(adminUid, jobId, request == null ? null : request.reason()));
+    }
+
+    /**
+     * 手动触发职位过期扫描（M6_CONTRACTS §2）：执行与定时任务相同的过期逻辑（PUBLISHED 且 deadline 早于今天
+     * → EXPIRED、移出 ES、删 Redis 详情缓存），返回 {@code {expired, jobIds}}。
+     */
+    @PostMapping("/jobs/expire-scan")
+    public Result<JobExpireService.ExpireResult> expireScan() {
+        Roles.requireAdmin();
+        return Result.ok(jobExpireService.expireJobs());
     }
 }

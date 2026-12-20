@@ -71,7 +71,8 @@ class CompanyAuditServiceTest {
         return new Company(COMPANY_ID, OWNER_UID, "某某科技", "91310000XXXX", "互联网", "100-499人", "上海",
                 "张江路1号", "简介", null,
                 List.of(new QualFile("company/cert/a.pdf", "营业执照.pdf")), status, null,
-                status == CertStatus.REVIEWING ? now : null, null, null, now, now);
+                status == CertStatus.REVIEWING ? now : null, null, null, now, now,
+                false, null, null);
     }
 
     @Test
@@ -92,7 +93,7 @@ class CompanyAuditServiceTest {
     void listAudits_blankStatusFallsBackToReviewing() {
         when(companyRepository.countAudits("REVIEWING", null)).thenReturn(1L);
         AuditListItem item = new AuditListItem(COMPANY_ID, "某某科技", "91310000XXXX", "互联网", "100-499人",
-                "上海", "REVIEWING", OffsetDateTime.now(), null);
+                "上海", "REVIEWING", OffsetDateTime.now(), null, false);
         when(companyRepository.listAudits("REVIEWING", null, 10, 0L)).thenReturn(List.of(item));
 
         PageResult<AuditListItem> result = service.listAudits("  ", 0, 0, null);
@@ -234,7 +235,8 @@ class CompanyAuditServiceTest {
         Company rejected = new Company(COMPANY_ID, OWNER_UID, "某某科技", "91310000XXXX", "互联网", "100-499人",
                 "上海", "张江路1号", "简介", null,
                 List.of(new QualFile("company/cert/a.pdf", "营业执照.pdf")), CertStatus.REJECTED, "资质模糊",
-                OffsetDateTime.now(), OffsetDateTime.now(), ADMIN_UID, OffsetDateTime.now(), OffsetDateTime.now());
+                OffsetDateTime.now(), OffsetDateTime.now(), ADMIN_UID, OffsetDateTime.now(), OffsetDateTime.now(),
+                false, null, null);
         when(companyRepository.findById(COMPANY_ID)).thenReturn(Optional.of(rejected));
 
         CompanyResponse response = service.reject(COMPANY_ID, ADMIN_UID, " 资质模糊 ");

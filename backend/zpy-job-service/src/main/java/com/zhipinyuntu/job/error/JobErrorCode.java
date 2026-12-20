@@ -9,6 +9,8 @@ import com.zhipinyuntu.common.error.ErrorCode;
  */
 public enum JobErrorCode implements ErrorCode {
 
+    /** 企业已被冻结，暂不可发布职位（M6_CONTRACTS §0）。 */
+    COMPANY_FROZEN(30013, "企业已被冻结，暂不可发布职位"),
     /** 职位不存在。 */
     JOB_NOT_FOUND(40010, "职位不存在"),
     /** 当前职位状态不可执行该操作。 */

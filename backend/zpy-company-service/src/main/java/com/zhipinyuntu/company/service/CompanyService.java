@@ -133,12 +133,12 @@ public class CompanyService {
     }
 
     /**
-     * 企业主页（公开接口，HR-ENT-04）：仅 APPROVED 可见，否则 30003。
+     * 企业主页（公开接口，HR-ENT-04）：仅 APPROVED 且未冻结可见，否则 30003（M6_CONTRACTS §3：冻结后对外不可见）。
      */
     @Transactional(readOnly = true)
     public CompanyPublicResponse getPublicCompany(long id) {
         Company company = companyRepository.findById(id)
-                .filter(c -> c.certStatus() == CertStatus.APPROVED)
+                .filter(c -> c.certStatus() == CertStatus.APPROVED && !c.frozen())
                 .orElseThrow(() -> new BizException(CompanyErrorCode.COMPANY_NOT_FOUND));
         return CompanyPublicResponse.from(company);
     }

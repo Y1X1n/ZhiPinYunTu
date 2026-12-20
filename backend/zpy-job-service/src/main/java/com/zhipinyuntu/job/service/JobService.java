@@ -138,7 +138,8 @@ public class JobService {
 
     /**
      * 提交发布（HR-JOB-03）：仅 DRAFT / REJECTED（否则 40011）；公司需 APPROVED（无公司 40012，未认证 30001）；
-     * description 非空（否则 10002）；调 AI-CRC-01 写 job_reviews（decision 空）→ REVIEWING。
+     * 公司已冻结（APPROVED 且 frozen=true）→ 30013（M6_CONTRACTS §3）；description 非空（否则 10002）；
+     * 调 AI-CRC-01 写 job_reviews（decision 空）→ REVIEWING。
      *
      * <p>归属按企业（同企业成员可提交，跨企业 20003）。AI 合规检查失败时降级：riskLevel=null、hitItems=[]、
      * summary 标注降级，仍进入人工审核队列。</p>
@@ -152,6 +153,10 @@ public class JobService {
         }
         if (!"APPROVED".equals(company.certStatus())) {
             throw new BizException(CommonErrorCode.COMPANY_NOT_VERIFIED);
+        }
+        if (company.frozen()) {
+            // 企业已冻结：暂不可发布职位（已在架职位不自动下架）
+            throw new BizException(JobErrorCode.COMPANY_FROZEN);
         }
         String description = job.description() == null ? "" : job.description().trim();
         if (description.isEmpty()) {

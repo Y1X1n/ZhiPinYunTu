@@ -75,7 +75,8 @@ public class CompanyClient {
                     data.path("id").asLong(0L),
                     textOrNull(data.get("name")),
                     textOrNull(data.get("industry")),
-                    textOrNull(data.get("certStatus"))));
+                    textOrNull(data.get("certStatus")),
+                    data.path("frozen").asBoolean(false)));
         } catch (JsonProcessingException ex) {
             log.error("解析 company-service 响应失败: {}", ex.getMessage());
             throw new BizException(CommonErrorCode.SERVICE_UNAVAILABLE, "企业服务暂不可用，请稍后重试");
@@ -97,7 +98,8 @@ public class CompanyClient {
      * @param name       企业名称
      * @param industry   所属行业（AI 生成行业上下文）
      * @param certStatus 认证状态（DRAFT / REVIEWING / APPROVED / REJECTED）
+     * @param frozen     是否已冻结（M6_CONTRACTS §3：APPROVED 且冻结时不可提交发布职位 → 30013）
      */
-    public record CompanyInfo(long id, String name, String industry, String certStatus) {
+    public record CompanyInfo(long id, String name, String industry, String certStatus, boolean frozen) {
     }
 }
