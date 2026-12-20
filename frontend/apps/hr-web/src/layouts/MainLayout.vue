@@ -19,7 +19,7 @@ const menuItems: MenuItem[] = [
   { path: '/interviews', title: '面试管理' },
   { path: '/offers', title: 'Offer 管理' },
   { path: '/fairs', title: '招聘会' },
-  { path: '/analytics', title: '数据统计' },
+  { path: '/analytics', title: '招聘数据' },
   { path: '/settings', title: '账号设置' },
 ];
 

@@ -15,6 +15,8 @@ import MessagesView from '../views/MessagesView.vue';
 import InterviewListView from '../views/InterviewListView.vue';
 import InterviewReportView from '../views/InterviewReportView.vue';
 import OfferListView from '../views/OfferListView.vue';
+import FairsView from '../views/FairsView.vue';
+import AnalyticsView from '../views/AnalyticsView.vue';
 
 /** 本端允许的角色：招聘端仅 HR 可登录（ACC-03 三端角色隔离） */
 const EXPECTED_ROLE: UserRole = 'HR';
@@ -26,6 +28,7 @@ const HOME_PATH = '/dashboard';
  * 招聘端路由表：与 PRD 8.1 页面清单一一对应（路径不得随意修改，要改先改 PRD）。
  * M1 已接入：/dashboard、/onboarding、/jobs、/jobs/new、/jobs/:id/edit、/candidates、/candidates/:applicationId；
  * M2 已接入：/messages（沟通）、/interviews（面试管理）、/interviews/:id/report（面试报告）、/offers（Offer 管理）；
+ * M3 已接入：/fairs（招聘会）、/analytics（招聘数据）；
  * 其余页面保留占位页（展示「页面建设中」+ 页面名 + PRD 需求编号）。
  */
 const routes: RouteRecordRaw[] = [
@@ -116,16 +119,14 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'fairs',
         name: 'fairs',
-        component: PlaceholderPage,
-        props: { title: '招聘会', requirement: 'HR-FAIR-01 / HR-FAIR-02 / HR-FAIR-03' },
+        component: FairsView,
         meta: { title: '招聘会' },
       },
       {
         path: 'analytics',
         name: 'analytics',
-        component: PlaceholderPage,
-        props: { title: '数据统计', requirement: 'HR-ANA-01 / HR-ANA-02 / HR-ANA-03' },
-        meta: { title: '数据统计' },
+        component: AnalyticsView,
+        meta: { title: '招聘数据' },
       },
       {
         path: 'settings',

@@ -3,6 +3,7 @@ import type { JobStatus, WorkType } from '../api/job';
 import type { ApplicationStatus, MatchDimensions, MatchStatus } from '../api/application';
 import type { InviteStatus, Suggestion } from '../api/interview';
 import type { OfferStatus } from '../api/offer';
+import type { FairStatus, FairType, ParticipationStatus } from '../api/fair';
 
 /** Element Plus el-tag 的 type 取值 */
 export type TagType = 'primary' | 'success' | 'info' | 'warning' | 'danger';
@@ -277,4 +278,81 @@ export function suggestionTag(value?: string | null): TagType {
     return 'info';
   }
   return SUGGESTION_TAG[value.toUpperCase() as Suggestion] ?? 'info';
+}
+
+/* ------------------------------ 招聘会（M3） ------------------------------ */
+
+export const FAIR_TYPE_LABEL: Record<FairType, string> = {
+  CAMPUS: '校园招聘会',
+  SOCIAL: '社会招聘会',
+};
+
+export const FAIR_TYPE_TAG: Record<FairType, TagType> = {
+  CAMPUS: 'primary',
+  SOCIAL: 'success',
+};
+
+/** 招聘会状态中文（DRAFT 草稿 / PUBLISHED 已发布 / OFFLINE 已下线） */
+export const FAIR_STATUS_LABEL: Record<FairStatus, string> = {
+  DRAFT: '草稿',
+  PUBLISHED: '已发布',
+  OFFLINE: '已下线',
+};
+
+export const FAIR_STATUS_TAG: Record<FairStatus, TagType> = {
+  DRAFT: 'info',
+  PUBLISHED: 'success',
+  OFFLINE: 'info',
+};
+
+/** 参展报名状态中文（PENDING 报名审核中 / APPROVED 已通过 / REJECTED 已驳回） */
+export const PARTICIPATION_STATUS_LABEL: Record<ParticipationStatus, string> = {
+  PENDING: '报名审核中',
+  APPROVED: '已通过',
+  REJECTED: '已驳回',
+};
+
+export const PARTICIPATION_STATUS_TAG: Record<ParticipationStatus, TagType> = {
+  PENDING: 'warning',
+  APPROVED: 'success',
+  REJECTED: 'danger',
+};
+
+/** 招聘会类型中文展示（未知值原样返回） */
+export function fairTypeLabel(value?: string | null): string {
+  if (!value) {
+    return '-';
+  }
+  return FAIR_TYPE_LABEL[value as FairType] ?? value;
+}
+
+/** 招聘会类型标签类型（未知值回退 info） */
+export function fairTypeTag(value?: string | null): TagType {
+  return FAIR_TYPE_TAG[value as FairType] ?? 'info';
+}
+
+/** 招聘会状态中文展示（未知值原样返回） */
+export function fairStatusLabel(value?: string | null): string {
+  if (!value) {
+    return '-';
+  }
+  return FAIR_STATUS_LABEL[value as FairStatus] ?? value;
+}
+
+/** 招聘会状态标签类型（未知值回退 info） */
+export function fairStatusTag(value?: string | null): TagType {
+  return FAIR_STATUS_TAG[value as FairStatus] ?? 'info';
+}
+
+/** 参展报名状态中文展示（未知值原样返回） */
+export function participationStatusLabel(value?: string | null): string {
+  if (!value) {
+    return '-';
+  }
+  return PARTICIPATION_STATUS_LABEL[value as ParticipationStatus] ?? value;
+}
+
+/** 参展报名状态标签类型（未知值回退 info） */
+export function participationStatusTag(value?: string | null): TagType {
+  return PARTICIPATION_STATUS_TAG[value as ParticipationStatus] ?? 'info';
 }

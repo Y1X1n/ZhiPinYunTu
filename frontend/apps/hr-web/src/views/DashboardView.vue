@@ -104,6 +104,10 @@ function goJobCreate(): void {
   void router.push('/jobs/new');
 }
 
+function goAnalytics(): void {
+  void router.push('/analytics');
+}
+
 function goCandidates(): void {
   void router.push('/candidates');
 }
@@ -130,6 +134,7 @@ onMounted(() => {
         <div class="welcome-actions">
           <el-button @click="goOnboarding">企业认证</el-button>
           <el-button @click="goJobs">职位管理</el-button>
+          <el-button @click="goAnalytics">查看招聘数据</el-button>
           <el-button type="primary" @click="goJobCreate">发布职位</el-button>
         </div>
       </div>
