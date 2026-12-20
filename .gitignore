@@ -1,0 +1,26 @@
+# dependencies / build
+node_modules/
+dist/
+.vite/
+*.class
+target/
+.venv/
+__pycache__/
+*.pyc
+
+# env / secrets
+.env
+.env.*
+*.local
+!.env.example
+
+# logs / runtime
+*.log
+logs/
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db

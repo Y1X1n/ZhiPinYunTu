@@ -1,0 +1,34 @@
+# 智聘云图 · 错误码登记表（error-codes）
+
+> 依据 [DEV_STANDARDS.md](DEV_STANDARDS.md) §4.2：错误码为 5 位整型，按段分配；新增/修改错误码必须先登记到本表再使用。
+> 分段：0 成功 · 10xxx 通用/参数 · 20xxx 认证/鉴权 · 30xxx 企业/入驻/审核 · 40xxx 职位/投递/面试/Offer/状态机 · 50xxx AI/外部模型/语音 · 60xxx 文件/存储/限流/系统
+
+| 错误码 | 常量名（建议） | 含义 | 适用场景 | 状态 |
+| --- | --- | --- | --- | --- |
+| 0 | SUCCESS | 成功 | 所有成功响应 | 启用 |
+| 10001 | PARAM_MISSING | 必填参数缺失 | 请求参数校验 | 启用 |
+| 10002 | PARAM_INVALID | 参数格式错误 | 请求参数校验 | 启用 |
+| 20001 | UNAUTHENTICATED | 未登录或 Token 失效 | 所有需登录接口 | 启用 |
+| 20003 | FORBIDDEN | 无权限访问 | 越权/角色不符 | 启用 |
+| 30001 | COMPANY_NOT_VERIFIED | 企业未认证，不可发布职位 | HR-JOB-03 | 启用 |
+| 30002 | COMPANY_AUDIT_PENDING | 企业认证审核中，不可重复提交 | HR-ENT-03 | 启用 |
+| 40001 | APPLICATION_DUPLICATED | 您已投递过该职位 | JS-JOB-04 | 启用 |
+| 40002 | JOB_OFFLINE | 职位已下线或已过期 | JS-JOB-03/04 | 启用 |
+| 40003 | INVALID_STATE_TRANSITION | 非法状态流转 | 投递/邀约/Offer 状态机 | 启用 |
+| 40004 | CONCURRENT_CONFLICT | 并发冲突，请重试 | 乐观锁 CAS 失败 | 启用 |
+| 50001 | AI_TIMEOUT | 模型调用超时 | AI 服务 / 中枢 | 启用 |
+| 50002 | ASR_FAILED | 语音识别失败，可改用文字作答 | AI-VOC-01 | 启用 |
+| 50003 | AI_PROCESSING | 评分/报告生成中 | 匹配评估、面试评分 | 启用 |
+| 60001 | FILE_TYPE_NOT_ALLOWED | 文件类型不支持 | 上传校验 | 启用 |
+| 60002 | RATE_LIMITED | 请求过于频繁，请稍后再试 | 网关限流 | 启用 |
+| 60003 | SERVICE_UNAVAILABLE | 服务暂不可用 | 熔断/降级 | 启用 |
+| 60999 | INTERNAL_ERROR | 系统繁忙，请稍后再试 | 未知异常兜底 | 启用 |
+
+**AI 服务错误 code 与 50xxx 映射**
+
+| AI 服务 code | 对应整型码 | 说明 |
+| --- | --- | --- |
+| `AI_TIMEOUT` | 50001 | LLM / 外部工具超时 |
+| `ASR_FAILED` | 50002 | ASR 调用失败/转写失败 |
+| `AI_PROCESSING` | 50003 | 异步任务尚未完成 |
+| `NOT_IMPLEMENTED` | 50099 | 骨架占位（仅开发期返回 HTTP 501） |

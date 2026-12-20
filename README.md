@@ -1,0 +1,70 @@
+# 智聘云图（ZhiPinYunTu）
+
+AI 驱动的智能招聘平台：招聘端 Web（PC）/ 应聘端 Web（H5）/ 管理端 Web（PC）+ Java 微服务 + Python AI 服务。
+
+- 产品需求文档：[docs/PRD.md](docs/PRD.md)（v0.6，决策 D1–D18 已全部确认）
+- 开发规范与约束：[docs/DEV_STANDARDS.md](docs/DEV_STANDARDS.md)
+- 错误码登记表：[docs/error-codes.md](docs/error-codes.md)
+- 里程碑：M0 骨架 → M1 正向闭环 → M2 回程闭环 → M3 运营增强（详见 PRD 第 11 章）
+
+## 仓库结构
+
+| 目录 | 内容 |
+| --- | --- |
+| `deploy/` | 中间件 docker compose：PostgreSQL、Redis、MongoDB、Elasticsearch、Milvus（etcd + MinIO）、Neo4j、Kafka、Nacos |
+| `backend/` | Java 微服务（Maven 多模块）：网关 + 8 个业务服务 + 智能调度中枢 |
+| `ai-service/` | Python · FastAPI AI 服务（DeepSeek LLM + ASR/TTS 工具 API） |
+| `frontend/` | pnpm 单仓：hr-web（招聘端 PC）、h5-web（应聘端 H5）、admin-web（管理端 PC）、shared |
+| `docs/` | PRD、开发规范、错误码登记表 |
+
+## 本地开发
+
+### 1. 中间件（需先启动 Docker Desktop）
+
+```bash
+cd deploy
+cp .env.example .env    # 按需修改密码 / 镜像版本
+docker compose up -d
+```
+
+端口：PostgreSQL 5432 · Redis 6379 · MongoDB 27017 · Elasticsearch 9200 · MinIO 9000（控制台 9001）· Milvus 19530 · Neo4j 7687（浏览器 http://localhost:7474）· Kafka 9092 · Nacos 8848（控制台 http://localhost:8848/nacos）
+
+### 2. 后端（JDK17 + Maven 3.9.9）
+
+```bash
+export JAVA_HOME=/e/Develop/JDK17
+MVN=/c/Users/yixin/.m2/wrapper/dists/apache-maven-3.9.9-bin/33b4b2b4/apache-maven-3.9.9/bin/mvn
+cd backend && $MVN -DskipTests package
+```
+
+详见 [backend/README.md](backend/README.md)。
+
+### 3. AI 服务（Python 3.13）
+
+```bash
+cd ai-service
+python -m venv .venv
+.venv/Scripts/python -m pip install -r requirements.txt
+cp .env.example .env    # 填入 DEEPSEEK_API_KEY
+.venv/Scripts/python -m uvicorn app.main:app --port 8200
+```
+
+详见 [ai-service/README.md](ai-service/README.md)。
+
+### 4. 前端（Node 24 + pnpm）
+
+```bash
+cd frontend
+pnpm install
+pnpm -r build
+pnpm --filter hr-web dev     # 5173 招聘端 PC
+pnpm --filter h5-web dev     # 5174 应聘端 H5
+pnpm --filter admin-web dev  # 5175 管理端 PC
+```
+
+详见 [frontend/README.md](frontend/README.md)。
+
+## 环境变量 / 密钥
+
+- 所有 `.env` 不入库，仅提交 `.env.example`。
+- AI 服务需要 `DEEPSEEK_API_KEY`（LLM 与 DeepSeek 全家桶工具 API 共用同一套 Key，决策 D4），通过环境变量或 `ai-service/.env` 注入。
