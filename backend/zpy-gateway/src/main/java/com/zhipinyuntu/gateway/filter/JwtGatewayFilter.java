@@ -33,6 +33,7 @@ import java.util.regex.Pattern;
  *   <li>仅作用于 {@code /api/**}；非 /api 路径（如 /actuator/**）与 CORS 预检 OPTIONS 直接放行；</li>
  *   <li>请求<b>未携带</b> {@code Authorization} 头时直接放行，由下游 {@code @PublicApi} / {@code AuthInterceptor}
  *       做最终鉴权（双层校验：公开接口无需 Token，受保护接口由业务服务返回 401 / 20001）；</li>
+ *   <li>例外：{@code /api/ai/**}（AI 服务自身无鉴权）必须携带有效 {@code Authorization}，缺失或无效一律 401（防匿名调用模型）；</li>
  *   <li>请求<b>携带</b> {@code Authorization} 头时，要求 {@code Bearer <token>} 且用 {@code zpy.jwt.secret}
  *       验签通过；无效 / 过期 / 格式错误直接返回 HTTP 401 + {@code Result} JSON（code 20001，含 traceId）；</li>
  *   <li>验签通过则原样透传，不改写业务头。</li>
@@ -45,6 +46,7 @@ public class JwtGatewayFilter implements GlobalFilter, Ordered {
 
     private static final Logger log = LoggerFactory.getLogger(JwtGatewayFilter.class);
     private static final String BEARER_PREFIX = "Bearer ";
+    private static final String AI_PATH_PREFIX = "/api/ai/";
     private static final Pattern SAFE_TRACE_ID = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
 
     private final JwtService jwtService;
@@ -64,6 +66,11 @@ public class JwtGatewayFilter implements GlobalFilter, Ordered {
         }
         String header = request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
         if (header == null) {
+            if (path.startsWith(AI_PATH_PREFIX)) {
+                // AI 服务自身无鉴权：网关强制要求有效 JWT，防止匿名调用模型
+                log.debug("网关拒绝无 Token 的 AI 接口请求: {} {}", request.getMethod(), path);
+                return unauthorized(exchange);
+            }
             // 无 Authorization：透传给下游，由 @PublicApi / AuthInterceptor 最终鉴权（双层校验）
             return chain.filter(exchange);
         }

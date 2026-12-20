@@ -167,4 +167,30 @@ class JwtGatewayFilterTest {
 
         assertThat(chainCalled).isTrue();
     }
+
+    @Test
+    void aiPath_withoutAuthorization_returns401Code20001() throws Exception {
+        chainCalled.set(false);
+        MockServerWebExchange exchange = exchange(MockServerHttpRequest.post("/api/ai/qa/chat"));
+
+        filter.filter(exchange, chain).block();
+
+        assertThat(chainCalled).isFalse();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        String body = exchange.getResponse().getBodyAsString().block();
+        assertThat(objectMapper.readTree(body).get("code").asInt()).isEqualTo(20001);
+    }
+
+    @Test
+    void aiPath_withValidToken_passesThrough() {
+        chainCalled.set(false);
+        String token = jwtService.createToken(5L, "SEEKER").token();
+        MockServerWebExchange exchange = exchange(MockServerHttpRequest.post("/api/ai/qa/chat")
+                .header("Authorization", "Bearer " + token));
+
+        filter.filter(exchange, chain).block();
+
+        assertThat(chainCalled).isTrue();
+        assertThat(exchange.getResponse().getStatusCode()).isNull();
+    }
 }
