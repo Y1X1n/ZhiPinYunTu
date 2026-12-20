@@ -1,6 +1,6 @@
 /**
  * 业务接口层入口：统一转出 `@zpy/shared` 的请求封装、登录态存储与认证 API，
- * 以及招聘端各业务域 API（企业认证 / 职位 / 投递候选人 / 沟通 / 面试邀约 / Offer / 招聘会 / 招聘数据 / 人才搜索）。
+ * 以及招聘端各业务域 API（企业认证 / 企业成员 / 职位 / 投递候选人 / 沟通 / 面试邀约 / Offer / 招聘会 / 招聘数据 / 人才搜索）。
  * 所有业务 API 统一通过 `@zpy/shared` 发起请求（baseURL `/api`）。
  */
 export {
@@ -33,6 +33,7 @@ export type {
   UserRole,
 } from '@zpy/shared';
 export * from './company';
+export * from './member';
 export * from './job';
 export * from './application';
 export * from './conversation';

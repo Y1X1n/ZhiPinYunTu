@@ -58,3 +58,42 @@ export function searchTalent(
     pageSize: params.pageSize ?? 10,
   });
 }
+
+/**
+ * 按职位推荐候选人（HR-CAND-07 规则版，见 docs/M5_CONTRACTS.md §2）：
+ * - GET /api/resume/talent/recommend?jobId=&limit=10（仅 HR，否则 20003）；
+ * - 仅 PUBLISHED 职位可推荐（否则 40002）；职位不存在 / 不可用 → 40010；
+ * - 从 visibility=OPEN_TO_RECOMMEND 的公开简历中按命中关键词数推荐，仅 matchCount > 0 入选，
+ *   按 matchCount DESC, updatedAt DESC；仍只返回脱敏摘要。
+ */
+
+/** 按职位推荐结果项：在人才摘要基础上附带命中项（matchedSkills 保留原大小写、去重、最多 10 个） */
+export interface TalentRecommendItem extends TalentSearchItem {
+  /** 命中的技能 / 岗位关键词（与 skills 区分展示） */
+  matchedSkills?: string[] | null;
+  /** 命中关键词个数（仅 > 0 入选） */
+  matchCount?: number | null;
+}
+
+/** GET /api/resume/talent/recommend 返回 */
+export interface TalentRecommendResult {
+  jobId: number;
+  jobTitle?: string | null;
+  /** 从职位标题 / 类别 / 岗位画像技能提取的岗位关键词 */
+  keywords?: string[] | null;
+  items?: TalentRecommendItem[] | null;
+}
+
+export interface TalentRecommendQuery {
+  jobId: number;
+  /** 返回条数（默认 10，最大 30） */
+  limit?: number;
+}
+
+/** 按在招职位推荐公开简历（规则版匹配，默认 10 条） */
+export function recommendTalent(params: TalentRecommendQuery): Promise<TalentRecommendResult> {
+  return get<TalentRecommendResult>('/resume/talent/recommend', {
+    jobId: params.jobId,
+    limit: params.limit ?? 10,
+  });
+}

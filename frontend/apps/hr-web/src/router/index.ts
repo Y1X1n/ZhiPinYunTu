@@ -18,6 +18,7 @@ import OfferListView from '../views/OfferListView.vue';
 import FairsView from '../views/FairsView.vue';
 import AnalyticsView from '../views/AnalyticsView.vue';
 import TalentSearchView from '../views/TalentSearchView.vue';
+import MembersView from '../views/MembersView.vue';
 
 /** 本端允许的角色：招聘端仅 HR 可登录（ACC-03 三端角色隔离） */
 const EXPECTED_ROLE: UserRole = 'HR';
@@ -31,6 +32,7 @@ const HOME_PATH = '/dashboard';
  * M2 已接入：/messages（沟通）、/interviews（面试管理）、/interviews/:id/report（面试报告）、/offers（Offer 管理）；
  * M3 已接入：/fairs（招聘会）、/analytics（招聘数据）；
  * M4 已接入：/talent（人才搜索）；
+ * M5 已接入：/members（企业成员）；
  * 其余页面保留占位页（展示「页面建设中」+ 页面名 + PRD 需求编号）。
  */
 const routes: RouteRecordRaw[] = [
@@ -50,6 +52,12 @@ const routes: RouteRecordRaw[] = [
         name: 'onboarding',
         component: OnboardingView,
         meta: { title: '企业认证' },
+      },
+      {
+        path: 'members',
+        name: 'members',
+        component: MembersView,
+        meta: { title: '企业成员' },
       },
       {
         path: 'dashboard',
@@ -140,7 +148,7 @@ const routes: RouteRecordRaw[] = [
         path: 'settings',
         name: 'settings',
         component: PlaceholderPage,
-        props: { title: '账号设置', requirement: 'ACC-04 / HR-ENT-05' },
+        props: { title: '账号设置', requirement: 'ACC-04' },
         meta: { title: '账号设置' },
       },
     ],

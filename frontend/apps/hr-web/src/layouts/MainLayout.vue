@@ -12,6 +12,7 @@ interface MenuItem {
 const menuItems: MenuItem[] = [
   { path: '/dashboard', title: '工作台' },
   { path: '/onboarding', title: '企业认证' },
+  { path: '/members', title: '企业成员' },
   { path: '/company', title: '企业主页' },
   { path: '/jobs', title: '职位管理' },
   { path: '/candidates', title: '候选人' },

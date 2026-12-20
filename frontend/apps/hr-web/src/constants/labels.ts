@@ -4,6 +4,7 @@ import type { ApplicationStatus, MatchDimensions, MatchStatus } from '../api/app
 import type { InviteStatus, Suggestion } from '../api/interview';
 import type { OfferStatus } from '../api/offer';
 import type { FairStatus, FairType, ParticipationStatus } from '../api/fair';
+import type { CompanyMemberRole } from '../api/member';
 
 /** Element Plus el-tag 的 type 取值 */
 export type TagType = 'primary' | 'success' | 'info' | 'warning' | 'danger';
@@ -355,4 +356,32 @@ export function participationStatusLabel(value?: string | null): string {
 /** 参展报名状态标签类型（未知值回退 info） */
 export function participationStatusTag(value?: string | null): TagType {
   return PARTICIPATION_STATUS_TAG[value as ParticipationStatus] ?? 'info';
+}
+
+/* ------------------------------ 企业成员（M5） ------------------------------ */
+
+export const MEMBER_ROLE_LABEL: Record<CompanyMemberRole, string> = {
+  OWNER: '主账号',
+  MEMBER: '成员',
+};
+
+export const MEMBER_ROLE_TAG: Record<CompanyMemberRole, TagType> = {
+  OWNER: 'warning',
+  MEMBER: 'info',
+};
+
+/** 企业成员角色中文展示（OWNER 主账号 / MEMBER 成员；未知值原样返回） */
+export function memberRoleLabel(value?: string | null): string {
+  if (!value) {
+    return '-';
+  }
+  return MEMBER_ROLE_LABEL[value as CompanyMemberRole] ?? value;
+}
+
+/** 企业成员角色标签类型（未知值回退 info） */
+export function memberRoleTag(value?: string | null): TagType {
+  if (!value) {
+    return 'info';
+  }
+  return MEMBER_ROLE_TAG[value as CompanyMemberRole] ?? 'info';
 }
