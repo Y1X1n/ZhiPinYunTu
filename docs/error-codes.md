@@ -48,6 +48,16 @@
 | 40048 | OFFER_EXPIRED | Offer 已过期 | JS-OFF-02 | 启用（M2） |
 | 40049 | CONVERSATION_NOT_FOUND | 会话不存在 | application-service | 启用（M2） |
 | 40050 | REPORT_NOT_READY | 面试评估报告生成中，请稍后重试 | HR-INT-03 | 启用（M2） |
+| 21001 | USER_NOT_FOUND | 用户不存在 | user-service 管理端 | 启用（M3） |
+| 40060 | REPORT_NOT_FOUND | 举报记录不存在 | job-service | 启用（M3） |
+| 40061 | REPORT_STATE_INVALID | 该举报已处理 | job-service | 启用（M3） |
+| 42001 | FAIR_NOT_FOUND | 招聘会不存在 | fair-service | 启用（M3） |
+| 42002 | FAIR_STATE_INVALID | 当前招聘会状态不可执行该操作 | fair-service | 启用（M3） |
+| 42003 | FAIR_PARTICIPATION_REQUIRED | 请先报名参展并通过审核 | fair-service | 启用（M3） |
+| 42004 | FAIR_PARTICIPATION_EXISTS | 已报名该招聘会 | fair-service | 启用（M3） |
+| 42005 | FAIR_PARTICIPATION_STATE_INVALID | 当前参展报名状态不可执行该操作 | fair-service | 启用（M3） |
+| 42006 | FAIR_JOB_INVALID | 该职位不存在或不属于本企业 | fair-service | 启用（M3） |
+| 42007 | FAIR_JOB_NOT_PUBLISHED | 仅可关联招聘中的职位 | fair-service | 启用（M3） |
 | 60002 | RATE_LIMITED | 请求过于频繁，请稍后再试 | 网关限流 | 启用 |
 | 60003 | SERVICE_UNAVAILABLE | 服务暂不可用 | 熔断/降级 | 启用 |
 | 60999 | INTERNAL_ERROR | 系统繁忙，请稍后再试 | 未知异常兜底 | 启用 |

@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v0.8 |
+| 文档版本 | v0.9 |
 | 更新日期 | 2026-12-20 |
 | 文档状态 | 待评审 |
 | 产品名称 | 智聘云图 · AI 驱动的智能招聘平台 |
@@ -21,6 +21,7 @@
 | v0.6 | 2026-12-20 | 后端技术栈锁定为 Spring Cloud 微服务（D18）：JDK17 + Spring Boot 3.5.x + Spring Cloud 2025.0.x + Spring Cloud Gateway + Spring Cloud Alibaba 2025.0.0.0（Nacos）；新增《开发规范与约束》docs/DEV_STANDARDS.md |
 | v0.7 | 2026-12-20 | M1 启动：7.5 补齐 AI-PRS-02（简历诊断）、AI-JOB-01（职位描述与画像生成）；记录 D19（DeepSeek 无 embedding 接口 → M1 推荐用 ES+意向规则，向量召回延期）；新增 docs/M1_CONTRACTS.md 接口契约 |
 | v0.8 | 2026-12-20 | M2 启动：记录 D20（DeepSeek 官方 API 无音频端点，ASR 适配层按配置预留、失败降级文字作答，TTS 延后）；新增 docs/M2_CONTRACTS.md（沟通/面试邀约/AI 面试/评分报告/Offer/入职结案） |
+| v0.9 | 2026-12-20 | M3 启动：新增 docs/M3_CONTRACTS.md（招聘会三端、数据看板与 AI 招聘分析、求职助手智能问答、职位举报与管理端处置、管理端用户管理）；8.2 补充 H5 我的 Offer/沟通聊天/招聘会页面 |
 
 **阅读约定**
 
@@ -828,6 +829,10 @@ stateDiagram-v2
 | 面试邀约 | `/h5/interviews` | 邀约列表、确认/拒绝 | P0 |
 | AI 面试房间 | `/h5/interviews/:id/session` | 逐题作答（文本/语音）与追问对话 | P0 |
 | Offer 详情 | `/h5/offers/:id` | Offer 信息与接受/拒绝 | P0 |
+| 我的 Offer 列表 | `/h5/offers` | 本人 Offer 列表与入口（M2 补充） | P1 |
+| 沟通聊天 | `/h5/chat/:conversationId` | 与 HR 的站内会话（M2 补充） | P1 |
+| 招聘会列表 | `/h5/fairs` | 招聘会浏览（M3 补充） | P1 |
+| 招聘会详情 | `/h5/fairs/:id` | 参展企业与关联职位（M3 补充） | P1 |
 | 求职助手 | `/h5/assistant` | 智能问答对话 | P1 |
 | 消息中心 | `/h5/messages` | 站内消息列表 | P0 |
 | 我的 | `/h5/me` | 个人资料、设置、注销 | P0 |
