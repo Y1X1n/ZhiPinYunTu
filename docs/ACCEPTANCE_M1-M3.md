@@ -3,7 +3,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 验收日期 | 2026-12-21 |
-| 验收范围 | PRD v1.0 的 M0（骨架）→ M1（正向闭环）→ M2（回程闭环）→ M3（运营增强） |
+| 验收范围 | PRD v1.0–v1.5 的 M0（骨架）→ M6（收尾加固） |
 | 依据 | [PRD.md](../PRD.md)、[M1_CONTRACTS.md](../M1_CONTRACTS.md)、[M2_CONTRACTS.md](../M2_CONTRACTS.md)、[M3_CONTRACTS.md](../M3_CONTRACTS.md) |
 | 环境 | Windows 11 · JDK17 · Maven 3.9.9 · Node 24 + pnpm 12 · Python 3.13 · Docker Desktop（10 中间件容器）· DeepSeek API（真实调用） |
 
@@ -90,17 +90,26 @@
 - 新增截图：`hr_members.png`、`hr_talent_recommend.png`。
 - 相关提交：`bd852e1`（M5 契约）、`55fdd23`（hr-web 成员页+推荐）、`a1502de`（company/user/job 成员后端）、`156d4ca`（resume 推荐接口）。
 
-## 4. 明确未完成 / 延期项（如实记录）
+## 3.3 M6 收尾加固验收（2026-12-21 追加）
+
+**M6 交付**：面试邀约撤回（HR-INT-02 撤回：PENDING/CONFIRMED→WITHDRAWN、投递退回 CHATTING + timeline、通知候选人、hr-web 撤回按钮）；企业冻结/解冻（ADM-USR-04：V4 frozen 字段、冻结/解冻接口+通知、公开主页隐身 30003、job submit 拦截 30013、admin-web 列表/详情冻结操作与已冻结标签）；职位到期自动过期（HR-JOB-06：`@Scheduled` 每 30 分钟 + ADMIN `POST /api/job/admin/jobs/expire-scan`、置 EXPIRED、ES/Redis 清理）。
+
+- 后端单测合计约 **891**（application 187、company 94、job 167、resume 139、其余同前）。
+- **M6 E2E：18 / 18 通过**（`scripts/e2e/e2e_m6.py`，经网关）：新建职位发布→投递→匹配 69 分→邀约 PENDING→撤回 WITHDRAWN→投递退回 CHATTING+timeline→再撤 40041；冻结→公开主页 30003 / mine frozen / 冻结企业 submit 30013→解冻恢复；deadline 置昨日→expire-scan 过期→详情 40002 / 搜索消失 / manage EXPIRED / HR 调 expire-scan 20003。
+- **M6 UI 检查：2 / 2 通过**（`scripts/e2e/ui_check_m6.mjs`）：hr 候选人详情显示「撤回邀约」按钮（PENDING 邀约）；admin 企业认证审核「已通过」Tab 行内显示冻结操作。
+- 新增截图：`hr_candidate_withdraw.png`、`admin_company_audits_freeze.png`。
+- 相关提交：`fb2858b`（M6 契约）、`948656c`（M6-A 撤回）、`61d10c8`（M6-B 冻结+过期）。
+
+## 4. 明确未完成 / 延期项（如实记录，M0–M6 后更新）
 
 | 项 | 状态 | 原因/说明 |
 | --- | --- | --- |
-| 通知邮件 / 短信通道（NTF-03/04） | 未实现 | D6：待供应商账号与签名模版报备，站内信为 P0 主通道 |
-| Milvus 向量召回（AI-MTC-01、AI-MTC-03 向量部分） | 延期 | D19：DeepSeek 无 embedding 接口；M1 用 ES+简历意向规则替代，Milvus 容器已就绪 |
-| Neo4j 技能图谱（AI-KG-01/02） | ✅ 已在 M4 实现 | 接口已真实写入/召回；与职位匹配/推荐的业务联动未接入（独立能力） |
-| 语音 TTS 播报（AI-VOC-02） | 未实现（P1） | D20：DeepSeek 官方无音频端点，ASR 适配已预留可配置，TTS 保持 501 |
-| HR 企业成员 / 推荐候选人 | 未实现 | P1；人才搜索、简历可见性、收藏职位、多份简历 UI 已在 M4 完成 |
-| 管理端：角色权限配置界面、系统配置/公告/风控规则配置 | 未实现 | 操作日志与中枢任务观测已在 M4 完成；RBAC 当前为角色硬校验；招聘分析预测（AI-ANL-02）为 P2 |
-| 第三方渠道分发（CHN-*） | 未实现 | D15 二期 |
+| 通知邮件 / 短信通道（NTF-03/04/05、ACC-06 短信验证码） | 未实现 | D6：待供应商账号与签名/模板报备；站内信（P0）已覆盖全部关键事件 |
+| Milvus 向量召回（AI-MTC-01、AI-MTC-03 向量部分） | 延期 | D19：DeepSeek 无 embedding 接口；ES + 简历意向/技能规则版（职位推荐、人才搜索、按职位推荐候选人）已上线；Milvus 容器已就绪 |
+| 语音 TTS 播报（AI-VOC-02 / JS-INT-04） | 未实现（P1） | D20：DeepSeek 官方 API 无音频端点；ASR 适配按 env 可配置，未配置/失败按 50002 降级文字作答（已实测） |
+| 管理端：细粒度角色权限配置界面、数据字典、系统配置/公告、风控规则配置、警告类分级处置 | 未实现 | 当前管理端按 ADMIN 角色硬校验；操作日志、中枢任务观测、企业冻结/解冻、举报处置已完成 |
+| 第三方渠道分发（CHN-*） | 未实现 | D15 二期再做（P2） |
+| AI 预测类分析（AI-ANL-02）、通知偏好、报表导出等 P2 项 | 未实现 | P2 远期 |
 
 ---
 
