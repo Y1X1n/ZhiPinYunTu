@@ -29,6 +29,10 @@ zpy:
     expire-hours: ${JWT_EXPIRE_HOURS:168}
   # AI 服务地址（简历诊断 / 附件解析；M1_CONTRACTS §0 / §5）
   ai-service-url: ${AI_SERVICE_URL:http://127.0.0.1:8200}
+  # 职位服务地址（推荐候选人取职位快照；M5_CONTRACTS §2）
+  job-service-url: ${ZPY_JOB_SERVICE_URL:http://127.0.0.1:8103}
+  # 服务间内部接口 Token（X-Internal-Token；M5_CONTRACTS §2）
+  internal-token: ${INTERNAL_TOKEN:zpy-internal-dev-token}
   # 对象存储（S3 兼容 RustFS；M1_CONTRACTS §0 / §1.2）
   s3:
     endpoint: ${S3_ENDPOINT:http://127.0.0.1:9000}

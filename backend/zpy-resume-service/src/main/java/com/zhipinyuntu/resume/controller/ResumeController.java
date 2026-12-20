@@ -7,11 +7,13 @@ import com.zhipinyuntu.common.result.Result;
 import com.zhipinyuntu.resume.dto.AttachmentParseResponse;
 import com.zhipinyuntu.resume.dto.ResumeRequest;
 import com.zhipinyuntu.resume.dto.ResumeResponse;
+import com.zhipinyuntu.resume.dto.TalentRecommendResponse;
 import com.zhipinyuntu.resume.dto.TalentSummary;
 import com.zhipinyuntu.resume.dto.VisibilityRequest;
 import com.zhipinyuntu.resume.dto.VisibilityResponse;
 import com.zhipinyuntu.resume.service.ResumeAttachmentService;
 import com.zhipinyuntu.resume.service.ResumeService;
+import com.zhipinyuntu.resume.service.TalentRecommendService;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -40,10 +42,13 @@ public class ResumeController {
 
     private final ResumeService resumeService;
     private final ResumeAttachmentService attachmentService;
+    private final TalentRecommendService talentRecommendService;
 
-    public ResumeController(ResumeService resumeService, ResumeAttachmentService attachmentService) {
+    public ResumeController(ResumeService resumeService, ResumeAttachmentService attachmentService,
+                            TalentRecommendService talentRecommendService) {
         this.resumeService = resumeService;
         this.attachmentService = attachmentService;
+        this.talentRecommendService = talentRecommendService;
     }
 
     /**
@@ -109,6 +114,18 @@ public class ResumeController {
             @RequestParam(value = "pageSize", defaultValue = "10") int pageSize) {
         AuthUser user = UserContext.require();
         return Result.ok(resumeService.talentSearch(user.role(), keyword, city, category, page, pageSize));
+    }
+
+    /**
+     * 推荐候选人（M5_CONTRACTS §2，HR-CAND-07 规则版）：仅 HR 角色（否则 20003）；jobId 缺失 / 非数字 10002；
+     * 职位不存在 / 取快照失败 40010；非 PUBLISHED 职位 40002；从 OPEN_TO_RECOMMEND 简历中按关键词命中推荐。
+     */
+    @GetMapping("/talent/recommend")
+    public Result<TalentRecommendResponse> talentRecommend(
+            @RequestParam(value = "jobId", required = false) String jobId,
+            @RequestParam(value = "limit", defaultValue = "10") int limit) {
+        AuthUser user = UserContext.require();
+        return Result.ok(talentRecommendService.recommend(user.role(), jobId, limit));
     }
 
     /**

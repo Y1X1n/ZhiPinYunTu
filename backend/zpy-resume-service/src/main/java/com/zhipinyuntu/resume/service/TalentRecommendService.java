@@ -1,0 +1,301 @@
+package com.zhipinyuntu.resume.service;
+
+import com.zhipinyuntu.common.error.BizException;
+import com.zhipinyuntu.common.error.CommonErrorCode;
+import com.zhipinyuntu.resume.client.JobClient;
+import com.zhipinyuntu.resume.client.JobSnapshot;
+import com.zhipinyuntu.resume.domain.Experience;
+import com.zhipinyuntu.resume.domain.Project;
+import com.zhipinyuntu.resume.domain.ResumeDocument;
+import com.zhipinyuntu.resume.domain.ResumeVisibility;
+import com.zhipinyuntu.resume.dto.TalentRecommendResponse;
+import com.zhipinyuntu.resume.dto.TalentSummary;
+import com.zhipinyuntu.resume.error.ResumeErrorCode;
+import com.zhipinyuntu.resume.repository.ResumeRepository;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * 推荐候选人（M5_CONTRACTS §2，HR-CAND-07 规则版 / PRD D19）。
+ *
+ * <ul>
+ *   <li>仅 HR 可调用（其他角色一律 20003）；{@code jobId} 缺失 / 非数字 → 10002；</li>
+ *   <li>调 job-service 内部接口取职位快照（{@link JobClient}，X-Internal-Token，超时 5s）：
+ *       不存在 / 调用失败 → 40010，{@code status != PUBLISHED} → 40002；</li>
+ *   <li>关键词提取见 {@link JobKeywordExtractor}（profile.skills + title + category）；</li>
+ *   <li>仅遍历 {@code visibility=OPEN_TO_RECOMMEND} 的简历（复用 M4 查询逻辑），在其 skills /
+ *       selfEvaluation / 经历 description / 项目 description 中忽略大小写包含匹配关键词；</li>
+ *   <li>{@code matchCount} 为命中的关键词个数（去重）；仅 {@code matchCount > 0} 入选；
+ *       按 {@code matchCount DESC, updatedAt DESC}（并列时 resumeId 升序）取 {@code limit} 条
+ *       （默认 10，钳制到 [1, 30]）；</li>
+ *   <li>响应仅脱敏摘要（姓名同人才搜索脱敏），不返回手机 / 邮箱 / 自我评价 / 完整经历描述。</li>
+ * </ul>
+ *
+ * @author zhipinyuntu
+ */
+@Service
+public class TalentRecommendService {
+
+    /** 默认返回条数。 */
+    public static final int DEFAULT_LIMIT = 10;
+    /** 最大返回条数（越界钳制到该值）。 */
+    public static final int MAX_LIMIT = 30;
+    /** matchedSkills 上限。 */
+    static final int MAX_MATCHED_SKILLS = 10;
+
+    private static final String JOB_STATUS_PUBLISHED = "PUBLISHED";
+
+    /**
+     * 推荐排序：{@code matchCount} 降序，其次 {@code updatedAt} 降序（按真实时间比较，缺失视为最旧），
+     * resumeId 升序保证稳定。
+     */
+    private static final Comparator<Scored> RECOMMEND_ORDER = (a, b) -> {
+        int cmp = Integer.compare(b.matchCount(), a.matchCount());
+        if (cmp != 0) {
+            return cmp;
+        }
+        cmp = ResumeService.compareUpdatedAt(
+                b.document().getUpdatedAt(), a.document().getUpdatedAt());
+        if (cmp != 0) {
+            return cmp;
+        }
+        String idA = a.document().getId() == null ? "" : a.document().getId();
+        String idB = b.document().getId() == null ? "" : b.document().getId();
+        return idA.compareTo(idB);
+    };
+
+    private final ResumeRepository resumeRepository;
+    private final JobClient jobClient;
+
+    public TalentRecommendService(ResumeRepository resumeRepository, JobClient jobClient) {
+        this.resumeRepository = resumeRepository;
+        this.jobClient = jobClient;
+    }
+
+    /**
+     * 推荐候选人（规则版）。
+     *
+     * @param role       当前登录角色（仅 HR 可用，否则 20003）
+     * @param jobIdParam 职位 id 原始入参（缺失 / 非数字 → 10002）
+     * @param limitParam 返回条数（越界钳制到 [1, 30]）
+     * @return 推荐响应（jobId / jobTitle / keywords / items）
+     */
+    public TalentRecommendResponse recommend(String role, String jobIdParam, int limitParam) {
+        if (!ResumeService.ROLE_HR.equals(role)) {
+            throw new BizException(CommonErrorCode.FORBIDDEN);
+        }
+        long requestedJobId = parseJobId(jobIdParam);
+        int limit = clampLimit(limitParam);
+
+        JobSnapshot job = jobClient.getJob(requestedJobId);
+        if (job == null) {
+            throw new BizException(ResumeErrorCode.JOB_NOT_FOUND);
+        }
+        if (!JOB_STATUS_PUBLISHED.equals(job.status())) {
+            throw new BizException(ResumeErrorCode.JOB_OFFLINE);
+        }
+
+        List<String> keywords = JobKeywordExtractor.extract(job.profile(), job.title(), job.category());
+
+        List<Scored> scored = new ArrayList<>();
+        List<ResumeDocument> docs = resumeRepository.findOpenToRecommend();
+        if (docs != null) {
+            for (ResumeDocument doc : docs) {
+                if (doc == null || !ResumeVisibility.OPEN_TO_RECOMMEND.name().equals(doc.getVisibility())) {
+                    continue;
+                }
+                Scored candidate = score(doc, keywords);
+                if (candidate.matchCount() > 0) {
+                    scored.add(candidate);
+                }
+            }
+        }
+        scored.sort(RECOMMEND_ORDER);
+
+        List<TalentRecommendResponse.Item> items = new ArrayList<>();
+        for (Scored candidate : scored) {
+            if (items.size() >= limit) {
+                break;
+            }
+            items.add(toItem(candidate));
+        }
+        long jobId = job.id() != null ? job.id() : requestedJobId;
+        return new TalentRecommendResponse(jobId, job.title(), keywords, List.copyOf(items));
+    }
+
+    /**
+     * {@code jobId} 解析：缺失 / 空白 / 非整数 → 10002。
+     */
+    private static long parseJobId(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "jobId 不能为空");
+        }
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException ex) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "jobId 必须为数字");
+        }
+    }
+
+    /**
+     * limit 钳制：小于 1 视为 1，大于 30 截为 30。
+     */
+    static int clampLimit(int limit) {
+        if (limit < 1) {
+            return 1;
+        }
+        return Math.min(limit, MAX_LIMIT);
+    }
+
+    // ---- 打分 ----
+
+    /**
+     * 对单份简历打分：命中关键词数（去重）与命中技能 / 关键词列表。
+     */
+    private static Scored score(ResumeDocument doc, List<String> keywords) {
+        if (keywords == null || keywords.isEmpty()) {
+            return new Scored(doc, 0, List.of());
+        }
+        List<String> skills = nonBlankSkills(doc.getSkills());
+        List<String> lowerSkills = new ArrayList<>(skills.size());
+        for (String skill : skills) {
+            lowerSkills.add(skill.toLowerCase(Locale.ROOT));
+        }
+        List<String> matchedKeywords = new ArrayList<>();
+        for (String keyword : keywords) {
+            String lowerKeyword = keyword.toLowerCase(Locale.ROOT);
+            if (matchesResume(doc, lowerSkills, lowerKeyword)) {
+                matchedKeywords.add(keyword);
+            }
+        }
+        int matchCount = matchedKeywords.size();
+        if (matchCount == 0) {
+            return new Scored(doc, 0, List.of());
+        }
+        return new Scored(doc, matchCount, buildMatchedSkills(skills, matchedKeywords));
+    }
+
+    /**
+     * 关键词是否在简历中命中：skills（忽略大小写包含）、selfEvaluation、各经历 description、
+     * 各项目 description（均忽略大小写包含）。
+     */
+    private static boolean matchesResume(ResumeDocument doc, List<String> lowerSkills, String lowerKeyword) {
+        for (String lowerSkill : lowerSkills) {
+            if (lowerSkill.contains(lowerKeyword)) {
+                return true;
+            }
+        }
+        if (containsIgnoreCase(doc.getSelfEvaluation(), lowerKeyword)) {
+            return true;
+        }
+        if (doc.getExperiences() != null) {
+            for (Experience experience : doc.getExperiences()) {
+                if (experience != null && containsIgnoreCase(experience.getDescription(), lowerKeyword)) {
+                    return true;
+                }
+            }
+        }
+        if (doc.getProjects() != null) {
+            for (Project project : doc.getProjects()) {
+                if (project != null && containsIgnoreCase(project.getDescription(), lowerKeyword)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 命中技能 / 关键词：优先取简历 skills 原文中命中的技能（保序、忽略大小写去重），
+     * 不足 {@value #MAX_MATCHED_SKILLS} 时用未被技能覆盖的命中关键词补齐；最多 10 个。
+     */
+    private static List<String> buildMatchedSkills(List<String> skills, List<String> matchedKeywords) {
+        Map<String, String> collected = new LinkedHashMap<>();
+        for (String skill : skills) {
+            if (collected.size() >= MAX_MATCHED_SKILLS) {
+                break;
+            }
+            String lowerSkill = skill.toLowerCase(Locale.ROOT);
+            if (containsAnyKeyword(lowerSkill, matchedKeywords)) {
+                collected.putIfAbsent(lowerSkill, skill);
+            }
+        }
+        for (String keyword : matchedKeywords) {
+            if (collected.size() >= MAX_MATCHED_SKILLS) {
+                break;
+            }
+            String key = keyword.toLowerCase(Locale.ROOT);
+            if (!coveredByCollected(key, collected)) {
+                collected.putIfAbsent(key, keyword);
+            }
+        }
+        return List.copyOf(collected.values());
+    }
+
+    private static boolean containsAnyKeyword(String lowerSkill, List<String> matchedKeywords) {
+        for (String keyword : matchedKeywords) {
+            if (lowerSkill.contains(keyword.toLowerCase(Locale.ROOT))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 关键词是否已被已收集的技能 / 关键词覆盖（双向包含，避免 "Spring" 与 "Spring Boot" 重复）。
+     */
+    private static boolean coveredByCollected(String lowerKeyword, Map<String, String> collected) {
+        for (String chosen : collected.keySet()) {
+            if (chosen.contains(lowerKeyword) || lowerKeyword.contains(chosen)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsIgnoreCase(String text, String lowerKeyword) {
+        return text != null && text.toLowerCase(Locale.ROOT).contains(lowerKeyword);
+    }
+
+    private static List<String> nonBlankSkills(List<String> rawSkills) {
+        if (rawSkills == null) {
+            return List.of();
+        }
+        List<String> result = new ArrayList<>();
+        for (String skill : rawSkills) {
+            if (skill != null && !skill.isBlank()) {
+                result.add(skill.trim());
+            }
+        }
+        return result;
+    }
+
+    private static TalentRecommendResponse.Item toItem(Scored scored) {
+        TalentSummary summary = ResumeService.toTalentSummary(scored.document());
+        return new TalentRecommendResponse.Item(
+                summary.resumeId(),
+                summary.name(),
+                summary.expectedCity(),
+                summary.expectedCategory(),
+                summary.expectedSalaryMin(),
+                summary.expectedSalaryMax(),
+                summary.workType(),
+                summary.skills(),
+                summary.latestExperience(),
+                summary.updatedAt(),
+                scored.matchedSkills(),
+                scored.matchCount());
+    }
+
+    /**
+     * 打分中间结果。
+     */
+    private record Scored(ResumeDocument document, int matchCount, List<String> matchedSkills) {
+    }
+}

@@ -332,9 +332,9 @@ public class ResumeService {
     }
 
     /**
-     * 文档 → 脱敏摘要（仅输出契约允许的字段）。
+     * 文档 → 脱敏摘要（仅输出契约允许的字段）；包内同时供推荐候选人复用。
      */
-    private static TalentSummary toTalentSummary(ResumeDocument doc) {
+    static TalentSummary toTalentSummary(ResumeDocument doc) {
         Intent intent = doc.getIntent();
         BasicInfo basic = doc.getBasic();
         Experience latest = pickLatestExperience(doc.getExperiences());
@@ -405,9 +405,10 @@ public class ResumeService {
     }
 
     /**
-     * updatedAt 升序比较：可解析为时间点时按真实时刻（跨时区可比），缺失 / 不可解析视为最旧并退化为字符串比较。
+     * updatedAt 升序比较：可解析为时间点时按真实时刻（跨时区可比），缺失 / 不可解析视为最旧并退化为字符串比较；
+     * 包内同时供推荐候选人排序复用。
      */
-    private static int compareUpdatedAt(String a, String b) {
+    static int compareUpdatedAt(String a, String b) {
         Instant ia = parseInstant(a);
         Instant ib = parseInstant(b);
         if (ia != null && ib != null) {

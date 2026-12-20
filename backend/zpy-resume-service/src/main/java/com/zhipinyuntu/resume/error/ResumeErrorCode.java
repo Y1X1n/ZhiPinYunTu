@@ -3,12 +3,19 @@ package com.zhipinyuntu.resume.error;
 import com.zhipinyuntu.common.error.ErrorCode;
 
 /**
- * 简历服务错误码（与 docs/error-codes.md 对齐，M1_CONTRACTS §5）。
+ * 简历服务错误码（与 docs/error-codes.md 对齐，M1_CONTRACTS §5；M5_CONTRACTS §2 透传职位码）。
  *
  * @author zhipinyuntu
  */
 public enum ResumeErrorCode implements ErrorCode {
 
+    /**
+     * 职位不存在（M5_CONTRACTS §2：推荐候选人调 job-service 内部接口失败 / 职位不存在，
+     * 透传 docs/error-codes.md 既有码 40010，不新增错误码）。
+     */
+    JOB_NOT_FOUND(40010, "职位不存在"),
+    /** 职位已下线或已过期（M5_CONTRACTS §2：仅 PUBLISHED 职位可推荐，透传既有码 40002）。 */
+    JOB_OFFLINE(40002, "职位已下线或已过期"),
     /** 简历不存在。 */
     RESUME_NOT_FOUND(41001, "简历不存在"),
     /** 简历诊断失败（AI 服务不可用 / 返回异常）。 */
