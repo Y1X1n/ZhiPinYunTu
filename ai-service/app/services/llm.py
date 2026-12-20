@@ -9,7 +9,8 @@
 - 超时：连接 10s / 读取 60s；有限重试（指数退避，最多 3 次尝试，超时最多重试 1 次）；
 - 结构化输出：优先 ``response_format={"type": "json_object"}``，若上游不支持该参数自动降级为
   提示词约束（并记忆降级状态）；JSON 解析后以 pydantic 模型校验，校验失败带纠错提示重试一次，
-  仍失败则抛 :class:`LLMOutputInvalidError`（不返回半成品）；
+  仍失败则抛 :class:`LLMOutputInvalidError`（不返回半成品）；另提供 :meth:`DeepSeekClient.chat_text`
+  纯文本调用（不强制 JSON），用于结构化输出多次失败后的降级（如 AI-QA-01）；
 - 异常类型：:class:`LLMNotConfiguredError` / :class:`LLMTimeoutError` / :class:`LLMUpstreamError` /
   :class:`LLMOutputInvalidError`（定义于 ``app.core.errors``，由服务层映射为统一错误响应）。
 """
@@ -213,6 +214,42 @@ class DeepSeekClient:
 
         raise LLMOutputInvalidError(f"模型结构化输出校验失败：{_mask_secret(last_error, 200)}")
 
+    async def chat_text(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        model: str | None = None,
+        trace_id: str | None = None,
+        temperature: float = 0.4,
+        max_tokens: int | None = None,
+        requirement: str | None = None,
+        prompt_version: str | None = None,
+    ) -> str:
+        """调用 DeepSeek 对话补全并返回纯文本回复（不强制 ``response_format=json_object``）。
+
+        用于结构化 JSON 输出多次校验失败后的纯文本降级（如 AI-QA-01 求职助手）；超时 / 有限重试 /
+        异常映射 / 脱敏观测日志与 :meth:`chat_json` 完全一致，异常同为 :class:`LLMError` 子类。
+        """
+        client = self._build_client()
+        model_name = model or self.chat_model
+        ctx = {
+            "requirement": requirement or "-",
+            "promptVersion": prompt_version or "-",
+            "traceId": trace_id or "-",
+            "model": model_name,
+        }
+        content, _usage = await self._request_with_retries(
+            client,
+            model_name=model_name,
+            messages=[dict(item) for item in messages],
+            temperature=temperature,
+            max_tokens=max_tokens,
+            ctx=ctx,
+            stage=1,
+            json_mode=False,
+        )
+        return content or ""
+
     # ------------------------------------------------------------------
     # 网络调用与重试
     # ------------------------------------------------------------------
@@ -226,6 +263,7 @@ class DeepSeekClient:
         max_tokens: int | None,
         ctx: dict[str, str],
         stage: int,
+        json_mode: bool = True,
     ) -> tuple[str, dict[str, Any]]:
         """带有限重试的单次对话补全调用（返回 content 与 usage）；失败时抛出映射后的 LLM 异常。"""
         attempt = 0
@@ -234,7 +272,7 @@ class DeepSeekClient:
 
         while attempt < MAX_API_ATTEMPTS:
             attempt += 1
-            use_json_mode = self._json_mode_supported is not False
+            use_json_mode = json_mode and self._json_mode_supported is not False
             kwargs: dict[str, Any] = {
                 "model": model_name,
                 "messages": messages,

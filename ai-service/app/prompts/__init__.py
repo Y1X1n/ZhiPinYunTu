@@ -11,5 +11,7 @@
 民族、婚育等歧视性维度（NFR-10）。
 
 模块：``job.py``（AI-JOB-01）/ ``compliance.py``（AI-CRC-01）/ ``matching.py``（AI-MTC-02）/
-``resume.py``（AI-PRS-01~02）/ ``interview.py``（AI-INT-01~04，M2，各能力独立 PROMPT_ID 与版本）。
+``resume.py``（AI-PRS-01~02）/ ``interview.py``（AI-INT-01~04，M2，各能力独立 PROMPT_ID 与版本）/
+``qa.py``（AI-QA-01~02 求职助手，M3，含 JSON 校验失败时的纯文本降级消息）/ ``analysis.py``（AI-ANL-01
+招聘分析洞察，M3）。
 """
