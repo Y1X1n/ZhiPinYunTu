@@ -1,0 +1,137 @@
+package com.zhipinyuntu.job.client;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestClient;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+
+/**
+ * ResumeClient 单测（MockRestServiceServer）：resume-service 响应解析（列表 / 分页包装 / 默认简历选择）、
+ * 404 / 非 2xx / 非 0 业务码 / 空列表 / 无 Authorization 一律优雅降级为空（推荐走 LATEST）。
+ */
+class ResumeClientTest {
+
+    private static final String BASE_URL = "http://resume.test";
+    private static final String AUTH = "Bearer seeker-token";
+
+    private MockRestServiceServer server;
+    private ResumeClient client;
+
+    @BeforeEach
+    void setUp() {
+        RestClient.Builder builder = RestClient.builder().baseUrl(BASE_URL);
+        server = MockRestServiceServer.bindTo(builder).build();
+        client = new ResumeClient(builder.build(), new ObjectMapper());
+    }
+
+    @Test
+    void fetchDefaultResumeIntent_listResponse_picksDefaultResumeIntentAndSkills() {
+        server.expect(requestTo(BASE_URL + "/api/resume/resumes/mine"))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, AUTH))
+                .andRespond(withSuccess("""
+                        {"code":0,"message":"ok","data":[
+                          {"_id":"r2","isDefault":false,"intent":{"expectedCity":"北京","expectedCategory":"产品经理"},"skills":["Axure"]},
+                          {"_id":"r1","isDefault":true,"intent":{"expectedCity":"上海","expectedCategory":"Java开发"},"skills":["Java","Spring Boot"]}
+                        ]}
+                        """, MediaType.APPLICATION_JSON));
+
+        var result = client.fetchDefaultResumeIntent(AUTH);
+
+        assertThat(result).isPresent();
+        assertThat(result.get().expectedCity()).isEqualTo("上海");
+        assertThat(result.get().expectedCategory()).isEqualTo("Java开发");
+        assertThat(result.get().skills()).containsExactly("Java", "Spring Boot");
+        server.verify();
+    }
+
+    @Test
+    void fetchDefaultResumeIntent_pageResultResponse_supported() {
+        server.expect(requestTo(BASE_URL + "/api/resume/resumes/mine"))
+                .andRespond(withSuccess("""
+                        {"code":0,"message":"ok","data":{"total":1,"page":1,"pageSize":10,"items":[
+                          {"_id":"r1","isDefault":true,"intent":{"expectedCity":"深圳","expectedCategory":"前端开发"},"skills":["Vue"]}]}}
+                        """, MediaType.APPLICATION_JSON));
+
+        var result = client.fetchDefaultResumeIntent(AUTH);
+
+        assertThat(result).isPresent();
+        assertThat(result.get().expectedCity()).isEqualTo("深圳");
+        assertThat(result.get().skills()).containsExactly("Vue");
+    }
+
+    @Test
+    void fetchDefaultResumeIntent_noDefaultFlag_picksFirstResume() {
+        server.expect(requestTo(BASE_URL + "/api/resume/resumes/mine"))
+                .andRespond(withSuccess("""
+                        {"code":0,"data":[{"_id":"r1","intent":{"expectedCity":"杭州","expectedCategory":"测试"},"skills":[]}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        var result = client.fetchDefaultResumeIntent(AUTH);
+
+        assertThat(result).isPresent();
+        assertThat(result.get().expectedCity()).isEqualTo("杭州");
+        assertThat(result.get().skills()).isEmpty();
+    }
+
+    @Test
+    void fetchDefaultResumeIntent_404_returnsEmpty() {
+        server.expect(requestTo(BASE_URL + "/api/resume/resumes/mine"))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+        assertThat(client.fetchDefaultResumeIntent(AUTH)).isEmpty();
+    }
+
+    @Test
+    void fetchDefaultResumeIntent_500_returnsEmpty() {
+        server.expect(requestTo(BASE_URL + "/api/resume/resumes/mine"))
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+        assertThat(client.fetchDefaultResumeIntent(AUTH)).isEmpty();
+    }
+
+    @Test
+    void fetchDefaultResumeIntent_emptyList_returnsEmpty() {
+        server.expect(requestTo(BASE_URL + "/api/resume/resumes/mine"))
+                .andRespond(withSuccess("{\"code\":0,\"data\":[]}", MediaType.APPLICATION_JSON));
+
+        assertThat(client.fetchDefaultResumeIntent(AUTH)).isEmpty();
+    }
+
+    @Test
+    void fetchDefaultResumeIntent_resumeWithoutIntentOrSkills_returnsEmpty() {
+        server.expect(requestTo(BASE_URL + "/api/resume/resumes/mine"))
+                .andRespond(withSuccess("{\"code\":0,\"data\":[{\"_id\":\"r1\",\"intent\":{},\"skills\":[]}]}",
+                        MediaType.APPLICATION_JSON));
+
+        assertThat(client.fetchDefaultResumeIntent(AUTH)).isEmpty();
+    }
+
+    @Test
+    void fetchDefaultResumeIntent_nonZeroCode_returnsEmpty() {
+        server.expect(requestTo(BASE_URL + "/api/resume/resumes/mine"))
+                .andRespond(withSuccess("{\"code\":20001,\"message\":\"未登录\",\"data\":null}",
+                        MediaType.APPLICATION_JSON));
+
+        assertThat(client.fetchDefaultResumeIntent(AUTH)).isEmpty();
+    }
+
+    @Test
+    void fetchDefaultResumeIntent_missingAuthorization_returnsEmptyWithoutHttpCall() {
+        assertThat(client.fetchDefaultResumeIntent(null)).isEmpty();
+        assertThat(client.fetchDefaultResumeIntent("  ")).isEmpty();
+        server.verify();
+    }
+}

@@ -1,0 +1,334 @@
+package com.zhipinyuntu.job.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zhipinyuntu.common.error.BizException;
+import com.zhipinyuntu.common.mq.EventPublisher;
+import com.zhipinyuntu.common.result.PageResult;
+import com.zhipinyuntu.job.cache.JobCache;
+import com.zhipinyuntu.job.domain.Job;
+import com.zhipinyuntu.job.domain.JobReview;
+import com.zhipinyuntu.job.domain.JobStatus;
+import com.zhipinyuntu.job.dto.JobDetailResponse;
+import com.zhipinyuntu.job.dto.ReviewQueueItem;
+import com.zhipinyuntu.job.repository.JobRepository;
+import com.zhipinyuntu.job.repository.JobReviewRepository;
+import com.zhipinyuntu.job.search.JobSearchService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+/**
+ * JobAuditService 单测：审核队列默认参数 / 关键字转义 / 分页边界、审核通过（REVIEWING→PUBLISHED + ES + 通知）、
+ * 驳回（→REJECTED + 原因 + 通知）、违规下架（PUBLISHED/PAUSED→OFFLINE + 通知）、非法状态 40011、缺失审核记录 40014。
+ */
+@ExtendWith(MockitoExtension.class)
+class JobAuditServiceTest {
+
+    private static final long ADMIN_UID = 1L;
+    private static final long HR_UID = 42L;
+    private static final long JOB_ID = 1001L;
+
+    @Mock
+    private JobRepository jobRepository;
+    @Mock
+    private JobReviewRepository reviewRepository;
+    @Mock
+    private JobSearchService jobSearchService;
+    @Mock
+    private JobCache jobCache;
+    @Mock
+    private EventPublisher eventPublisher;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    private JobAuditService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new JobAuditService(jobRepository, reviewRepository, jobSearchService, jobCache, eventPublisher);
+    }
+
+    private static Job job(JobStatus status, String rejectReason) {
+        OffsetDateTime now = OffsetDateTime.of(2026, 12, 20, 10, 0, 0, 0, OffsetDateTime.now().getOffset());
+        return new Job(JOB_ID, HR_UID, 7L, "某某科技", "Java后端开发工程师", "技术", "上海", "FULL_TIME",
+                15000, 25000, false, "3-5年", "本科", 2, "负责后端开发", null, status, rejectReason, null, null,
+                10, 3, 1, now, now);
+    }
+
+    private JsonNode json(String raw) {
+        try {
+            return objectMapper.readTree(raw);
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private JobReview review() {
+        return new JobReview(500L, JOB_ID, "HIGH", json("[{\"category\":\"歧视性表述\",\"keyword\":\"限男性\",\"reason\":\"性别歧视\"}]"),
+                "存在高风险表述", null, null, null, OffsetDateTime.now());
+    }
+
+    // ------------------------------------------------------------------ listReviews
+
+    @Test
+    void listReviews_defaultsToReviewingPage1PageSize10() {
+        when(jobRepository.countReviewQueue("REVIEWING", null)).thenReturn(0L);
+
+        PageResult<ReviewQueueItem> result = service.listReviews(null, 1, 10, null);
+
+        assertThat(result.total()).isZero();
+        assertThat(result.page()).isEqualTo(1);
+        assertThat(result.pageSize()).isEqualTo(10);
+        assertThat(result.items()).isEmpty();
+        verify(jobRepository).countReviewQueue("REVIEWING", null);
+        verify(jobRepository, never()).listReviewQueue(anyString(), any(), anyInt(), anyLong());
+    }
+
+    @Test
+    void listReviews_blankStatusFallsBackToReviewingAndClampsPaging() {
+        ReviewQueueItem item = new ReviewQueueItem(JOB_ID, "Java后端开发工程师", "某某科技", "上海", "技术",
+                15000, 25000, OffsetDateTime.now(), "HIGH", json("[]"));
+        when(jobRepository.countReviewQueue("REVIEWING", null)).thenReturn(1L);
+        when(jobRepository.listReviewQueue("REVIEWING", null, 100, 0L)).thenReturn(List.of(item));
+
+        PageResult<ReviewQueueItem> result = service.listReviews("  ", 0, 500, null);
+
+        assertThat(result.page()).isEqualTo(1);
+        assertThat(result.pageSize()).isEqualTo(100);
+        assertThat(result.items()).containsExactly(item);
+    }
+
+    @Test
+    void listReviews_keywordEscaped() {
+        when(jobRepository.countReviewQueue("PUBLISHED", "%技术\\_%")).thenReturn(0L);
+
+        PageResult<ReviewQueueItem> result = service.listReviews("published", 2, 5, " 技术_ ");
+
+        assertThat(result.page()).isEqualTo(2);
+        assertThat(result.pageSize()).isEqualTo(5);
+        verify(jobRepository).countReviewQueue("PUBLISHED", "%技术\\_%");
+    }
+
+    @Test
+    void toLikePattern_escapesWildcardsAndBackslash() {
+        assertThat(JobAuditService.toLikePattern("a_b\\c%d")).isEqualTo("%a\\_b\\\\c\\%d%");
+        assertThat(JobAuditService.toLikePattern("  ")).isNull();
+        assertThat(JobAuditService.toLikePattern(null)).isNull();
+    }
+
+    @Test
+    void listReviews_invalidStatus_throws10002() {
+        assertThatThrownBy(() -> service.listReviews("UNKNOWN", 1, 10, null))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
+    }
+
+    // ------------------------------------------------------------------ getAdminJob
+
+    @Test
+    void getAdminJob_notFound_throws40010() {
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.getAdminJob(JOB_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40010));
+    }
+
+    @Test
+    void getAdminJob_returnsJobWithLatestReview() {
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.REVIEWING, null)));
+        when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.of(review()));
+
+        JobDetailResponse result = service.getAdminJob(JOB_ID);
+
+        assertThat(result.status()).isEqualTo("REVIEWING");
+        assertThat(result.review()).isNotNull();
+        assertThat(result.review().riskLevel()).isEqualTo("HIGH");
+        assertThat(result.review().hitItems().get(0).path("keyword").asText()).isEqualTo("限男性");
+    }
+
+    // ------------------------------------------------------------------ approve
+
+    @Test
+    void approve_success_publishesIndexesAndNotifiesHr() {
+        Job reviewing = job(JobStatus.REVIEWING, null);
+        Job published = job(JobStatus.PUBLISHED, null);
+        JobReview review = review();
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(reviewing));
+        when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.of(review));
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(published));
+
+        JobDetailResponse result = service.approve(ADMIN_UID, JOB_ID);
+
+        assertThat(result.status()).isEqualTo("PUBLISHED");
+        assertThat(result.review().decision()).isEqualTo("APPROVE");
+        assertThat(result.review().reviewerId()).isEqualTo(ADMIN_UID);
+        verify(reviewRepository).updateDecision(500L, "APPROVE", null, ADMIN_UID);
+        verify(jobRepository).updateStatus(JOB_ID, "PUBLISHED", null);
+        verify(jobCache).evict(JOB_ID);
+        verify(jobSearchService).index(published);
+        verify(eventPublisher).notifyUser(HR_UID, "JOB_REVIEW", "职位审核通过",
+                "《Java后端开发工程师》已通过审核并上线");
+    }
+
+    @Test
+    void approve_notReviewing_throws40011() {
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PUBLISHED, null)));
+
+        assertThatThrownBy(() -> service.approve(ADMIN_UID, JOB_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40011));
+        verifyNoInteractions(jobSearchService, eventPublisher);
+    }
+
+    @Test
+    void approve_notFound_throws40010() {
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.approve(ADMIN_UID, JOB_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40010));
+    }
+
+    @Test
+    void approve_missingReview_throws40014() {
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.REVIEWING, null)));
+        when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.approve(ADMIN_UID, JOB_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40014));
+        verify(jobRepository, never()).updateStatus(anyLong(), anyString(), any());
+    }
+
+    // ------------------------------------------------------------------ reject
+
+    @Test
+    void reject_blankReason_throws10002() {
+        assertThatThrownBy(() -> service.reject(ADMIN_UID, JOB_ID, "   "))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
+        verifyNoInteractions(jobRepository, eventPublisher);
+    }
+
+    @Test
+    void reject_success_movesToRejectedAndNotifiesHr() {
+        Job reviewing = job(JobStatus.REVIEWING, null);
+        Job rejected = job(JobStatus.REJECTED, "包含歧视性表述");
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(reviewing));
+        when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.of(review()));
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(rejected));
+
+        JobDetailResponse result = service.reject(ADMIN_UID, JOB_ID, "  包含歧视性表述 ");
+
+        assertThat(result.status()).isEqualTo("REJECTED");
+        assertThat(result.rejectReason()).isEqualTo("包含歧视性表述");
+        assertThat(result.review().decision()).isEqualTo("REJECT");
+        assertThat(result.review().reason()).isEqualTo("包含歧视性表述");
+        verify(reviewRepository).updateDecision(500L, "REJECT", "包含歧视性表述", ADMIN_UID);
+        verify(jobRepository).updateStatus(JOB_ID, "REJECTED", "包含歧视性表述");
+        verify(jobCache).evict(JOB_ID);
+        verify(jobSearchService).delete(JOB_ID);
+        verify(eventPublisher).notifyUser(HR_UID, "JOB_REVIEW", "职位审核驳回",
+                "《Java后端开发工程师》被驳回：包含歧视性表述");
+    }
+
+    @Test
+    void reject_notReviewing_throws40011() {
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.REJECTED, "旧原因")));
+
+        assertThatThrownBy(() -> service.reject(ADMIN_UID, JOB_ID, "违规"))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40011));
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    void reject_missingReview_throws40014() {
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.REVIEWING, null)));
+        when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.reject(ADMIN_UID, JOB_ID, "违规"))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40014));
+    }
+
+    // ------------------------------------------------------------------ offline
+
+    @Test
+    void offline_published_movesToOfflineDeletesEsAndNotifiesWithReason() {
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PUBLISHED, null)));
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.OFFLINE, null)));
+        when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.of(review()));
+
+        JobDetailResponse result = service.offline(ADMIN_UID, JOB_ID, " 涉嫌虚假招聘 ");
+
+        assertThat(result.status()).isEqualTo("OFFLINE");
+        verify(jobRepository).updateStatus(JOB_ID, "OFFLINE", null);
+        verify(jobCache).evict(JOB_ID);
+        verify(jobSearchService).delete(JOB_ID);
+        verify(eventPublisher).notifyUser(HR_UID, "JOB_REVIEW", "职位已被平台下架",
+                "《Java后端开发工程师》已被平台下架，原因：涉嫌虚假招聘");
+    }
+
+    @Test
+    void offline_pausedWithoutReason_movesToOfflineAndNotifiesWithoutReason() {
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PAUSED, null)));
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.OFFLINE, null)));
+        when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.empty());
+
+        JobDetailResponse result = service.offline(ADMIN_UID, JOB_ID, null);
+
+        assertThat(result.status()).isEqualTo("OFFLINE");
+        assertThat(result.review()).isNull();
+        verify(eventPublisher).notifyUser(HR_UID, "JOB_REVIEW", "职位已被平台下架",
+                "《Java后端开发工程师》已被平台下架");
+    }
+
+    @Test
+    void offline_draft_throws40011() {
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.DRAFT, null)));
+
+        assertThatThrownBy(() -> service.offline(ADMIN_UID, JOB_ID, "违规"))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40011));
+        verifyNoInteractions(eventPublisher, jobSearchService);
+    }
+
+    @Test
+    void offline_notFound_throws40010() {
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.offline(ADMIN_UID, JOB_ID, null))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40010));
+    }
+
+    @Test
+    void approve_withoutHrUser_skipsNotification() {
+        Job reviewing = new Job(JOB_ID, null, 7L, "某某科技", "Java后端开发工程师", "技术", "上海", "FULL_TIME",
+                15000, 25000, false, "3-5年", "本科", 2, "负责后端开发", null, JobStatus.REVIEWING, null, null,
+                null, 10, 3, 1, OffsetDateTime.now(), OffsetDateTime.now());
+        Job published = new Job(JOB_ID, null, 7L, "某某科技", "Java后端开发工程师", "技术", "上海", "FULL_TIME",
+                15000, 25000, false, "3-5年", "本科", 2, "负责后端开发", null, JobStatus.PUBLISHED, null, null,
+                null, 10, 3, 2, OffsetDateTime.now(), OffsetDateTime.now());
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(reviewing));
+        when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.of(review()));
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(published));
+
+        service.approve(ADMIN_UID, JOB_ID);
+
+        verify(eventPublisher, never()).notifyUser(anyLong(), anyString(), anyString(), anyString());
+        verify(jobSearchService).index(published);
+    }
+}

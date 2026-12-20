@@ -1,0 +1,40 @@
+package com.zhipinyuntu.job.error;
+
+import com.zhipinyuntu.common.error.ErrorCode;
+
+/**
+ * 职位服务错误码（与 docs/error-codes.md 对齐，M1_CONTRACTS §4）。
+ *
+ * @author zhipinyuntu
+ */
+public enum JobErrorCode implements ErrorCode {
+
+    /** 职位不存在。 */
+    JOB_NOT_FOUND(40010, "职位不存在"),
+    /** 当前职位状态不可执行该操作。 */
+    JOB_STATE_INVALID(40011, "当前职位状态不可执行该操作"),
+    /** 请先完成企业入驻与认证（HR 尚无企业资料）。 */
+    JOB_COMPANY_REQUIRED(40012, "请先完成企业入驻与认证"),
+    /** 智能生成失败，请稍后重试（AI-JOB-01 调用失败 / 返回结构不完整）。 */
+    AI_GENERATE_FAILED(40013, "智能生成失败，请稍后重试"),
+    /** 审核任务不存在（职位无对应的风控审核记录）。 */
+    JOB_REVIEW_NOT_FOUND(40014, "审核任务不存在");
+
+    private final int code;
+    private final String message;
+
+    JobErrorCode(int code, String message) {
+        this.code = code;
+        this.message = message;
+    }
+
+    @Override
+    public int code() {
+        return code;
+    }
+
+    @Override
+    public String message() {
+        return message;
+    }
+}

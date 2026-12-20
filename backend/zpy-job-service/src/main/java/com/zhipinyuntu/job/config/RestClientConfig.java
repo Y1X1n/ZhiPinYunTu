@@ -1,0 +1,62 @@
+package com.zhipinyuntu.job.config;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.web.client.RestClient;
+
+/**
+ * 服务间 HTTP 客户端配置（M1_CONTRACTS §0 / §4）。
+ *
+ * <p>下游地址全部来自配置的环境变量（禁止硬编码进业务代码）；每个客户端显式设置连接 / 读取超时：</p>
+ * <ul>
+ *   <li>{@code aiGenerateRestClient}：AI 职位生成（LLM 耗时较长，读取 100s）；</li>
+ *   <li>{@code aiComplianceRestClient}：AI 内容合规检查（读取 60s）；</li>
+ *   <li>{@code companyRestClient}：company-service（连接 2s / 读取 5s）；</li>
+ *   <li>{@code resumeRestClient}：resume-service（连接 1s / 读取 3s，用于推荐降级）；</li>
+ *   <li>{@code esRestClient}：Elasticsearch（连接 1s / 读取 5s，失败回退 PG）。</li>
+ * </ul>
+ *
+ * @author zhipinyuntu
+ */
+@Configuration
+public class RestClientConfig {
+
+    @Bean
+    public RestClient aiGenerateRestClient(RestClient.Builder builder,
+                                           @Value("${zpy.ai-service-url:http://127.0.0.1:8200}") String baseUrl) {
+        return builder.baseUrl(baseUrl).requestFactory(requestFactory(3_000, 100_000)).build();
+    }
+
+    @Bean
+    public RestClient aiComplianceRestClient(RestClient.Builder builder,
+                                             @Value("${zpy.ai-service-url:http://127.0.0.1:8200}") String baseUrl) {
+        return builder.baseUrl(baseUrl).requestFactory(requestFactory(3_000, 60_000)).build();
+    }
+
+    @Bean
+    public RestClient companyRestClient(RestClient.Builder builder,
+                                        @Value("${zpy.company-service-url:http://127.0.0.1:8102}") String baseUrl) {
+        return builder.baseUrl(baseUrl).requestFactory(requestFactory(2_000, 5_000)).build();
+    }
+
+    @Bean
+    public RestClient resumeRestClient(RestClient.Builder builder,
+                                       @Value("${zpy.resume-service-url:http://127.0.0.1:8104}") String baseUrl) {
+        return builder.baseUrl(baseUrl).requestFactory(requestFactory(1_000, 3_000)).build();
+    }
+
+    @Bean
+    public RestClient esRestClient(RestClient.Builder builder,
+                                   @Value("${spring.elasticsearch.uris:http://127.0.0.1:9200}") String baseUrl) {
+        return builder.baseUrl(baseUrl).requestFactory(requestFactory(1_000, 5_000)).build();
+    }
+
+    private static SimpleClientHttpRequestFactory requestFactory(int connectTimeoutMs, int readTimeoutMs) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(connectTimeoutMs);
+        factory.setReadTimeout(readTimeoutMs);
+        return factory;
+    }
+}
