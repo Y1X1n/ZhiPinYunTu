@@ -5,6 +5,9 @@ import type { UserRole } from '@zpy/shared';
 import MainLayout from '../layouts/MainLayout.vue';
 import PlaceholderPage from '../components/PlaceholderPage.vue';
 import LoginView from '../views/LoginView.vue';
+import CompanyAuditListView from '../views/CompanyAuditListView.vue';
+import CompanyAuditDetailView from '../views/CompanyAuditDetailView.vue';
+import ContentReviewView from '../views/ContentReviewView.vue';
 
 /** 本端允许的角色：管理端仅 ADMIN 可登录（ACC-03 三端角色隔离） */
 const EXPECTED_ROLE: UserRole = 'ADMIN';
@@ -14,7 +17,8 @@ const HOME_PATH = '/admin/dashboard';
 
 /**
  * 管理端路由表：与 PRD 8.3 页面清单一一对应（路径不得随意修改，要改先改 PRD）。
- * M0 阶段除登录页外均为占位页，占位页展示「页面建设中」+ 页面名 + PRD 需求编号。
+ * M1 已实现：登录页、企业认证审核（列表 / 详情）、职位内容风控队列；
+ * 其余页面保留 M0 占位页（展示「页面建设中」+ 页面名 + PRD 需求编号）。
  */
 const routes: RouteRecordRaw[] = [
   {
@@ -42,22 +46,19 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'company-audits',
         name: 'admin-company-audits',
-        component: PlaceholderPage,
-        props: { title: '认证审核列表', requirement: 'ADM-AUD-01' },
+        component: CompanyAuditListView,
         meta: { title: '认证审核列表' },
       },
       {
         path: 'company-audits/:id',
         name: 'admin-company-audit-detail',
-        component: PlaceholderPage,
-        props: { title: '认证审核详情', requirement: 'ADM-AUD-02 / ADM-AUD-03 / ADM-AUD-04' },
+        component: CompanyAuditDetailView,
         meta: { title: '认证审核详情' },
       },
       {
         path: 'content-reviews',
         name: 'admin-content-reviews',
-        component: PlaceholderPage,
-        props: { title: '内容风控队列', requirement: 'ADM-CRC-01 / ADM-CRC-02 / ADM-CRC-04' },
+        component: ContentReviewView,
         meta: { title: '内容风控队列' },
       },
       {
