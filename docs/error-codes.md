@@ -40,6 +40,7 @@
 | 30010 | MEMBER_ALREADY_EXISTS | 该用户已是企业成员 | company-service | 启用（M5） |
 | 30011 | MEMBER_NOT_FOUND | 企业成员不存在 | company-service | 启用（M5） |
 | 30012 | MEMBER_USER_INVALID | 仅招聘端 HR 账号可加入企业 | company-service | 启用（M5） |
+| 30013 | COMPANY_FROZEN | 企业已被冻结，暂不可发布职位 | company-service / job-service | 启用（M6） |
 | 40040 | INVITE_NOT_FOUND | 面试邀约不存在 | application-service | 启用（M2） |
 | 40041 | INVITE_STATE_INVALID | 当前邀约状态不可执行该操作 | application-service | 启用（M2） |
 | 40042 | INVITE_EXPIRED | 面试邀约已过期 | application-service | 启用（M2） |
