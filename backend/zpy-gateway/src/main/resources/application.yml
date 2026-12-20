@@ -6,52 +6,65 @@ spring:
   application:
     name: zpy-gateway
   cloud:
+    nacos:
+      discovery:
+        # 本地默认关闭服务发现；启动 Nacos 后可用环境变量 NACOS_ENABLED=true 开启
+        enabled: "${NACOS_ENABLED:false}"
+        server-addr: "${NACOS_ADDR:127.0.0.1:8848}"
+        namespace: "${NACOS_NAMESPACE:}"
+        group: "${NACOS_GROUP:DEFAULT_GROUP}"
     gateway:
       server:
         webflux:
-          # M0 占位：以下为路由示例，暂未启用（取消注释即可生效）。
+          # 9 条业务路由：/api/<domain>/** → lb://zpy-<domain>-service
           # 说明：
           #   - lb://<service-name> 使用服务发现（Nacos）按注册名负载均衡，禁止硬编码下游 URL；
           #   - 服务注册名与各服务 spring.application.name 一致：zpy-<domain>-service；
-          #   - 完整路由、JWT 校验过滤器、限流（Redis RequestRateLimiter）、CORS 在后续里程碑接入。
-          #
-          # routes:
-          #   - id: zpy-user-service
-          #     uri: lb://zpy-user-service
-          #     predicates:
-          #       - Path=/api/user/**
-          #   - id: zpy-company-service
-          #     uri: lb://zpy-company-service
-          #     predicates:
-          #       - Path=/api/company/**
-          #   - id: zpy-job-service
-          #     uri: lb://zpy-job-service
-          #     predicates:
-          #       - Path=/api/job/**
-          #   - id: zpy-resume-service
-          #     uri: lb://zpy-resume-service
-          #     predicates:
-          #       - Path=/api/resume/**
-          #   - id: zpy-application-service
-          #     uri: lb://zpy-application-service
-          #     predicates:
-          #       - Path=/api/application/**
-          #   - id: zpy-fair-service
-          #     uri: lb://zpy-fair-service
-          #     predicates:
-          #       - Path=/api/fair/**
-          #   - id: zpy-notify-service
-          #     uri: lb://zpy-notify-service
-          #     predicates:
-          #       - Path=/api/notify/**
-          #   - id: zpy-analytics-service
-          #     uri: lb://zpy-analytics-service
-          #     predicates:
-          #       - Path=/api/analytics/**
-          #   - id: zpy-hub-service
-          #     uri: lb://zpy-hub-service
-          #     predicates:
-          #       - Path=/api/hub/**
+          #   - 登录态校验由 JwtGatewayFilter 统一完成（/api/** 需 Bearer Token，注册/登录/健康检查放行）；
+          #   - NACOS_ENABLED=false 时 lb:// 无可用实例（503），需开启 Nacos 后网关转发才生效。
+          routes:
+            - id: zpy-user-service
+              uri: lb://zpy-user-service
+              predicates:
+                - Path=/api/user/**
+            - id: zpy-company-service
+              uri: lb://zpy-company-service
+              predicates:
+                - Path=/api/company/**
+            - id: zpy-job-service
+              uri: lb://zpy-job-service
+              predicates:
+                - Path=/api/job/**
+            - id: zpy-resume-service
+              uri: lb://zpy-resume-service
+              predicates:
+                - Path=/api/resume/**
+            - id: zpy-application-service
+              uri: lb://zpy-application-service
+              predicates:
+                - Path=/api/application/**
+            - id: zpy-fair-service
+              uri: lb://zpy-fair-service
+              predicates:
+                - Path=/api/fair/**
+            - id: zpy-notify-service
+              uri: lb://zpy-notify-service
+              predicates:
+                - Path=/api/notify/**
+            - id: zpy-analytics-service
+              uri: lb://zpy-analytics-service
+              predicates:
+                - Path=/api/analytics/**
+            - id: zpy-hub-service
+              uri: lb://zpy-hub-service
+              predicates:
+                - Path=/api/hub/**
+
+# JWT（ACC-02）：网关只做验签，secret 必须与业务服务一致；生产环境通过环境变量 JWT_SECRET 覆盖默认开发密钥
+zpy:
+  jwt:
+    secret: ${JWT_SECRET:zpy-dev-jwt-secret-change-me-0123456789}
+    expire-hours: ${JWT_EXPIRE_HOURS:168}
 
 management:
   endpoints:

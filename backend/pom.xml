@@ -38,6 +38,8 @@
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <spring-cloud.version>2025.0.3</spring-cloud.version>
         <spring-cloud-alibaba.version>2025.0.0.0</spring-cloud-alibaba.version>
+        <!-- JWT（jjwt 0.12.x：Apache-2.0，纯 Java 无 servlet 依赖，网关与业务服务共用） -->
+        <jjwt.version>0.12.6</jjwt.version>
     </properties>
 
     <dependencyManagement>
@@ -63,6 +65,22 @@
                 <groupId>com.zhipinyuntu</groupId>
                 <artifactId>zpy-common</artifactId>
                 <version>${project.version}</version>
+            </dependency>
+            <!-- JWT 三件套（版本由上方 jjwt.version 统一管理；jjwt-impl / jjwt-jackson 为 runtime） -->
+            <dependency>
+                <groupId>io.jsonwebtoken</groupId>
+                <artifactId>jjwt-api</artifactId>
+                <version>${jjwt.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.jsonwebtoken</groupId>
+                <artifactId>jjwt-impl</artifactId>
+                <version>${jjwt.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.jsonwebtoken</groupId>
+                <artifactId>jjwt-jackson</artifactId>
+                <version>${jjwt.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

@@ -23,6 +23,12 @@ public enum CommonErrorCode implements ErrorCode {
     UNAUTHENTICATED(20001, "未登录或 Token 失效"),
     /** 无权限访问。 */
     FORBIDDEN(20003, "无权限访问"),
+    /** 手机号或密码错误。 */
+    INVALID_CREDENTIALS(20004, "手机号或密码错误"),
+    /** 账号已禁用。 */
+    ACCOUNT_DISABLED(20005, "账号已禁用"),
+    /** 手机号已注册。 */
+    PHONE_ALREADY_REGISTERED(20006, "手机号已注册"),
 
     // ---- 30xxx 企业 / 入驻 / 审核 ----
     /** 企业未认证，不可发布职位（HR-JOB-03）。 */

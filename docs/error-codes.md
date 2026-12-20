@@ -10,6 +10,9 @@
 | 10002 | PARAM_INVALID | 参数格式错误 | 请求参数校验 | 启用 |
 | 20001 | UNAUTHENTICATED | 未登录或 Token 失效 | 所有需登录接口 | 启用 |
 | 20003 | FORBIDDEN | 无权限访问 | 越权/角色不符 | 启用 |
+| 20004 | INVALID_CREDENTIALS | 手机号或密码错误 | ACC-02 登录 / 修改密码时旧密码校验 | 启用 |
+| 20005 | ACCOUNT_DISABLED | 账号已禁用 | ACC-02 登录 / 已登录接口状态校验 | 启用 |
+| 20006 | PHONE_ALREADY_REGISTERED | 手机号已注册 | ACC-01 注册 | 启用 |
 | 30001 | COMPANY_NOT_VERIFIED | 企业未认证，不可发布职位 | HR-JOB-03 | 启用 |
 | 30002 | COMPANY_AUDIT_PENDING | 企业认证审核中，不可重复提交 | HR-ENT-03 | 启用 |
 | 40001 | APPLICATION_DUPLICATED | 您已投递过该职位 | JS-JOB-04 | 启用 |

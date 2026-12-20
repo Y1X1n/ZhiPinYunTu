@@ -13,10 +13,10 @@
     <artifactId>zpy-common</artifactId>
     <packaging>jar</packaging>
     <name>zpy-common</name>
-    <description>公共基础库：统一响应 Result、错误码、BizException、全局异常处理、traceId</description>
+    <description>公共基础库：统一响应 Result、错误码、BizException、全局异常处理、traceId、JWT 认证基础设施</description>
 
     <dependencies>
-        <!-- 仅用于编译（@RestControllerAdvice、OncePerRequestFilter 等）。
+        <!-- 仅用于编译（@RestControllerAdvice、OncePerRequestFilter、HandlerInterceptor 等）。
              optional=true：不向调用方传递任何 web / servlet 依赖，网关（WebFlux）可安全引用本模块。 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -28,6 +28,35 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-autoconfigure</artifactId>
             <optional>true</optional>
+        </dependency>
+
+        <!-- JWT：纯 Java（无 servlet 依赖），供业务服务与 WebFlux 网关共用 JwtService -->
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-impl</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-jackson</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- 仅用 BCrypt 做密码加盐哈希；不引入 spring-security 全家桶（版本由 Boot BOM 管理） -->
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-crypto</artifactId>
+        </dependency>
+
+        <!-- 单测（JUnit 5 + AssertJ），不依赖数据库 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
         </dependency>
     </dependencies>
 </project>
