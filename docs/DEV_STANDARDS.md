@@ -38,9 +38,9 @@
 | 缓存/会话/任务 | Redis | 7 | 架构图 |
 | 文档库 | MongoDB | 7 | 架构图 |
 | 全文检索 | Elasticsearch | 8.15.x | 架构图 |
-| 向量数据库 | Milvus | 2.4.x（+ etcd + MinIO） | D3 |
+| 向量数据库 | Milvus | 2.4.x（+ etcd + S3 对象存储） | D3 |
 | 图数据库 | Neo4j | 5.26 community | D17 |
-| 对象存储 | 对象存储（本地用 MinIO） | MinIO | 架构图 |
+| 对象存储 | S3 兼容对象存储（本地 RustFS 容器替代 MinIO——其官方社区镜像已不可拉取，S3 协议不变，生产可换 MinIO / OSS） | RustFS | 架构图 |
 | 消息队列 | Kafka（KRaft 单节点开发）；RabbitMQ 备选暂不启用 | Kafka 3.8.0 | 架构图 + 流程图 |
 
 ### 1.2 实施建议（未锁定，开工时一并确认）
@@ -67,7 +67,7 @@ ZhiPinYunTu/
 │  ├─ DEV_STANDARDS.md          本文件
 │  └─ error-codes.md            错误码登记表（开工建立，见 §4.2）
 ├─ deploy/
-│  ├─ docker-compose.yml        本地中间件编排（PG/Redis/Mongo/ES/MinIO/Milvus/Neo4j/Kafka/Nacos）
+│  ├─ docker-compose.yml        本地中间件编排（PG/Redis/Mongo/ES/对象存储/Milvus/Neo4j/Kafka/Nacos）
 │  └─ .env.example              端口密码占位（.env 不入库）
 ├─ backend/                     Maven 多模块，groupId: com.zhipinyuntu
 │  ├─ pom.xml                   父 POM（统一版本）
@@ -98,7 +98,7 @@ ZhiPinYunTu/
 
 | 类别 | 端口 |
 | --- | --- |
-| 中间件 | PostgreSQL 5432 · Redis 6379 · MongoDB 27017 · Elasticsearch 9200 · MinIO 9000（控制台 9001）· Milvus 19530（指标 9091）· Neo4j 7474（浏览器）/ 7687（Bolt）· Kafka 9092 · Nacos 8848（控制台）/ 9848 |
+| 中间件 | PostgreSQL 5432 · Redis 6379 · MongoDB 27017 · Elasticsearch 9200 · 对象存储 RustFS 9000（控制台 9001）· Milvus 19530（指标 9091）· Neo4j 7474（浏览器）/ 7687（Bolt）· Kafka 9092 · Nacos 8848（控制台）/ 9848 |
 | 后端 | Gateway 18080 · 用户 8101 · 企业 8102 · 职位 8103 · 简历 8104 · 投递 8105 · 招聘会 8106 · 通知 8107 · 数据 8108 · 中枢 8109 |
 | AI 服务 | 8200 |
 | 前端 dev | 5173（hr-web）· 5174（h5-web）· 5175（admin-web）；`/api` 代理到 18080 |
@@ -255,7 +255,7 @@ ai-service/app/
 | Elasticsearch | 职位/简历全文检索 | 只读搜索副本，可重建 |
 | Milvus | 简历向量、岗位画像向量 | 只读向量索引，可全量重建 |
 | Neo4j | 技能/人才/职位关系图谱（P1） | 可全量重建 |
-| 对象存储（MinIO） | 企业资质、附件简历、头像、封面、面试录音 | 仅业务库存 key，访问用签名 URL |
+| 对象存储（RustFS，S3 兼容） | 企业资质、附件简历、头像、封面、面试录音 | 仅业务库存 key，访问用签名 URL |
 
 ### 6.2 Redis 规范
 
@@ -344,7 +344,7 @@ ai-service/app/
 | Node / pnpm | Node v24.x；pnpm 12.x |
 | Docker | Docker CLI 29.7 + Compose v5.3；**Docker Desktop 需用户手动启动**，不自动拉起 GUI；Docker Hub 直连不通，镜像统一用 compose 的 `*_IMAGE` 变量在本地 `deploy/.env` 覆盖（本机实测 `docker.m.daocloud.io` 可用）；`quay.io`（etcd）可直连 |
 | 进程卫生 | 后台进程（java/uvicorn/dev server）验证完即 kill，不留占用端口；测试不得弹可见窗口 |
-| 中间件 | `deploy/docker-compose.yml`（PostgreSQL、Redis、MongoDB、ES、MinIO、Milvus+etcd、Neo4j、Kafka、Nacos）；端口见 §2.1 |
+| 中间件 | `deploy/docker-compose.yml`（PostgreSQL、Redis、MongoDB、ES、对象存储 RustFS、Milvus+etcd、Neo4j、Kafka、Nacos）；端口见 §2.1 |
 
 ---
 

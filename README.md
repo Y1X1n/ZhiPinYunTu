@@ -13,7 +13,7 @@ AI 驱动的智能招聘平台：招聘端 Web（PC）/ 应聘端 Web（H5）/ �
 
 | 目录 | 内容 |
 | --- | --- |
-| `deploy/` | 中间件 docker compose：PostgreSQL、Redis、MongoDB、Elasticsearch、Milvus（etcd + MinIO）、Neo4j、Kafka、Nacos |
+| `deploy/` | 中间件 docker compose：PostgreSQL、Redis、MongoDB、Elasticsearch、对象存储（RustFS，S3 兼容）、Milvus（etcd + 对象存储）、Neo4j、Kafka、Nacos |
 | `backend/` | Java 微服务（Maven 多模块）：网关 + 8 个业务服务 + 智能调度中枢 |
 | `ai-service/` | Python · FastAPI AI 服务（DeepSeek LLM + ASR/TTS 工具 API） |
 | `frontend/` | pnpm 单仓：hr-web（招聘端 PC）、h5-web（应聘端 H5）、admin-web（管理端 PC）、shared |
@@ -29,7 +29,7 @@ cp .env.example .env    # 按需修改密码；Docker Hub 直连不通时把 *_I
 docker compose up -d
 ```
 
-端口：PostgreSQL 5432 · Redis 6379 · MongoDB 27017 · Elasticsearch 9200 · MinIO 9000（控制台 9001）· Milvus 19530 · Neo4j 7687（浏览器 http://localhost:7474）· Kafka 9092 · Nacos 8848（控制台 http://localhost:8848/nacos）
+端口：PostgreSQL 5432 · Redis 6379 · MongoDB 27017 · Elasticsearch 9200 · 对象存储 RustFS 9000（控制台 9001）· Milvus 19530 · Neo4j 7687（浏览器 http://localhost:7474）· Kafka 9092 · Nacos 8848（控制台 http://localhost:8848/nacos）
 
 ### 2. 后端（JDK17 + Maven 3.9.9）
 
