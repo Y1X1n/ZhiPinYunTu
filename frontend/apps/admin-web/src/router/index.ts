@@ -8,6 +8,11 @@ import LoginView from '../views/LoginView.vue';
 import CompanyAuditListView from '../views/CompanyAuditListView.vue';
 import CompanyAuditDetailView from '../views/CompanyAuditDetailView.vue';
 import ContentReviewView from '../views/ContentReviewView.vue';
+import DashboardView from '../views/DashboardView.vue';
+import FairsView from '../views/FairsView.vue';
+import ReportsView from '../views/ReportsView.vue';
+import UsersView from '../views/UsersView.vue';
+import AnalyticsView from '../views/AnalyticsView.vue';
 
 /** 本端允许的角色：管理端仅 ADMIN 可登录（ACC-03 三端角色隔离） */
 const EXPECTED_ROLE: UserRole = 'ADMIN';
@@ -17,8 +22,9 @@ const HOME_PATH = '/admin/dashboard';
 
 /**
  * 管理端路由表：与 PRD 8.3 页面清单一一对应（路径不得随意修改，要改先改 PRD）。
- * M1 已实现：登录页、企业认证审核（列表 / 详情）、职位内容风控队列；
- * 其余页面保留 M0 占位页（展示「页面建设中」+ 页面名 + PRD 需求编号）。
+ * M1/M2 已实现：登录页、企业认证审核（列表 / 详情）、职位内容风控队列；
+ * M3 已实现：数据总览、招聘会管理、举报处理、用户管理、数据分析；
+ * 其余页面保留 M0 占位页（展示「页面建设中」+ 页面名 + PRD 需求编号，M4 实现）。
  */
 const routes: RouteRecordRaw[] = [
   {
@@ -39,8 +45,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'dashboard',
         name: 'admin-dashboard',
-        component: PlaceholderPage,
-        props: { title: '数据总览', requirement: 'ADM-ANA-01' },
+        component: DashboardView,
         meta: { title: '数据总览' },
       },
       {
@@ -64,15 +69,13 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'reports',
         name: 'admin-reports',
-        component: PlaceholderPage,
-        props: { title: '举报处理', requirement: 'ADM-CRC-03' },
+        component: ReportsView,
         meta: { title: '举报处理' },
       },
       {
         path: 'users',
         name: 'admin-users',
-        component: PlaceholderPage,
-        props: { title: '用户管理', requirement: 'ADM-USR-01 / ADM-USR-04' },
+        component: UsersView,
         meta: { title: '用户管理' },
       },
       {
@@ -85,15 +88,13 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'fairs',
         name: 'admin-fairs',
-        component: PlaceholderPage,
-        props: { title: '招聘会管理', requirement: 'ADM-FAIR-01 / ADM-FAIR-02 / ADM-FAIR-03' },
+        component: FairsView,
         meta: { title: '招聘会管理' },
       },
       {
         path: 'analytics',
         name: 'admin-analytics',
-        component: PlaceholderPage,
-        props: { title: '数据报表', requirement: 'ADM-ANA-01 / ADM-ANA-02 / ADM-ANA-03' },
+        component: AnalyticsView,
         meta: { title: '数据报表' },
       },
       {

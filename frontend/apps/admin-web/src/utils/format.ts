@@ -60,3 +60,21 @@ export function formatWeight(weight: number | null | undefined): string {
   }
   return String(weight);
 }
+
+/** 数值千分位展示（统计指标）；空值/非法值显示 `-` */
+export function formatNumber(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return EMPTY_TEXT;
+  }
+  return value.toLocaleString('zh-CN');
+}
+
+/** 百分比展示（入参为 0-100 的百分数，保留最多 1 位小数）；空值/非法值显示 `-` */
+export function formatPercent(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return EMPTY_TEXT;
+  }
+  const rounded = Math.round(value * 10) / 10;
+  return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}%`;
+}
+

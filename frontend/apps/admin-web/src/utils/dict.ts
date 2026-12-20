@@ -106,3 +106,120 @@ export function reviewDecisionLabel(decision: string | null | undefined): string
       return decision;
   }
 }
+
+/* ========================================================================== */
+/* M3 新增：招聘会 / 参展报名 / 举报 / 用户 / 投递状态（M3_CONTRACTS §1~§4）        */
+/* ========================================================================== */
+
+/** 招聘会状态（M3_CONTRACTS §1）：DRAFT 草稿 / PUBLISHED 已发布 / OFFLINE 已下线 */
+export function fairStatusMeta(status: string | null | undefined): TagMeta {
+  switch (status) {
+    case 'DRAFT':
+      return { label: '草稿', type: 'info' };
+    case 'PUBLISHED':
+      return { label: '已发布', type: 'success' };
+    case 'OFFLINE':
+      return { label: '已下线', type: 'warning' };
+    default:
+      return { label: '未知', type: 'info' };
+  }
+}
+
+/** 招聘会类型（M3_CONTRACTS §1）：CAMPUS 校园 / SOCIAL 社会 */
+export function fairTypeMeta(type: string | null | undefined): TagMeta {
+  switch (type) {
+    case 'CAMPUS':
+      return { label: '校园', type: 'primary' };
+    case 'SOCIAL':
+      return { label: '社会', type: 'warning' };
+    default:
+      return { label: type ? type : '未知', type: 'info' };
+  }
+}
+
+/** 参展报名状态（M3_CONTRACTS §1）：PENDING 待审核 / APPROVED 已通过 / REJECTED 已驳回 */
+export function participationStatusMeta(status: string | null | undefined): TagMeta {
+  switch (status) {
+    case 'PENDING':
+      return { label: '待审核', type: 'warning' };
+    case 'APPROVED':
+      return { label: '已通过', type: 'success' };
+    case 'REJECTED':
+      return { label: '已驳回', type: 'danger' };
+    default:
+      return { label: '未知', type: 'info' };
+  }
+}
+
+/** 举报状态（M3_CONTRACTS §3）：PENDING 待处理 / RESOLVED 已处理 / DISMISSED 已忽略 */
+export function reportStatusMeta(status: string | null | undefined): TagMeta {
+  switch (status) {
+    case 'PENDING':
+      return { label: '待处理', type: 'warning' };
+    case 'RESOLVED':
+      return { label: '已处理', type: 'success' };
+    case 'DISMISSED':
+      return { label: '已忽略', type: 'info' };
+    default:
+      return { label: '未知', type: 'info' };
+  }
+}
+
+/** 用户状态（M3_CONTRACTS §4）：ACTIVE 正常 / DISABLED 已禁用 */
+export function userStatusMeta(status: string | null | undefined): TagMeta {
+  switch (status) {
+    case 'ACTIVE':
+      return { label: '正常', type: 'success' };
+    case 'DISABLED':
+      return { label: '已禁用', type: 'danger' };
+    default:
+      return { label: '未知', type: 'info' };
+  }
+}
+
+/** 用户角色（§9.1）：SEEKER 求职者 / HR 招聘方 / ADMIN 管理员 */
+export function userRoleMeta(role: string | null | undefined): TagMeta {
+  switch (role) {
+    case 'SEEKER':
+      return { label: '求职者', type: 'primary' };
+    case 'HR':
+      return { label: '招聘方', type: 'success' };
+    case 'ADMIN':
+      return { label: '管理员', type: 'danger' };
+    default:
+      return { label: '未知', type: 'info' };
+  }
+}
+
+/** 投递状态（M1_CONTRACTS §6 / M2_CONTRACTS §1，与 hr-web / h5-web 中文映射保持一致） */
+export function applicationStatusMeta(status: string | null | undefined): TagMeta {
+  switch (status) {
+    case 'SUBMITTED':
+      return { label: '已投递', type: 'info' };
+    case 'MATCHING':
+      return { label: '匹配评估中', type: 'warning' };
+    case 'TO_REVIEW':
+      return { label: '待查看', type: 'primary' };
+    case 'CHATTING':
+      return { label: '沟通中', type: 'primary' };
+    case 'INVITED':
+      return { label: '已邀约', type: 'warning' };
+    case 'INTERVIEWING':
+      return { label: '面试中', type: 'warning' };
+    case 'INTERVIEW_DONE':
+      return { label: '面试完成', type: 'success' };
+    case 'OFFER_SENT':
+      return { label: 'Offer已发放', type: 'primary' };
+    case 'ACCEPTED':
+      return { label: '已入职', type: 'success' };
+    case 'DECLINED':
+      return { label: '已拒绝', type: 'danger' };
+    case 'OFFER_EXPIRED':
+      return { label: 'Offer已过期', type: 'info' };
+    case 'REJECTED':
+      return { label: '不合适', type: 'danger' };
+    default:
+      return { label: status ? status : '未知', type: 'info' };
+  }
+}
+

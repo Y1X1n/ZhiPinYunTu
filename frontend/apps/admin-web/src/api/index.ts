@@ -1,6 +1,11 @@
 /**
  * 业务接口层入口：统一转出 `@zpy/shared` 的请求封装、登录态存储与认证 API，
- * 以及管理端 M1 业务接口（`./admin`：企业认证审核、职位内容风控）。
+ * 以及管理端业务接口：
+ * - `./admin`：企业认证审核、职位内容风控（M1/M2）
+ * - `./fair`：招聘会管理、参展报名审核（M3）
+ * - `./report`：职位举报处理（M3）
+ * - `./user`：用户管理（M3）
+ * - `./analytics`：数据总览与 AI 运营分析（M3）
  * 后续业务 API 统一通过 `@zpy/shared` 发起请求（baseURL `/api`）。
  */
 export {
@@ -31,3 +36,7 @@ export type {
   UserRole,
 } from '@zpy/shared';
 export * from './admin';
+export * from './fair';
+export * from './report';
+export * from './user';
+export * from './analytics';
