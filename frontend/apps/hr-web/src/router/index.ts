@@ -11,6 +11,10 @@ import JobListView from '../views/JobListView.vue';
 import JobEditView from '../views/JobEditView.vue';
 import CandidateListView from '../views/CandidateListView.vue';
 import CandidateDetailView from '../views/CandidateDetailView.vue';
+import MessagesView from '../views/MessagesView.vue';
+import InterviewListView from '../views/InterviewListView.vue';
+import InterviewReportView from '../views/InterviewReportView.vue';
+import OfferListView from '../views/OfferListView.vue';
 
 /** 本端允许的角色：招聘端仅 HR 可登录（ACC-03 三端角色隔离） */
 const EXPECTED_ROLE: UserRole = 'HR';
@@ -20,8 +24,9 @@ const HOME_PATH = '/dashboard';
 
 /**
  * 招聘端路由表：与 PRD 8.1 页面清单一一对应（路径不得随意修改，要改先改 PRD）。
- * M1 已接入真实接口：/dashboard、/onboarding、/jobs、/jobs/new、/jobs/:id/edit、/candidates、
- * /candidates/:applicationId；其余页面保留占位页（展示「页面建设中」+ 页面名 + PRD 需求编号）。
+ * M1 已接入：/dashboard、/onboarding、/jobs、/jobs/new、/jobs/:id/edit、/candidates、/candidates/:applicationId；
+ * M2 已接入：/messages（沟通）、/interviews（面试管理）、/interviews/:id/report（面试报告）、/offers（Offer 管理）；
+ * 其余页面保留占位页（展示「页面建设中」+ 页面名 + PRD 需求编号）。
  */
 const routes: RouteRecordRaw[] = [
   {
@@ -87,32 +92,25 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'messages',
         name: 'messages',
-        component: PlaceholderPage,
-        props: { title: '消息 / 沟通', requirement: 'HR-CAND-05 / NTF-01' },
+        component: MessagesView,
         meta: { title: '消息 / 沟通' },
       },
       {
         path: 'interviews',
         name: 'interviews',
-        component: PlaceholderPage,
-        props: { title: '面试管理', requirement: 'HR-INT-01 / HR-INT-02 / HR-INT-04 / HR-INT-05' },
+        component: InterviewListView,
         meta: { title: '面试管理' },
       },
       {
         path: 'interviews/:id/report',
         name: 'interview-report',
-        component: PlaceholderPage,
-        props: { title: '面试报告', requirement: 'HR-INT-03' },
+        component: InterviewReportView,
         meta: { title: '面试报告' },
       },
       {
         path: 'offers',
         name: 'offers',
-        component: PlaceholderPage,
-        props: {
-          title: 'Offer 管理',
-          requirement: 'HR-DEC-01 / HR-DEC-02 / HR-DEC-03 / HR-DEC-04 / HR-DEC-05',
-        },
+        component: OfferListView,
         meta: { title: 'Offer 管理' },
       },
       {

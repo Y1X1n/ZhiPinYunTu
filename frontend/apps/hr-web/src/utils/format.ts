@@ -16,6 +16,34 @@ export function formatDateTime(value?: string | null): string {
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
 
+/** 紧凑时间展示：同年 `MM-DD HH:mm`，跨年 `YYYY-MM-DD HH:mm`；空值返回 `-` */
+export function formatCompactDateTime(value?: string | null): string {
+  if (!value) {
+    return '-';
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  const monthDay = `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  return date.getFullYear() === new Date().getFullYear()
+    ? monthDay
+    : `${date.getFullYear()}-${monthDay}`;
+}
+
+/** 将本地日期时间输入（`YYYY-MM-DD HH:mm:ss` 或 ISO-8601）转为带时区的 ISO-8601 字符串；空值 / 非法返回 null */
+export function localDateTimeToIso(value?: string | null): string | null {
+  if (!value) {
+    return null;
+  }
+  const normalized = value.includes('T') ? value : value.replace(' ', 'T');
+  const date = new Date(normalized);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  return date.toISOString();
+}
+
 /** 将日期 / ISO 字符串规整为 `YYYY-MM-DD`（用于 date 选择器回填）；无法解析返回 null */
 export function toDateInputValue(value?: string | null): string | null {
   if (!value) {

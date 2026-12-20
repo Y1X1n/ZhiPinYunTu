@@ -1,6 +1,8 @@
 import type { CertStatus } from '../api/company';
 import type { JobStatus, WorkType } from '../api/job';
 import type { ApplicationStatus, MatchDimensions, MatchStatus } from '../api/application';
+import type { InviteStatus, Suggestion } from '../api/interview';
+import type { OfferStatus } from '../api/offer';
 
 /** Element Plus el-tag 的 type 取值 */
 export type TagType = 'primary' | 'success' | 'info' | 'warning' | 'danger';
@@ -173,3 +175,106 @@ export const OPERATOR_TYPE_LABEL: Record<string, string> = {
   ADMIN: '平台管理员',
   SYSTEM: '系统',
 };
+
+/* ------------------------------ 面试邀约（M2） ------------------------------ */
+
+export const INVITE_STATUS_LABEL: Record<InviteStatus, string> = {
+  PENDING: '待确认',
+  CONFIRMED: '已确认·待作答',
+  COMPLETED: '已完成',
+  DECLINED: '已拒绝',
+  EXPIRED: '已过期',
+  WITHDRAWN: '已撤回',
+};
+
+export const INVITE_STATUS_TAG: Record<InviteStatus, TagType> = {
+  PENDING: 'warning',
+  CONFIRMED: 'primary',
+  COMPLETED: 'success',
+  DECLINED: 'danger',
+  EXPIRED: 'info',
+  WITHDRAWN: 'info',
+};
+
+/** 面试邀约状态中文展示（未知值原样返回） */
+export function inviteStatusLabel(value?: string | null): string {
+  if (!value) {
+    return '-';
+  }
+  return INVITE_STATUS_LABEL[value as InviteStatus] ?? value;
+}
+
+/** 面试邀约状态标签类型（未知值回退 info） */
+export function inviteStatusTag(value?: string | null): TagType {
+  return INVITE_STATUS_TAG[value as InviteStatus] ?? 'info';
+}
+
+/** 面试管理列表状态筛选（全部 + 契约状态；筛选按钮用短文案） */
+export const INVITE_STATUS_FILTER_OPTIONS: { label: string; value: InviteStatus | '' }[] = [
+  { label: '全部', value: '' },
+  { label: '待确认', value: 'PENDING' },
+  { label: '已确认', value: 'CONFIRMED' },
+  { label: '已完成', value: 'COMPLETED' },
+  { label: '已拒绝', value: 'DECLINED' },
+  { label: '已过期', value: 'EXPIRED' },
+];
+
+/* -------------------------------- Offer（M2） -------------------------------- */
+
+export const OFFER_STATUS_LABEL: Record<OfferStatus, string> = {
+  SENT: '待接受',
+  ACCEPTED: '已接受',
+  DECLINED: '已拒绝',
+  EXPIRED: '已过期',
+};
+
+export const OFFER_STATUS_TAG: Record<OfferStatus, TagType> = {
+  SENT: 'warning',
+  ACCEPTED: 'success',
+  DECLINED: 'danger',
+  EXPIRED: 'info',
+};
+
+/** Offer 状态中文展示（未知值原样返回） */
+export function offerStatusLabel(value?: string | null): string {
+  if (!value) {
+    return '-';
+  }
+  return OFFER_STATUS_LABEL[value as OfferStatus] ?? value;
+}
+
+/** Offer 状态标签类型（未知值回退 info） */
+export function offerStatusTag(value?: string | null): TagType {
+  return OFFER_STATUS_TAG[value as OfferStatus] ?? 'info';
+}
+
+/* --------------------------- 面试评估结论（M2） --------------------------- */
+
+export const SUGGESTION_LABEL: Record<Suggestion, string> = {
+  HIRE: '建议录用',
+  CONSIDER: '待定',
+  NO_HIRE: '不建议录用',
+};
+
+export const SUGGESTION_TAG: Record<Suggestion, TagType> = {
+  HIRE: 'success',
+  CONSIDER: 'primary',
+  NO_HIRE: 'danger',
+};
+
+/** 评估结论中文展示（未知值原样返回） */
+export function suggestionLabel(value?: string | null): string {
+  if (!value) {
+    return '-';
+  }
+  const key = value.toUpperCase();
+  return SUGGESTION_LABEL[key as Suggestion] ?? value;
+}
+
+/** 评估结论标签类型（未知值回退 info） */
+export function suggestionTag(value?: string | null): TagType {
+  if (!value) {
+    return 'info';
+  }
+  return SUGGESTION_TAG[value.toUpperCase() as Suggestion] ?? 'info';
+}

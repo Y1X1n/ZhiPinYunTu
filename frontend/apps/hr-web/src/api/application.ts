@@ -1,10 +1,12 @@
 import { get, post } from '@zpy/shared';
 import type { PageResult } from '@zpy/shared';
+import type { LatestInviteSummary } from './interview';
+import type { OfferSummary } from './offer';
 
 /**
- * 投递服务 HR 接口（/api/application，见 docs/M1_CONTRACTS.md §6）：
+ * 投递服务 HR 接口（/api/application，见 docs/M1_CONTRACTS.md §6、docs/M2_CONTRACTS.md §1.5）：
  * - GET  /api/application/applications?jobId=&status=&page=&pageSize=   本企业候选人列表
- * - GET  /api/application/applications/{id}                            投递详情（HR 视角，含评分与理由）
+ * - GET  /api/application/applications/{id}                            投递详情（HR 视角，含评分与理由 + M2 摘要字段）
  * - POST /api/application/applications/{id}/reject                     标记不合适
  */
 export type ApplicationStatus =
@@ -129,6 +131,12 @@ export interface ApplicationDetail {
   matchScore: number | null;
   matchDimensions: MatchDimensions | null;
   matchReason: string | null;
+  /** M2：该投递的沟通会话 id（尚未发起沟通 / 字段缺失时为 null） */
+  conversationId?: number | null;
+  /** M2：最新面试邀约摘要（未发起邀约 / 字段缺失时为 null） */
+  latestInvite?: LatestInviteSummary | null;
+  /** M2：Offer 摘要（未发放 Offer / 字段缺失时为 null） */
+  offer?: OfferSummary | null;
 }
 
 export interface ApplicationsQuery {
@@ -155,7 +163,7 @@ export function fetchApplicationDetail(id: number | string): Promise<Application
   return get<ApplicationDetail>(`/application/applications/${id}`);
 }
 
-/** 标记不合适（允许状态 TO_REVIEW / CHATTING / INTERVIEW_DONE，M1 至少 TO_REVIEW） */
+/** 标记不合适（M2 允许状态：TO_REVIEW / CHATTING / INVITED / INTERVIEWING / INTERVIEW_DONE / OFFER_EXPIRED / DECLINED） */
 export function rejectApplication(id: number | string, remark?: string): Promise<unknown> {
   const trimmed = remark?.trim();
   return post<unknown>(`/application/applications/${id}/reject`, trimmed ? { remark: trimmed } : {});

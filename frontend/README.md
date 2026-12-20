@@ -118,6 +118,8 @@ frontend/
 | `/jobs` | 职位管理 | `GET /api/job/jobs/mine`（状态筛选 + 分页 10）；行操作：编辑、提交发布（确认弹窗）、暂停 / 恢复、下线（确认）；`REJECTED` 行展示驳回原因 |
 | `/jobs/new`、`/jobs/:id/edit` | 职位新建 / 编辑 | `POST /api/job/jobs`、`PUT /api/job/jobs/{id}`、`GET .../{id}/manage`、`POST .../{id}/generate`（AI 生成描述与画像，新建时先自动保存草稿）、`POST .../{id}/submit` |
 | `/candidates` | 候选人列表 | `GET /api/application/applications`（职位 / 状态筛选 + 分页 10）；职位下拉来自 `GET /api/job/jobs/mine?pageSize=100`；点击行进入详情 |
-| `/candidates/:applicationId` | 候选人详情 | `GET /api/application/applications/{id}`（HR 视角：总分 + 5 维度 + 理由、简历快照、时间线）、`POST .../reject {remark}`（标记不合适）；沟通 / 邀请面试按钮禁用并标注「M2 开放」 |
+| `/candidates/:applicationId` | 候选人详情 | `GET /api/application/applications/{id}`（HR 视角：总分 + 5 维度 + 理由、简历快照、时间线、M2 摘要字段 conversationId / latestInvite / offer）、`POST .../reject {remark}`（标记不合适）、`POST .../conversation`（发起/进入沟通）、`POST .../interview-invites`（邀请面试 + 最新邀约卡片）、`POST .../offer`（发放 Offer + Offer 摘要卡片） |
 
-企业主页、消息沟通、面试管理、Offer 管理、招聘会、数据统计、账号设置等页面仍保留占位页（M2/M3）。
+按 `docs/M2_CONTRACTS.md` §4.1 新增 M2 页面（均接入真实接口）：`/messages` 沟通会话（会话列表 + 3 秒增量轮询聊天窗）、`/interviews` 面试管理列表、`/interviews/:id/report` 面试评估报告（兼容 report.items / detail.items / itemScores）、`/offers` Offer 管理列表；对应 API 位于 `api/conversation.ts`、`api/interview.ts`、`api/offer.ts`，状态映射见 `constants/labels.ts`（INVITE_STATUS / OFFER_STATUS / SUGGESTION）。
+
+企业主页、招聘会、数据统计、账号设置等页面仍保留占位页（M3）。
