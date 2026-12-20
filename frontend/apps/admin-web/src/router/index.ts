@@ -13,6 +13,7 @@ import FairsView from '../views/FairsView.vue';
 import ReportsView from '../views/ReportsView.vue';
 import UsersView from '../views/UsersView.vue';
 import AnalyticsView from '../views/AnalyticsView.vue';
+import LogsView from '../views/LogsView.vue';
 
 /** 本端允许的角色：管理端仅 ADMIN 可登录（ACC-03 三端角色隔离） */
 const EXPECTED_ROLE: UserRole = 'ADMIN';
@@ -24,7 +25,8 @@ const HOME_PATH = '/admin/dashboard';
  * 管理端路由表：与 PRD 8.3 页面清单一一对应（路径不得随意修改，要改先改 PRD）。
  * M1/M2 已实现：登录页、企业认证审核（列表 / 详情）、职位内容风控队列；
  * M3 已实现：数据总览、招聘会管理、举报处理、用户管理、数据分析；
- * 其余页面保留 M0 占位页（展示「页面建设中」+ 页面名 + PRD 需求编号，M4 实现）。
+ * M4 已实现：操作日志（操作日志聚合 + 中枢任务观测）；
+ * 其余页面保留 M0 占位页（展示「页面建设中」+ 页面名 + PRD 需求编号，后续实现）。
  */
 const routes: RouteRecordRaw[] = [
   {
@@ -100,8 +102,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'logs',
         name: 'admin-logs',
-        component: PlaceholderPage,
-        props: { title: '操作日志', requirement: 'ADM-SYS-03' },
+        component: LogsView,
         meta: { title: '操作日志' },
       },
       {

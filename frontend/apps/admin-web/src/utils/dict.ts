@@ -223,3 +223,74 @@ export function applicationStatusMeta(status: string | null | undefined): TagMet
   }
 }
 
+/* ========================================================================== */
+/* M4 新增：操作日志 / 中枢任务（M4_CONTRACTS §3、§5.3）                           */
+/* ========================================================================== */
+
+function hasOwnKey(map: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(map, key);
+}
+
+/** 操作日志来源类型（§3.2 type）：COMPANY_AUDIT 企业审核 / JOB_REVIEW 职位审核 / REPORT_HANDLE 举报处置 / USER_STATUS 用户管理 */
+export const LOG_TYPE: Record<string, TagMeta> = {
+  COMPANY_AUDIT: { label: '企业审核', type: 'primary' },
+  JOB_REVIEW: { label: '职位审核', type: 'warning' },
+  REPORT_HANDLE: { label: '举报处置', type: 'danger' },
+  USER_STATUS: { label: '用户管理', type: 'info' },
+};
+
+/** 操作日志对象类型（§3.2 targetType）：COMPANY 企业 / JOB 职位 / REPORT 举报 / USER 用户 */
+export const TARGET_TYPE: Record<string, string> = {
+  COMPANY: '企业',
+  JOB: '职位',
+  REPORT: '举报',
+  USER: '用户',
+};
+
+/** 中枢任务类型（§3.3 taskType）：MATCH_EVALUATE 匹配评估 / INTERVIEW_QUESTIONS 面试出题 / INTERVIEW_EVALUATE 面试评估 */
+export const TASK_TYPE: Record<string, TagMeta> = {
+  MATCH_EVALUATE: { label: '匹配评估', type: 'primary' },
+  INTERVIEW_QUESTIONS: { label: '面试出题', type: 'warning' },
+  INTERVIEW_EVALUATE: { label: '面试评估', type: 'success' },
+};
+
+/** 中枢任务状态（§3.3 status）：PENDING 待处理 / RUNNING 执行中 / DONE 已完成 / FAILED 失败 */
+export const TASK_STATUS: Record<string, TagMeta> = {
+  PENDING: { label: '待处理', type: 'warning' },
+  RUNNING: { label: '执行中', type: 'primary' },
+  DONE: { label: '已完成', type: 'success' },
+  FAILED: { label: '失败', type: 'danger' },
+};
+
+/** 操作日志类型 → 中文标签 + 标签颜色；未知值原样展示 */
+export function logTypeMeta(logType: string | null | undefined): TagMeta {
+  if (logType && hasOwnKey(LOG_TYPE, logType)) {
+    return LOG_TYPE[logType];
+  }
+  return { label: logType ? logType : '未知', type: 'info' };
+}
+
+/** 操作日志对象类型 → 中文标签（企业 / 职位 / 举报 / 用户）；未知值原样展示 */
+export function targetTypeLabel(targetType: string | null | undefined): string {
+  if (targetType && hasOwnKey(TARGET_TYPE, targetType)) {
+    return TARGET_TYPE[targetType];
+  }
+  return targetType ? targetType : '未知';
+}
+
+/** 中枢任务类型 → 中文标签 + 标签颜色；未知值原样展示 */
+export function taskTypeMeta(taskType: string | null | undefined): TagMeta {
+  if (taskType && hasOwnKey(TASK_TYPE, taskType)) {
+    return TASK_TYPE[taskType];
+  }
+  return { label: taskType ? taskType : '未知', type: 'info' };
+}
+
+/** 中枢任务状态 → 中文标签 + 标签颜色；未知值原样展示 */
+export function taskStatusMeta(status: string | null | undefined): TagMeta {
+  if (status && hasOwnKey(TASK_STATUS, status)) {
+    return TASK_STATUS[status];
+  }
+  return { label: status ? status : '未知', type: 'info' };
+}
+

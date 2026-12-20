@@ -6,6 +6,7 @@
  * - `./report`：职位举报处理（M3）
  * - `./user`：用户管理（M3）
  * - `./analytics`：数据总览与 AI 运营分析（M3）
+ * - `./logs`：操作日志聚合与中枢任务观测（M4）
  * 后续业务 API 统一通过 `@zpy/shared` 发起请求（baseURL `/api`）。
  */
 export {
@@ -40,3 +41,4 @@ export * from './fair';
 export * from './report';
 export * from './user';
 export * from './analytics';
+export * from './logs';
