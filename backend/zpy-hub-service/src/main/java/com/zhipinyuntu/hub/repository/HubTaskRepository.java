@@ -1,13 +1,17 @@
 package com.zhipinyuntu.hub.repository;
 
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Types;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
 
 /**
- * 中枢任务数据访问（hub_svc.hub_tasks；M1_CONTRACTS §7 / M2_CONTRACTS §2）。
+ * 中枢任务数据访问（hub_svc.hub_tasks；M1_CONTRACTS §7 / M2_CONTRACTS §2 / M4_CONTRACTS §3.3）。
  *
  * @author zhipinyuntu
  */
@@ -20,6 +24,25 @@ public class HubTaskRepository {
     public static final String TASK_TYPE_INTERVIEW_QUESTIONS = "INTERVIEW_QUESTIONS";
     /** 任务类型：AI 面试评估（M2；zpy.interview.completed）。 */
     public static final String TASK_TYPE_INTERVIEW_EVALUATE = "INTERVIEW_EVALUATE";
+
+    private static final String COLUMNS =
+            "id, task_type, biz_id, status, retry_count, error_msg, trace_id, output, created_at, updated_at";
+
+    private static final RowMapper<HubTaskRow> ROW_MAPPER = (rs, rowNum) -> {
+        OffsetDateTime createdAt = rs.getObject("created_at", OffsetDateTime.class);
+        OffsetDateTime updatedAt = rs.getObject("updated_at", OffsetDateTime.class);
+        return new HubTaskRow(
+                rs.getLong("id"),
+                rs.getString("task_type"),
+                rs.getString("biz_id"),
+                rs.getString("status"),
+                rs.getInt("retry_count"),
+                rs.getString("error_msg"),
+                rs.getString("trace_id"),
+                rs.getString("output"),
+                createdAt == null ? null : createdAt.toInstant(),
+                updatedAt == null ? null : updatedAt.toInstant());
+    };
 
     private final JdbcClient jdbcClient;
 
@@ -88,5 +111,81 @@ public class HubTaskRepository {
                         """)
                 .param("id", id)
                 .update();
+    }
+
+    // ------------------------------------------------------------------
+    // 管理端任务观测（HUB-05，M4_CONTRACTS §3.3）
+    // ------------------------------------------------------------------
+
+    /**
+     * 管理端任务过滤总数：status / taskType 精确过滤（null 不过滤），
+     * keywordPattern 非 null 时对 biz_id 做 ILIKE（模式已由 service 转义并包裹 {@code %...%}）。
+     */
+    public long countByFilter(String status, String taskType, String keywordPattern) {
+        JdbcClient.StatementSpec spec = jdbcClient.sql(
+                "SELECT COUNT(*) FROM hub_svc.hub_tasks" + filterWhere(status, taskType, keywordPattern));
+        spec = bindFilter(spec, status, taskType, keywordPattern);
+        Long count = spec.query(Long.class).single();
+        return count == null ? 0L : count;
+    }
+
+    /**
+     * 管理端任务过滤分页查询（created_at DESC，同时间按 id DESC）。
+     */
+    public List<HubTaskRow> findByFilter(String status, String taskType, String keywordPattern,
+                                         int limit, long offset) {
+        JdbcClient.StatementSpec spec = jdbcClient.sql("SELECT " + COLUMNS + " FROM hub_svc.hub_tasks"
+                        + filterWhere(status, taskType, keywordPattern)
+                        + " ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset")
+                .param("limit", limit)
+                .param("offset", offset);
+        spec = bindFilter(spec, status, taskType, keywordPattern);
+        List<HubTaskRow> rows = spec.query(ROW_MAPPER).list();
+        return rows == null ? List.of() : rows;
+    }
+
+    private static String filterWhere(String status, String taskType, String keywordPattern) {
+        StringBuilder where = new StringBuilder(" WHERE 1 = 1");
+        if (status != null) {
+            where.append(" AND status = :status");
+        }
+        if (taskType != null) {
+            where.append(" AND task_type = :taskType");
+        }
+        if (keywordPattern != null) {
+            where.append(" AND biz_id ILIKE :keyword ESCAPE '\\'");
+        }
+        return where.toString();
+    }
+
+    private static JdbcClient.StatementSpec bindFilter(JdbcClient.StatementSpec spec, String status,
+                                                       String taskType, String keywordPattern) {
+        if (status != null) {
+            spec = spec.param("status", status);
+        }
+        if (taskType != null) {
+            spec = spec.param("taskType", taskType);
+        }
+        if (keywordPattern != null) {
+            spec = spec.param("keyword", keywordPattern);
+        }
+        return spec;
+    }
+
+    /**
+     * 任务观测原始行（{@code output} 为 JSONB 文本，由 service 解析为 JSON 对象）。
+     */
+    public record HubTaskRow(
+            long id,
+            String taskType,
+            String bizId,
+            String status,
+            int retryCount,
+            String errorMsg,
+            String traceId,
+            String outputJson,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
     }
 }

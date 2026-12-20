@@ -1,15 +1,19 @@
 package com.zhipinyuntu.analytics.controller;
 
 import com.zhipinyuntu.analytics.dto.AdminDashboardResponse;
+import com.zhipinyuntu.analytics.dto.AuditLogItem;
 import com.zhipinyuntu.analytics.dto.HrDashboardResponse;
 import com.zhipinyuntu.analytics.dto.InsightResponse;
 import com.zhipinyuntu.analytics.service.AnalyticsService;
+import com.zhipinyuntu.analytics.service.AuditLogService;
+import com.zhipinyuntu.common.result.PageResult;
 import com.zhipinyuntu.common.result.Result;
 import org.springframework.http.HttpHeaders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -19,7 +23,8 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>GET {@code /hr/dashboard}：HR 招聘数据看板（本企业，经 company {@code /mine} 解析 companyId）；</li>
  *   <li>POST {@code /hr/insight}：HR AI 招聘分析洞察（取看板同口径统计数据调 AI，scope=HR）；</li>
  *   <li>GET {@code /admin/dashboard}：ADMIN 平台运营数据看板（全平台）；</li>
- *   <li>POST {@code /admin/insight}：ADMIN AI 运营分析洞察（scope=PLATFORM）。</li>
+ *   <li>POST {@code /admin/insight}：ADMIN AI 运营分析洞察（scope=PLATFORM）；</li>
+ *   <li>GET {@code /admin/audit-logs}：ADMIN 管理端操作日志聚合（M4_CONTRACTS §3.2，ADM-SYS-03）。</li>
  * </ul>
  *
  * <p>鉴权：无 Token 由 {@code AuthInterceptor} 返回 401；角色不符返回 20003；AI 调用失败 50001 / 60003。</p>
@@ -31,9 +36,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class AnalyticsController {
 
     private final AnalyticsService analyticsService;
+    private final AuditLogService auditLogService;
 
-    public AnalyticsController(AnalyticsService analyticsService) {
+    public AnalyticsController(AnalyticsService analyticsService, AuditLogService auditLogService) {
         this.analyticsService = analyticsService;
+        this.auditLogService = auditLogService;
     }
 
     /**
@@ -72,5 +79,19 @@ public class AnalyticsController {
     public Result<InsightResponse> adminInsight() {
         Roles.requireAdmin();
         return Result.ok(analyticsService.adminInsight());
+    }
+
+    /**
+     * ADMIN 管理端操作日志聚合（ADM-SYS-03，M4_CONTRACTS §3.2；role=ADMIN）：
+     * 跨表只读聚合四个来源（COMPANY_AUDIT / JOB_REVIEW / REPORT_HANDLE / USER_STATUS），
+     * 按 created_at DESC 统一分页；type 空=全部（非法 10002）；page 默认 1，pageSize 默认 10 最大 100。
+     */
+    @GetMapping("/admin/audit-logs")
+    public Result<PageResult<AuditLogItem>> auditLogs(
+            @RequestParam(value = "type", required = false) String type,
+            @RequestParam(value = "page", required = false, defaultValue = "1") int page,
+            @RequestParam(value = "pageSize", required = false, defaultValue = "10") int pageSize) {
+        Roles.requireAdmin();
+        return Result.ok(auditLogService.listAuditLogs(type, page, pageSize));
     }
 }

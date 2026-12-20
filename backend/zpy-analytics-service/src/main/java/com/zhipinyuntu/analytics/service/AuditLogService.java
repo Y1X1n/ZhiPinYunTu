@@ -1,0 +1,244 @@
+package com.zhipinyuntu.analytics.service;
+
+import com.zhipinyuntu.analytics.dto.AuditLogItem;
+import com.zhipinyuntu.analytics.repository.AnalyticsRepository;
+import com.zhipinyuntu.analytics.repository.AnalyticsRepository.AuditLogRow;
+import com.zhipinyuntu.common.error.BizException;
+import com.zhipinyuntu.common.error.CommonErrorCode;
+import com.zhipinyuntu.common.result.PageResult;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * 管理端操作日志聚合业务（ADM-SYS-03，M4_CONTRACTS §3.2）：
+ * 只读聚合四个来源并按 created_at DESC 统一分页：
+ * <ul>
+ *   <li>{@code COMPANY_AUDIT}：{@code company_svc.company_audits}（提交 / 通过 / 驳回 → 企业认证审核：提交/通过/驳回）；</li>
+ *   <li>{@code JOB_REVIEW}：{@code job_svc.job_reviews where decision is not null}（职位审核：通过/驳回）；</li>
+ *   <li>{@code REPORT_HANDLE}：{@code job_svc.reports where handled_at is not null}（举报处置：已处理/已忽略）；</li>
+ *   <li>{@code USER_STATUS}：{@code user_svc.admin_operations}（用户状态：启用/禁用）。</li>
+ * </ul>
+ *
+ * <p>正常路径走单条 SQL UNION ALL + 全局 ORDER BY / LIMIT / OFFSET（分页正确性优先）；
+ * 若聚合查询异常，降级为逐来源查询、单源异常跳过并记日志，Java 归并排序后内存分页。</p>
+ *
+ * @author zhipinyuntu
+ */
+@Service
+public class AuditLogService {
+
+    private static final Logger log = LoggerFactory.getLogger(AuditLogService.class);
+
+    /** 默认每页条数。 */
+    static final int DEFAULT_PAGE_SIZE = 10;
+
+    /** 对象类型。 */
+    static final String TARGET_COMPANY = "COMPANY";
+    static final String TARGET_JOB = "JOB";
+    static final String TARGET_REPORT = "REPORT";
+    static final String TARGET_USER = "USER";
+
+    /** 内存归并排序：created_at DESC（null 最后），同时间按 logType ASC、rowId DESC（与 SQL 排序口径一致）。 */
+    private static final Comparator<AuditLogRow> ROW_ORDER = Comparator
+            .comparing(AuditLogRow::createdAt, Comparator.nullsLast(Comparator.reverseOrder()))
+            .thenComparing(AuditLogRow::logType, Comparator.nullsLast(Comparator.naturalOrder()))
+            .thenComparing(Comparator.comparingLong(AuditLogRow::rowId).reversed());
+
+    private final AnalyticsRepository repository;
+
+    public AuditLogService(AnalyticsRepository repository) {
+        this.repository = repository;
+    }
+
+    /**
+     * 操作日志聚合分页查询。
+     *
+     * @param typeParam     日志类型：空=全部；非空仅支持 COMPANY_AUDIT / JOB_REVIEW / REPORT_HANDLE / USER_STATUS，
+     *                      非法 → 10002
+     * @param pageParam     页码（默认 1，小于 1 按 1）
+     * @param pageSizeParam 每页条数（小于 1 取默认 10，最大 100）
+     */
+    public PageResult<AuditLogItem> listAuditLogs(String typeParam, int pageParam, int pageSizeParam) {
+        String type = normalizeType(typeParam);
+        int page = PageResult.clampPage(pageParam);
+        int pageSize = PageResult.clampPageSize(pageSizeParam, DEFAULT_PAGE_SIZE);
+        long offset = (long) (page - 1) * pageSize;
+        try {
+            long total = repository.auditLogCount(type);
+            if (total <= 0) {
+                return PageResult.of(0, page, pageSize, List.of());
+            }
+            List<AuditLogRow> rows = repository.auditLogPage(type, pageSize, offset);
+            List<AuditLogItem> items = rows == null
+                    ? List.of()
+                    : rows.stream().filter(Objects::nonNull).map(AuditLogService::toItem).toList();
+            return PageResult.of(total, page, pageSize, items);
+        } catch (RuntimeException ex) {
+            log.warn("操作日志聚合查询失败，降级为按来源分别查询归并 type={}: {}", type, ex.toString());
+            return fallback(type, page, pageSize, offset);
+        }
+    }
+
+    /**
+     * 降级路径：逐来源查询（单源异常跳过并记 warn 日志），Java 归并排序后内存分页。
+     */
+    private PageResult<AuditLogItem> fallback(String type, int page, int pageSize, long offset) {
+        List<String> sources = type == null ? AnalyticsRepository.AUDIT_LOG_TYPES : List.of(type);
+        List<AuditLogRow> merged = new ArrayList<>();
+        for (String source : sources) {
+            try {
+                List<AuditLogRow> rows = repository.auditLogRowsBySource(source);
+                if (rows != null) {
+                    rows.stream().filter(Objects::nonNull).forEach(merged::add);
+                }
+            } catch (RuntimeException ex) {
+                log.warn("操作日志来源查询失败，降级跳过 source={}: {}", source, ex.toString());
+            }
+        }
+        merged.sort(ROW_ORDER);
+        long total = merged.size();
+        int from = (int) Math.min(total, offset);
+        int to = (int) Math.min(total, offset + pageSize);
+        List<AuditLogItem> items = merged.subList(from, to).stream()
+                .map(AuditLogService::toItem)
+                .toList();
+        return PageResult.of(total, page, pageSize, items);
+    }
+
+    /**
+     * 日志类型归一：null / 空白视为全部；非空必须为约定的四种类型之一，否则 10002。
+     */
+    static String normalizeType(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String trimmed = value.trim();
+        if (!AnalyticsRepository.AUDIT_LOG_TYPES.contains(trimmed)) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID,
+                    "日志类型仅支持 COMPANY_AUDIT / JOB_REVIEW / REPORT_HANDLE / USER_STATUS");
+        }
+        return trimmed;
+    }
+
+    // ------------------------------------------------------------------
+    // 行 → 对外条目映射
+    // ------------------------------------------------------------------
+
+    /**
+     * 聚合原始行 → {@link AuditLogItem}：id = {@code <logType>-<rowId>}，按来源映射 targetType / summary / detail。
+     */
+    static AuditLogItem toItem(AuditLogRow row) {
+        String logType = row.logType();
+        OffsetDateTime createdAt = row.createdAt() == null
+                ? null
+                : OffsetDateTime.ofInstant(row.createdAt(), ZoneId.systemDefault());
+        return new AuditLogItem(
+                logType + "-" + row.rowId(),
+                logType,
+                row.actorId(),
+                targetTypeOf(logType),
+                row.targetId(),
+                summaryOf(row),
+                detailOf(row),
+                createdAt);
+    }
+
+    private static String targetTypeOf(String logType) {
+        if (logType == null) {
+            return null;
+        }
+        return switch (logType) {
+            case AnalyticsRepository.LOG_TYPE_COMPANY_AUDIT -> TARGET_COMPANY;
+            case AnalyticsRepository.LOG_TYPE_JOB_REVIEW -> TARGET_JOB;
+            case AnalyticsRepository.LOG_TYPE_REPORT_HANDLE -> TARGET_REPORT;
+            case AnalyticsRepository.LOG_TYPE_USER_STATUS -> TARGET_USER;
+            default -> logType;
+        };
+    }
+
+    /**
+     * 中文摘要：企业认证审核：提交/通过/驳回；职位审核：通过/驳回；举报处置：已处理/已忽略；用户状态：启用/禁用。
+     */
+    static String summaryOf(AuditLogRow row) {
+        String logType = row.logType() == null ? "" : row.logType();
+        String action = row.action() == null ? "" : row.action().trim();
+        return switch (logType) {
+            case AnalyticsRepository.LOG_TYPE_COMPANY_AUDIT -> switch (action) {
+                case "SUBMIT" -> "企业认证审核：提交";
+                case "APPROVE" -> "企业认证审核：通过";
+                case "REJECT" -> "企业认证审核：驳回";
+                default -> action.isEmpty() ? "企业认证审核" : "企业认证审核：" + action;
+            };
+            case AnalyticsRepository.LOG_TYPE_JOB_REVIEW -> switch (action) {
+                case "APPROVE" -> "职位审核：通过";
+                case "REJECT" -> "职位审核：驳回";
+                default -> action.isEmpty() ? "职位审核" : "职位审核：" + action;
+            };
+            case AnalyticsRepository.LOG_TYPE_REPORT_HANDLE -> switch (action) {
+                case "RESOLVED" -> "举报处置：已处理";
+                case "DISMISSED" -> "举报处置：已忽略";
+                default -> action.isEmpty() ? "举报处置" : "举报处置：" + action;
+            };
+            case AnalyticsRepository.LOG_TYPE_USER_STATUS -> switch (action) {
+                case "USER_ENABLED" -> "用户状态：启用";
+                case "USER_DISABLED" -> "用户状态：禁用";
+                default -> action.isEmpty() ? "用户状态" : "用户状态：" + action;
+            };
+            default -> action.isEmpty() ? null : action;
+        };
+    }
+
+    /**
+     * 关键信息拼接（分号分隔，空项跳过，无内容返回 null）：
+     * 企业认证审核取 reason；职位审核取 risk_level / reason；举报处置取 jobId / jobTitle / reason / note；
+     * 用户状态直接取 admin_operations.detail（如 {@code status: ACTIVE → DISABLED}）。
+     */
+    static String detailOf(AuditLogRow row) {
+        String logType = row.logType() == null ? "" : row.logType();
+        return switch (logType) {
+            case AnalyticsRepository.LOG_TYPE_COMPANY_AUDIT -> joinParts(
+                    labelled("reason", row.reason()));
+            case AnalyticsRepository.LOG_TYPE_JOB_REVIEW -> joinParts(
+                    labelled("risk_level", row.riskLevel()),
+                    labelled("reason", row.reason()));
+            case AnalyticsRepository.LOG_TYPE_REPORT_HANDLE -> joinParts(
+                    labelled("jobId", row.jobId() == null ? null : String.valueOf(row.jobId())),
+                    labelled("jobTitle", row.jobTitle()),
+                    labelled("reason", row.reason()),
+                    labelled("note", row.note()));
+            case AnalyticsRepository.LOG_TYPE_USER_STATUS -> blankToNull(row.reason());
+            default -> blankToNull(row.reason());
+        };
+    }
+
+    private static String labelled(String name, String value) {
+        String text = blankToNull(value);
+        return text == null ? null : name + ": " + text;
+    }
+
+    private static String joinParts(String... parts) {
+        List<String> nonNull = new ArrayList<>(parts.length);
+        for (String part : parts) {
+            if (part != null && !part.isEmpty()) {
+                nonNull.add(part);
+            }
+        }
+        return nonNull.isEmpty() ? null : String.join("; ", nonNull);
+    }
+
+    private static String blankToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+}

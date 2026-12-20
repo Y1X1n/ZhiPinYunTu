@@ -10,11 +10,14 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 
 import java.sql.ResultSet;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
@@ -210,6 +213,100 @@ class AnalyticsRepositoryTest {
 
         assertThat(interviews).isEqualTo(new AnalyticsRepository.InterviewTotals(6, 4));
         assertThat(offers).isEqualTo(new AnalyticsRepository.OfferStats(5, 2, 1, 1, 1));
+    }
+
+    // ------------------------------------------------------------------ 操作日志聚合（M4 §3.2）
+
+    @Test
+    void auditLogCount_withoutType_unionsAllFourSources() {
+        when(jdbcTemplate.queryForObject(
+                argThat((String sql) -> sql.startsWith("SELECT count(*) FROM (")
+                        && sql.contains("UNION ALL")
+                        && sql.contains("FROM company_svc.company_audits")
+                        && sql.contains("FROM job_svc.job_reviews")
+                        && sql.contains("WHERE decision IS NOT NULL")
+                        && sql.contains("FROM job_svc.reports")
+                        && sql.contains("WHERE handled_at IS NOT NULL")
+                        && sql.contains("FROM user_svc.admin_operations")),
+                eq(Long.class)))
+                .thenReturn(42L);
+
+        long count = repository.auditLogCount(null);
+
+        assertThat(count).isEqualTo(42L);
+    }
+
+    @Test
+    void auditLogCount_withType_selectsOnlyThatSourceAndHandlesNull() {
+        when(jdbcTemplate.queryForObject(
+                argThat((String sql) -> sql.contains("FROM job_svc.reports")
+                        && !sql.contains("company_svc.company_audits")
+                        && !sql.contains("job_svc.job_reviews")
+                        && !sql.contains("user_svc.admin_operations")
+                        && !sql.contains("UNION ALL")),
+                eq(Long.class)))
+                .thenReturn(null);
+
+        assertThat(repository.auditLogCount("REPORT_HANDLE")).isZero();
+    }
+
+    @Test
+    void auditLogPage_mapsUnionRowsWithOrderAndLimitOffset() throws Exception {
+        when(jdbcTemplate.query(
+                argThat((String sql) -> sql.contains("FROM company_svc.company_audits")
+                        && sql.contains("UNION ALL")
+                        && sql.contains("ORDER BY created_at DESC, log_type ASC, row_id DESC")
+                        && sql.endsWith("LIMIT ? OFFSET ?")),
+                ArgumentMatchers.<RowMapper<AnalyticsRepository.AuditLogRow>>any(), eq(5), eq(10L)))
+                .thenAnswer(inv -> {
+                    RowMapper<?> mapper = inv.getArgument(1);
+                    when(rs.getString("log_type")).thenReturn("REPORT_HANDLE");
+                    when(rs.getLong("row_id")).thenReturn(5L);
+                    when(rs.getObject("actor_id", Long.class)).thenReturn(1L);
+                    when(rs.getLong("target_id")).thenReturn(5L);
+                    when(rs.getString("action")).thenReturn("RESOLVED");
+                    when(rs.getString("reason")).thenReturn("虚假信息");
+                    when(rs.getString("risk_level")).thenReturn(null);
+                    when(rs.getString("note")).thenReturn("违规属实");
+                    when(rs.getObject("job_id", Long.class)).thenReturn(11L);
+                    when(rs.getString("job_title")).thenReturn("Java工程师");
+                    when(rs.getObject("created_at", OffsetDateTime.class))
+                            .thenReturn(OffsetDateTime.parse("2026-12-20T17:16:18.716472Z"));
+                    return List.of(mapper.mapRow(rs, 0));
+                });
+
+        List<AnalyticsRepository.AuditLogRow> rows = repository.auditLogPage(null, 5, 10L);
+
+        assertThat(rows).containsExactly(new AnalyticsRepository.AuditLogRow(
+                "REPORT_HANDLE", 5L, 1L, 5L, "RESOLVED", "虚假信息", null, "违规属实", 11L, "Java工程师",
+                Instant.parse("2026-12-20T17:16:18.716472Z")));
+    }
+
+    @Test
+    void auditLogPage_withType_usesSingleSourceWithoutUnion() {
+        when(jdbcTemplate.query(
+                argThat((String sql) -> sql.contains("FROM user_svc.admin_operations")
+                        && sql.endsWith("ORDER BY created_at DESC, log_type ASC, row_id DESC LIMIT ? OFFSET ?")
+                        && !sql.contains("UNION ALL")
+                        && !sql.contains("company_svc.company_audits")),
+                ArgumentMatchers.<RowMapper<AnalyticsRepository.AuditLogRow>>any(), eq(10), eq(0L)))
+                .thenReturn(List.of());
+
+        assertThat(repository.auditLogPage("USER_STATUS", 10, 0L)).isEmpty();
+    }
+
+    @Test
+    void auditLogRowsBySource_returnsOrderedRowsAndRejectsUnknownType() {
+        when(jdbcTemplate.query(
+                argThat((String sql) -> sql.contains("FROM job_svc.job_reviews")
+                        && sql.contains("WHERE decision IS NOT NULL")
+                        && sql.endsWith("ORDER BY created_at DESC, row_id DESC")),
+                ArgumentMatchers.<RowMapper<AnalyticsRepository.AuditLogRow>>any()))
+                .thenReturn(null);
+
+        assertThat(repository.auditLogRowsBySource("JOB_REVIEW")).isEmpty();
+        assertThatThrownBy(() -> repository.auditLogRowsBySource("UNKNOWN"))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @SuppressWarnings("unchecked")

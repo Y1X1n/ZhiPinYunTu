@@ -68,6 +68,15 @@ class UserAdminControllerTest {
     }
 
     @Test
+    void updateStatus_notLoggedIn_throws20001() {
+        UpdateUserStatusRequest request = new UpdateUserStatusRequest("DISABLED");
+        assertThatThrownBy(() -> controller.updateStatus(11L, request))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20001));
+
+        verifyNoInteractions(adminUserService);
+    }
+
+    @Test
     void listUsers_notLoggedIn_throws20001() {
         assertThatThrownBy(() -> controller.listUsers(null, null, null, 1, 10))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20001));
@@ -88,11 +97,11 @@ class UserAdminControllerTest {
     }
 
     @Test
-    void updateStatus_admin_delegatesToService() {
+    void updateStatus_admin_delegatesToServiceWithAdminUid() {
         UserContext.set(new AuthUser(1L, "ADMIN"));
         AdminUserItem expected = new AdminUserItem(11L, "13812345678", "小明", null, "SEEKER", "DISABLED",
                 OffsetDateTime.parse("2026-12-20T10:00:00+08:00"));
-        when(adminUserService.updateStatus(11L, "DISABLED")).thenReturn(expected);
+        when(adminUserService.updateStatus(1L, 11L, "DISABLED")).thenReturn(expected);
 
         Result<AdminUserItem> result = controller.updateStatus(11L, new UpdateUserStatusRequest("DISABLED"));
 

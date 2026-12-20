@@ -4,22 +4,28 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
- * 数据服务只读统计查询（M3_CONTRACTS §2）。
+ * 数据服务只读统计查询（M3_CONTRACTS §2 / M4_CONTRACTS §3.2）。
  *
  * <p>只读跨 schema 查询：{@code user_svc.users}、{@code company_svc.companies}、{@code job_svc.jobs}、
  * {@code application_svc.applications}、{@code application_svc.interview_invites}、
- * {@code application_svc.offers}、{@code hub_svc.hub_tasks}；本服务不写任何业务表。</p>
+ * {@code application_svc.offers}、{@code hub_svc.hub_tasks}；管理端操作日志聚合读取
+ * {@code company_svc.company_audits} / {@code job_svc.job_reviews} / {@code job_svc.reports} /
+ * {@code user_svc.admin_operations}；本服务不写任何业务表。</p>
  *
  * <p>日期分组统一按 {@code AT TIME ZONE 'Asia/Shanghai'} 转本地日期，趋势返回 {@code YYYY-MM-DD}；
  * 起止日期由调用方按 Asia/Shanghai 计算传入（不依赖数据库会话时区）。</p>
  *
- * <p>本类只负责查询与行映射；单表查询异常由 {@code AnalyticsService} 按段捕获降级（返回 0/空并记日志）。</p>
+ * <p>本类只负责查询与行映射；单表查询异常由 {@code AnalyticsService} / {@code AuditLogService}
+ * 捕获降级（返回 0/空并记日志）。</p>
  *
  * @author zhipinyuntu
  */
@@ -152,6 +158,77 @@ public class AnalyticsRepository {
             WHERE (created_at AT TIME ZONE 'Asia/Shanghai')::date BETWEEN ? AND ?
             GROUP BY 1
             """;
+
+    // ------------------------------------------------------------------
+    // 管理端操作日志聚合（ADM-SYS-03，M4_CONTRACTS §3.2；只读跨表 UNION ALL）
+    // ------------------------------------------------------------------
+
+    /** 日志来源类型：企业认证审核（company_svc.company_audits）。 */
+    public static final String LOG_TYPE_COMPANY_AUDIT = "COMPANY_AUDIT";
+    /** 日志来源类型：职位内容审核（job_svc.job_reviews where decision is not null）。 */
+    public static final String LOG_TYPE_JOB_REVIEW = "JOB_REVIEW";
+    /** 日志来源类型：职位举报处置（job_svc.reports where handled_at is not null）。 */
+    public static final String LOG_TYPE_REPORT_HANDLE = "REPORT_HANDLE";
+    /** 日志来源类型：用户状态变更（user_svc.admin_operations）。 */
+    public static final String LOG_TYPE_USER_STATUS = "USER_STATUS";
+
+    /** 全部日志来源（固定顺序；type 为空时按此顺序 UNION ALL）。 */
+    public static final List<String> AUDIT_LOG_TYPES = List.of(
+            LOG_TYPE_COMPANY_AUDIT, LOG_TYPE_JOB_REVIEW, LOG_TYPE_REPORT_HANDLE, LOG_TYPE_USER_STATUS);
+
+    /**
+     * 统一列（11 列）：log_type, row_id, actor_id, target_id, action, reason, risk_level, note,
+     * job_id, job_title, created_at。
+     * 说明：USER_STATUS 来源的 {@code reason} 列承载 admin_operations.detail。
+     */
+    private static final String AUDIT_SOURCE_COMPANY_AUDIT = """
+            SELECT 'COMPANY_AUDIT' AS log_type, id AS row_id, auditor_id AS actor_id, company_id AS target_id,
+                   action AS action, reason AS reason, CAST(NULL AS varchar) AS risk_level,
+                   CAST(NULL AS text) AS note, CAST(NULL AS bigint) AS job_id,
+                   CAST(NULL AS varchar) AS job_title, created_at AS created_at
+            FROM company_svc.company_audits
+            """;
+
+    private static final String AUDIT_SOURCE_JOB_REVIEW = """
+            SELECT 'JOB_REVIEW' AS log_type, id AS row_id, reviewer_id AS actor_id, job_id AS target_id,
+                   decision AS action, reason AS reason, risk_level AS risk_level,
+                   CAST(NULL AS text) AS note, CAST(NULL AS bigint) AS job_id,
+                   CAST(NULL AS varchar) AS job_title, created_at AS created_at
+            FROM job_svc.job_reviews
+            WHERE decision IS NOT NULL
+            """;
+
+    private static final String AUDIT_SOURCE_REPORT_HANDLE = """
+            SELECT 'REPORT_HANDLE' AS log_type, id AS row_id, handled_by AS actor_id, id AS target_id,
+                   status AS action, reason AS reason, CAST(NULL AS varchar) AS risk_level,
+                   handle_note AS note, job_id AS job_id, job_title AS job_title, handled_at AS created_at
+            FROM job_svc.reports
+            WHERE handled_at IS NOT NULL
+            """;
+
+    private static final String AUDIT_SOURCE_USER_STATUS = """
+            SELECT 'USER_STATUS' AS log_type, id AS row_id, admin_id AS actor_id, target_user_id AS target_id,
+                   action AS action, detail AS reason, CAST(NULL AS varchar) AS risk_level,
+                   CAST(NULL AS text) AS note, CAST(NULL AS bigint) AS job_id,
+                   CAST(NULL AS varchar) AS job_title, created_at AS created_at
+            FROM user_svc.admin_operations
+            """;
+
+    private static final RowMapper<AuditLogRow> AUDIT_ROW_MAPPER = (rs, rowNum) -> {
+        OffsetDateTime createdAt = rs.getObject("created_at", OffsetDateTime.class);
+        return new AuditLogRow(
+                rs.getString("log_type"),
+                rs.getLong("row_id"),
+                rs.getObject("actor_id", Long.class),
+                rs.getLong("target_id"),
+                rs.getString("action"),
+                rs.getString("reason"),
+                rs.getString("risk_level"),
+                rs.getString("note"),
+                rs.getObject("job_id", Long.class),
+                rs.getString("job_title"),
+                createdAt == null ? null : createdAt.toInstant());
+    };
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -310,6 +387,64 @@ public class AnalyticsRepository {
     }
 
     // ------------------------------------------------------------------
+    // 管理端操作日志聚合（ADM-SYS-03，M4_CONTRACTS §3.2）
+    // ------------------------------------------------------------------
+
+    /**
+     * 操作日志聚合总数：{@code type} 为 null 统计全部来源，否则只统计该来源。
+     */
+    public long auditLogCount(String type) {
+        String sql = "SELECT count(*) FROM (" + auditUnionSql(type) + ") audit_logs";
+        Long count = jdbcTemplate.queryForObject(sql, Long.class);
+        return count == null ? 0L : count;
+    }
+
+    /**
+     * 操作日志聚合分页：UNION ALL 后统一按 {@code created_at DESC, log_type ASC, row_id DESC} 排序，
+     * 全局 LIMIT / OFFSET 保证跨源分页正确。
+     */
+    public List<AuditLogRow> auditLogPage(String type, int limit, long offset) {
+        String sql = auditUnionSql(type)
+                + " ORDER BY created_at DESC, log_type ASC, row_id DESC LIMIT ? OFFSET ?";
+        List<AuditLogRow> rows = jdbcTemplate.query(sql, AUDIT_ROW_MAPPER, limit, offset);
+        return rows == null ? List.of() : rows;
+    }
+
+    /**
+     * 单来源全量查询（UNION 查询异常时的兜底路径：按来源分别取数，由 service 归并排序后内存分页）。
+     */
+    public List<AuditLogRow> auditLogRowsBySource(String type) {
+        String sql = auditSourceSql(type) + " ORDER BY created_at DESC, row_id DESC";
+        List<AuditLogRow> rows = jdbcTemplate.query(sql, AUDIT_ROW_MAPPER);
+        return rows == null ? List.of() : rows;
+    }
+
+    /**
+     * 单个来源的统一列 SELECT（不含 ORDER BY）；未知类型抛出 {@link IllegalArgumentException}。
+     */
+    private static String auditSourceSql(String type) {
+        return switch (type) {
+            case LOG_TYPE_COMPANY_AUDIT -> AUDIT_SOURCE_COMPANY_AUDIT;
+            case LOG_TYPE_JOB_REVIEW -> AUDIT_SOURCE_JOB_REVIEW;
+            case LOG_TYPE_REPORT_HANDLE -> AUDIT_SOURCE_REPORT_HANDLE;
+            case LOG_TYPE_USER_STATUS -> AUDIT_SOURCE_USER_STATUS;
+            default -> throw new IllegalArgumentException("未知操作日志类型: " + type);
+        };
+    }
+
+    /**
+     * 聚合 SELECT：type 为 null 时四个来源 UNION ALL；否则仅该来源。
+     */
+    private static String auditUnionSql(String type) {
+        if (type != null) {
+            return auditSourceSql(type);
+        }
+        return AUDIT_LOG_TYPES.stream()
+                .map(AnalyticsRepository::auditSourceSql)
+                .collect(Collectors.joining("\nUNION ALL\n"));
+    }
+
+    // ------------------------------------------------------------------
     // 内部工具
     // ------------------------------------------------------------------
 
@@ -368,6 +503,26 @@ public class AnalyticsRepository {
 
     /** 分组计数行（两列查询：key / count）。 */
     public record KeyCount(String key, long count) {
+    }
+
+    /**
+     * 操作日志聚合原始行（四个来源 UNION ALL 后的统一列；服务层映射为 {@code AuditLogItem}）。
+     * 说明：{@code reason} 列对 USER_STATUS 来源承载 {@code admin_operations.detail}；
+     * {@code jobId} / {@code jobTitle} 仅 REPORT_HANDLE 来源有值。
+     */
+    public record AuditLogRow(
+            String logType,
+            long rowId,
+            Long actorId,
+            long targetId,
+            String action,
+            String reason,
+            String riskLevel,
+            String note,
+            Long jobId,
+            String jobTitle,
+            Instant createdAt
+    ) {
     }
 
     /** 投递汇总查询内部行。 */

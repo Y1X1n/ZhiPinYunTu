@@ -1,14 +1,17 @@
 package com.zhipinyuntu.analytics.controller;
 
 import com.zhipinyuntu.analytics.dto.AdminDashboardResponse;
+import com.zhipinyuntu.analytics.dto.AuditLogItem;
 import com.zhipinyuntu.analytics.dto.HrDashboardResponse;
 import com.zhipinyuntu.analytics.dto.InsightResponse;
 import com.zhipinyuntu.analytics.dto.JobStats;
 import com.zhipinyuntu.analytics.dto.OfferStats;
 import com.zhipinyuntu.analytics.service.AnalyticsService;
+import com.zhipinyuntu.analytics.service.AuditLogService;
 import com.zhipinyuntu.common.auth.AuthUser;
 import com.zhipinyuntu.common.auth.UserContext;
 import com.zhipinyuntu.common.error.BizException;
+import com.zhipinyuntu.common.result.PageResult;
 import com.zhipinyuntu.common.result.Result;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +20,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -26,7 +30,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * AnalyticsController 单测：角色守卫（HR 接口要求 HR、ADMIN 接口要求 ADMIN，否则 20003；未认证 20001）与成功返回透传。
+ * AnalyticsController 单测：角色守卫（HR 接口要求 HR、ADMIN 接口要求 ADMIN，否则 20003；未认证 20001）、
+ * 操作日志接口（audit-logs）角色守卫与成功返回透传。
  */
 @ExtendWith(MockitoExtension.class)
 class AnalyticsControllerTest {
@@ -35,12 +40,14 @@ class AnalyticsControllerTest {
 
     @Mock
     private AnalyticsService analyticsService;
+    @Mock
+    private AuditLogService auditLogService;
 
     private AnalyticsController controller;
 
     @BeforeEach
     void setUp() {
-        controller = new AnalyticsController(analyticsService);
+        controller = new AnalyticsController(analyticsService, auditLogService);
     }
 
     @AfterEach
@@ -173,5 +180,38 @@ class AnalyticsControllerTest {
         // 运行时由 AuthInterceptor 返回 HTTP 401（code 20001）；此处验证控制器兜底
         assertBizCode(() -> controller.adminDashboard(), 20001);
         verifyNoInteractions(analyticsService);
+    }
+
+    // ------------------------------------------------------------------ audit-logs（M4 §3.2）
+
+    @Test
+    void auditLogs_seekerOrHr_forbidden20003() {
+        UserContext.set(new AuthUser(2, "SEEKER"));
+        assertBizCode(() -> controller.auditLogs(null, 1, 10), 20003);
+
+        UserContext.set(new AuthUser(3, "HR"));
+        assertBizCode(() -> controller.auditLogs("JOB_REVIEW", 1, 10), 20003);
+
+        verifyNoInteractions(auditLogService);
+    }
+
+    @Test
+    void auditLogs_withoutLogin_throws20001() {
+        assertBizCode(() -> controller.auditLogs(null, 1, 10), 20001);
+        verifyNoInteractions(auditLogService);
+    }
+
+    @Test
+    void auditLogs_adminRole_delegatesToService() {
+        UserContext.set(new AuthUser(1, "ADMIN"));
+        PageResult<AuditLogItem> expected = PageResult.of(1L, 2, 5, List.of(new AuditLogItem(
+                "JOB_REVIEW-11", "JOB_REVIEW", 1L, "JOB", 11L, "职位审核：通过", "risk_level: LOW",
+                OffsetDateTime.parse("2026-12-21T10:00:00+08:00"))));
+        when(auditLogService.listAuditLogs("JOB_REVIEW", 2, 5)).thenReturn(expected);
+
+        Result<PageResult<AuditLogItem>> result = controller.auditLogs("JOB_REVIEW", 2, 5);
+
+        assertThat(result.code()).isZero();
+        assertThat(result.data()).isSameAs(expected);
     }
 }

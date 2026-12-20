@@ -48,12 +48,13 @@ public class UserAdminController {
 
     /**
      * 启用 / 禁用用户：body {@code {status: "ACTIVE"|"DISABLED"}}（非法 10002）；
-     * 用户不存在 21001；目标 role=ADMIN → 20003；幂等（同状态再设也成功返回）。
+     * 用户不存在 21001；目标 role=ADMIN → 20003；幂等（同状态再设也成功返回）；
+     * 成功变更状态时写入管理端操作留痕（admin_id=当前管理员 uid）。
      */
     @PostMapping("/users/{id}/status")
     public Result<AdminUserItem> updateStatus(@PathVariable("id") long id,
                                               @Valid @RequestBody UpdateUserStatusRequest request) {
-        Roles.requireAdmin();
-        return Result.ok(adminUserService.updateStatus(id, request.status()));
+        long adminUid = Roles.requireAdmin();
+        return Result.ok(adminUserService.updateStatus(adminUid, id, request.status()));
     }
 }

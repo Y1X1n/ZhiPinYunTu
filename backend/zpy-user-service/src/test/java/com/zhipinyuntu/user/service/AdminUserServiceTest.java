@@ -4,6 +4,7 @@ import com.zhipinyuntu.common.error.BizException;
 import com.zhipinyuntu.common.result.PageResult;
 import com.zhipinyuntu.user.domain.User;
 import com.zhipinyuntu.user.dto.AdminUserItem;
+import com.zhipinyuntu.user.repository.AdminOperationRepository;
 import com.zhipinyuntu.user.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,7 +32,8 @@ import static org.mockito.Mockito.when;
 /**
  * AdminUserService 单测（Mockito 隔离 repository）：
  * 列表过滤（keyword / role / status）、非法参数 10002、分页边界、
- * 状态更新 ACTIVE↔DISABLED 与幂等、目标为 ADMIN → 20003、用户不存在 → 21001。
+ * 状态更新 ACTIVE↔DISABLED 与幂等（同时断言管理端操作留痕写入 admin_operations）、
+ * 目标为 ADMIN → 20003、用户不存在 → 21001。
  */
 @ExtendWith(MockitoExtension.class)
 class AdminUserServiceTest {
@@ -42,12 +44,14 @@ class AdminUserServiceTest {
 
     @Mock
     private UserRepository userRepository;
+    @Mock
+    private AdminOperationRepository adminOperationRepository;
 
     private AdminUserService service;
 
     @BeforeEach
     void setUp() {
-        service = new AdminUserService(userRepository);
+        service = new AdminUserService(userRepository, adminOperationRepository);
     }
 
     private static User user(long id, String phone, String nickname, String role, String status) {
@@ -145,76 +149,83 @@ class AdminUserServiceTest {
     // ------------------------------------------------------------------ updateStatus
 
     @Test
-    void updateStatus_activeToDisabled_updatesAndReturnsDisabledItem() {
+    void updateStatus_activeToDisabled_updatesReturnsDisabledItemAndWritesOperationLog() {
         User active = user(USER_ID, "13812345678", "小明", "SEEKER", "ACTIVE");
         User disabled = user(USER_ID, "13812345678", "小明", "SEEKER", "DISABLED");
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(active), Optional.of(disabled));
 
-        AdminUserItem item = service.updateStatus(USER_ID, "DISABLED");
+        AdminUserItem item = service.updateStatus(ADMIN_ID, USER_ID, "DISABLED");
 
         assertThat(item.id()).isEqualTo(USER_ID);
         assertThat(item.status()).isEqualTo("DISABLED");
         assertThat(item.role()).isEqualTo("SEEKER");
         verify(userRepository).updateStatus(USER_ID, "DISABLED");
+        verify(adminOperationRepository).insert(ADMIN_ID, USER_ID,
+                AdminOperationRepository.ACTION_USER_DISABLED, "status: ACTIVE → DISABLED");
     }
 
     @Test
-    void updateStatus_disabledToActive_updatesAndReturnsActiveItem() {
+    void updateStatus_disabledToActive_updatesReturnsActiveItemAndWritesOperationLog() {
         User disabled = user(USER_ID, "13812345678", "小明", "SEEKER", "DISABLED");
         User active = user(USER_ID, "13812345678", "小明", "SEEKER", "ACTIVE");
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(disabled), Optional.of(active));
 
-        AdminUserItem item = service.updateStatus(USER_ID, "ACTIVE");
+        AdminUserItem item = service.updateStatus(ADMIN_ID, USER_ID, "ACTIVE");
 
         assertThat(item.status()).isEqualTo("ACTIVE");
         verify(userRepository).updateStatus(USER_ID, "ACTIVE");
+        verify(adminOperationRepository).insert(ADMIN_ID, USER_ID,
+                AdminOperationRepository.ACTION_USER_ENABLED, "status: DISABLED → ACTIVE");
     }
 
     @Test
-    void updateStatus_sameStatus_isIdempotentWithoutWrite() {
+    void updateStatus_sameStatus_isIdempotentWithoutWriteOrOperationLog() {
         User active = user(USER_ID, "13812345678", "小明", "HR", "ACTIVE");
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(active));
 
-        AdminUserItem item = service.updateStatus(USER_ID, "ACTIVE");
+        AdminUserItem item = service.updateStatus(ADMIN_ID, USER_ID, "ACTIVE");
 
         assertThat(item.id()).isEqualTo(USER_ID);
         assertThat(item.status()).isEqualTo("ACTIVE");
         verify(userRepository, never()).updateStatus(anyLong(), anyString());
+        verifyNoInteractions(adminOperationRepository);
     }
 
     @Test
-    void updateStatus_adminTarget_throws20003() {
+    void updateStatus_adminTarget_throws20003WithoutOperationLog() {
         User admin = user(ADMIN_ID, "13800000000", "平台管理员", "ADMIN", "ACTIVE");
         when(userRepository.findById(ADMIN_ID)).thenReturn(Optional.of(admin));
 
-        assertThatThrownBy(() -> service.updateStatus(ADMIN_ID, "DISABLED"))
+        assertThatThrownBy(() -> service.updateStatus(ADMIN_ID, ADMIN_ID, "DISABLED"))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20003));
 
         verify(userRepository, never()).updateStatus(anyLong(), anyString());
+        verifyNoInteractions(adminOperationRepository);
     }
 
     @Test
-    void updateStatus_notFound_throws21001() {
+    void updateStatus_notFound_throws21001WithoutOperationLog() {
         when(userRepository.findById(99999L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.updateStatus(99999L, "DISABLED"))
+        assertThatThrownBy(() -> service.updateStatus(ADMIN_ID, 99999L, "DISABLED"))
                 .isInstanceOfSatisfying(BizException.class, ex -> {
                     assertThat(ex.getCode()).isEqualTo(21001);
                     assertThat(ex.getMessage()).isEqualTo("用户不存在");
                 });
 
         verify(userRepository, never()).updateStatus(anyLong(), anyString());
+        verifyNoInteractions(adminOperationRepository);
     }
 
     @Test
     void updateStatus_invalidStatus_throws10002() {
-        assertThatThrownBy(() -> service.updateStatus(USER_ID, "BANNED"))
+        assertThatThrownBy(() -> service.updateStatus(ADMIN_ID, USER_ID, "BANNED"))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
-        assertThatThrownBy(() -> service.updateStatus(USER_ID, "  "))
+        assertThatThrownBy(() -> service.updateStatus(ADMIN_ID, USER_ID, "  "))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
-        assertThatThrownBy(() -> service.updateStatus(USER_ID, null))
+        assertThatThrownBy(() -> service.updateStatus(ADMIN_ID, USER_ID, null))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
 
-        verifyNoInteractions(userRepository);
+        verifyNoInteractions(userRepository, adminOperationRepository);
     }
 }
