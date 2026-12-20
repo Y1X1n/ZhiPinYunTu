@@ -8,6 +8,7 @@ import MeView from '../views/MeView.vue';
 import HomeView from '../views/HomeView.vue';
 import JobsView from '../views/JobsView.vue';
 import JobDetailView from '../views/JobDetailView.vue';
+import FavoritesView from '../views/FavoritesView.vue';
 import CompanyView from '../views/CompanyView.vue';
 import ResumeView from '../views/ResumeView.vue';
 import ResumeUploadView from '../views/ResumeUploadView.vue';
@@ -34,7 +35,8 @@ const HOME_PATH = '/h5';
  * 应聘端 H5 路由表：与 PRD 8.2 页面清单一一对应（路径不得随意修改，要改先改 PRD）。
  * M1：首页推荐、职位搜索/详情、企业主页、在线简历编辑/附件解析/AI 诊断、投递记录/详情、消息中心；
  * M2：面试邀约、AI 面试房间、Offer 详情、沟通聊天（`/h5/chat/:conversationId`）；
- * M3：求职助手（`/h5/assistant`）、招聘会列表/详情（`/h5/fairs`、`/h5/fairs/:id`）。
+ * M3：求职助手（`/h5/assistant`）、招聘会列表/详情（`/h5/fairs`、`/h5/fairs/:id`）；
+ * M4：我的收藏（`/h5/favorites`，收藏职位列表）。
  */
 const routes: RouteRecordRaw[] = [
   {
@@ -68,6 +70,12 @@ const routes: RouteRecordRaw[] = [
         name: 'h5-job-detail',
         component: JobDetailView,
         meta: { title: '职位详情' },
+      },
+      {
+        path: 'favorites',
+        name: 'h5-favorites',
+        component: FavoritesView,
+        meta: { title: '我的收藏' },
       },
       {
         path: 'companies/:id',

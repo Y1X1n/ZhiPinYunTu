@@ -188,6 +188,21 @@ export const JOB_REPORT_REASONS: string[] = [
   '其他',
 ];
 
+/** 职位状态中文映射（M4 收藏列表：status !== 'PUBLISHED' 时置灰并标注；未知状态原样展示） */
+export const JOB_STATUS_LABELS: Record<string, string> = {
+  PUBLISHED: '招聘中',
+  PAUSED: '已暂停',
+  OFFLINE: '已下线',
+};
+
+export function jobStatusLabel(status?: string | null): string {
+  const key = String(status ?? '').trim();
+  if (!key) {
+    return '';
+  }
+  return JOB_STATUS_LABELS[key.toUpperCase()] ?? key;
+}
+
 /** 求职助手欢迎语（M3_CONTRACTS §6.1） */
 export const QA_WELCOME_MESSAGE =
   '你好，我是智聘云图求职助手，可以帮你优化简历、准备面试、解读职位。有什么可以帮你？';

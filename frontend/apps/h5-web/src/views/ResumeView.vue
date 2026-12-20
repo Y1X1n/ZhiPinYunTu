@@ -1,9 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { showToast } from 'vant';
-import { createResume, getMyResumes, getUser, updateResume } from '../api';
-import type { Resume, ResumePayload, WorkType } from '../api';
+import { showConfirmDialog, showToast } from 'vant';
+import {
+  createResume,
+  deleteResume,
+  getMyResumes,
+  getUser,
+  setDefaultResume,
+  setResumeVisibility,
+  updateResume,
+} from '../api';
+import type { Resume, ResumePayload, ResumeVisibility, WorkType } from '../api';
 import { WORK_TYPE_OPTIONS } from '../utils/constants';
 import { formatDateTime, getErrorMessage, toText } from '../utils/format';
 import { goBackOr } from '../utils/navigation';
@@ -11,9 +19,16 @@ import { getResumeId, isWorkType, pickDefaultResume, toResumePayload } from '../
 
 /**
  * 在线简历编辑（`/h5/resume`）：
- * - 进入时 GET /api/resume/resumes/mine（默认简历排前）；无简历展示「创建简历」按钮（保存时 POST 创建）；
+ * - 进入时 GET /api/resume/resumes/mine（默认简历排前）；无简历展示「创建简历」引导（保存时 POST 创建）；
+ * - M4 多份简历（M4_CONTRACTS §2、§5.1）：顶部「我的简历」切换区（横向 chips，名称 `basic.name || '未命名简历'`，
+ *   默认简历带「默认」标签）；点击切换 currentId 并重新填充编辑表单（不拦截未保存修改）；
+ *   操作条：「新建简历」（确认 → POST 最小初始数据 → 刷新列表并切到新简历）、「设为默认」（当前非默认时显示
+ *   → POST /{id}/default → 刷新列表 + toast）、「删除」（确认弹窗 → DELETE → 有剩余切到默认/第一份，否则回到空态）；
+ * - 可见性开关（van-switch，编辑区上方，无已保存简历时不显示）：「允许 HR 搜索到我的简历」，
+ *   值由当前简历 `visibility === 'OPEN_TO_RECOMMEND'` 驱动（缺省视同 APPLICATIONS_ONLY）；
+ *   切换乐观更新 + PUT /{id}/visibility（loading 防重复），失败回滚并 toast；
  * - 表单分区：基础信息 / 求职意向 / 教育经历 / 工作经历 / 项目经历 / 技能标签 / 自我评价；
- * - 「保存简历」：新建 POST /api/resume/resumes，已有 PUT /api/resume/resumes/{id}；
+ * - 「保存简历」：新建 POST /api/resume/resumes，已有 PUT /api/resume/resumes/{id}（不主动改 visibility，后端保留）；
  * - 顶部展示最近诊断摘要（lastDiagnosis.summary / completenessScore，如有）与入口
  *   → `/h5/resume/diagnosis`、「上传附件解析」→ `/h5/resume/upload`。
  */
@@ -53,11 +68,18 @@ const loadError = ref('');
 const saving = ref(false);
 /** 是否展示编辑表单：已有简历自动为 true；无简历点击「创建简历」后为 true（保存时创建） */
 const editing = ref(false);
-/** 当前简历主键：'' 表示尚未创建（保存时走 POST） */
-const resumeId = ref('');
-/** 已保存的简历文档（保留 lastDiagnosis / attachment 等非表单字段） */
+/** 本人简历列表（GET /api/resume/resumes/mine，默认简历排前） */
+const resumes = ref<Resume[]>([]);
+/** 当前选中简历主键（currentId）：'' 表示尚未创建（保存时走 POST）或无简历 */
+const currentId = ref('');
+/** 已保存的当前简历文档（保留 lastDiagnosis / attachment / visibility 等非表单字段） */
 const currentResume = ref<Resume | null>(null);
 const skillInput = ref('');
+/** 切换区操作 loading（防重复点击） */
+const creating = ref(false);
+const settingDefault = ref(false);
+const deleting = ref(false);
+const visibilitySaving = ref(false);
 
 const form = reactive({
   name: '',
@@ -82,6 +104,19 @@ const lastDiagnosisScore = computed(() => {
   const score = lastDiagnosis.value?.completenessScore;
   return typeof score === 'number' && Number.isFinite(score) ? Math.round(score) : null;
 });
+
+/** 当前选中的是已保存且非默认的简历时，展示「设为默认」 */
+const canSetDefault = computed(
+  () =>
+    Boolean(currentId.value) &&
+    Boolean(currentResume.value) &&
+    currentResume.value?.isDefault !== true,
+);
+
+/** 可见性开关值：当前简历 visibility === 'OPEN_TO_RECOMMEND'（缺省视同 APPLICATIONS_ONLY） */
+const visibilityOpen = computed(
+  () => currentResume.value?.visibility === 'OPEN_TO_RECOMMEND',
+);
 
 function numberToText(value: unknown): string {
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -136,23 +171,65 @@ function resetForm(): void {
   fillForm({});
 }
 
+/** 拉取本人简历列表（过滤掉无主键的脏数据） */
+async function fetchResumeList(): Promise<Resume[]> {
+  const list = await getMyResumes();
+  return (Array.isArray(list) ? list : []).filter((item) => getResumeId(item));
+}
+
+/** 简历展示名：`basic.name || '未命名简历'` */
+function resumeDisplayName(resume?: Resume | null): string {
+  return toText(resume?.basic?.name) || '未命名简历';
+}
+
+/** 新建简历的最小初始数据（POST /api/resume/resumes，M4_CONTRACTS §2） */
+function minimalResumePayload(): ResumePayload {
+  return {
+    basic: { name: '' },
+    intent: {},
+    educations: [],
+    experiences: [],
+    projects: [],
+    skills: [],
+    selfEvaluation: '',
+  };
+}
+
+/** 将指定简历设为当前编辑对象（切换 currentId 并重新填充编辑表单） */
+function applyResume(resume: Resume): void {
+  currentResume.value = resume;
+  currentId.value = getResumeId(resume);
+  fillForm(resume);
+  editing.value = true;
+}
+
+/** 回到空态（无任何简历）：清空列表与表单，展示创建引导 */
+function clearToEmpty(): void {
+  resumes.value = [];
+  currentResume.value = null;
+  currentId.value = '';
+  resetForm();
+  editing.value = false;
+}
+
+/** 更新列表缓存中某份简历的字段（不触发网络请求、不改动编辑表单） */
+function patchResumeInList(id: string, patch: Partial<Resume>): void {
+  resumes.value = resumes.value.map((item) =>
+    getResumeId(item) === id ? { ...item, ...patch } : item,
+  );
+}
+
 async function loadResumes(): Promise<void> {
   loading.value = true;
   loadError.value = '';
   try {
-    const list = await getMyResumes();
-    const valid = (Array.isArray(list) ? list : []).filter((item) => getResumeId(item));
+    const valid = await fetchResumeList();
+    resumes.value = valid;
     const target = pickDefaultResume(valid);
     if (target) {
-      currentResume.value = target;
-      resumeId.value = getResumeId(target);
-      fillForm(target);
-      editing.value = true;
+      applyResume(target);
     } else {
-      currentResume.value = null;
-      resumeId.value = '';
-      resetForm();
-      editing.value = false;
+      clearToEmpty();
     }
   } catch (err) {
     loadError.value = getErrorMessage(err, '简历加载失败，请稍后重试');
@@ -162,10 +239,215 @@ async function loadResumes(): Promise<void> {
   }
 }
 
+/**
+ * 仅从服务端同步简历列表与当前简历的非表单字段（如 isDefault / visibility），不改动编辑表单；
+ * 若当前简历已不存在则切到默认/第一份，无简历时回到空态。
+ */
+async function syncResumeList(): Promise<void> {
+  const valid = await fetchResumeList();
+  resumes.value = valid;
+  const id = currentId.value;
+  if (!id) {
+    return;
+  }
+  const matched = valid.find((item) => getResumeId(item) === id);
+  if (matched) {
+    currentResume.value = {
+      ...matched,
+      visibility: matched.visibility ?? currentResume.value?.visibility,
+    };
+    return;
+  }
+  const fallback = pickDefaultResume(valid);
+  if (fallback) {
+    applyResume(fallback);
+  } else {
+    clearToEmpty();
+  }
+}
+
+/** 点击切换区中的简历：直接切换（不拦截未保存修改）并重新填充编辑表单 */
+function switchResume(resume: Resume): void {
+  const id = getResumeId(resume);
+  if (!id || creating.value || deleting.value || saving.value) {
+    return;
+  }
+  if (id === currentId.value && editing.value && currentResume.value) {
+    return;
+  }
+  applyResume(resume);
+}
+
+/** 新建简历：确认 → POST 最小初始数据 → 刷新列表并切到新简历 */
+async function onNewResume(): Promise<void> {
+  if (creating.value || deleting.value || saving.value) {
+    return;
+  }
+  try {
+    await showConfirmDialog({
+      title: '新建简历',
+      message: '将创建一份新的空白简历，创建后可继续编辑并保存。',
+      confirmButtonText: '创建',
+      cancelButtonText: '取消',
+    });
+  } catch {
+    // 用户取消
+    return;
+  }
+  creating.value = true;
+  try {
+    const created = await createResume(minimalResumePayload());
+    const createdId = getResumeId(created);
+    try {
+      resumes.value = await fetchResumeList();
+    } catch {
+      // 列表刷新失败：沿用本地缓存，下方用创建返回体兜底
+    }
+    if (createdId && !resumes.value.some((item) => getResumeId(item) === createdId)) {
+      // 列表未包含新简历（刷新失败或延迟）：用创建返回体兜底加入列表
+      resumes.value = [...resumes.value, created];
+    }
+    if (createdId) {
+      const target = resumes.value.find((item) => getResumeId(item) === createdId) ?? created;
+      applyResume(target);
+      showToast('新简历已创建');
+    } else {
+      // 后端未返回简历 ID：退回草稿模式（保存时再走 POST）
+      currentResume.value = null;
+      currentId.value = '';
+      resetForm();
+      editing.value = true;
+    }
+  } catch (err) {
+    showToast(getErrorMessage(err, '新建简历失败，请稍后重试'));
+  } finally {
+    creating.value = false;
+  }
+}
+
+/** 设为默认：POST /{id}/default → 刷新列表 + toast */
+async function onSetDefault(): Promise<void> {
+  const id = currentId.value;
+  if (!id || settingDefault.value || currentResume.value?.isDefault === true) {
+    return;
+  }
+  settingDefault.value = true;
+  try {
+    await setDefaultResume(id);
+    // 本地先更新默认标记（列表 + 当前简历），再从服务端同步列表
+    resumes.value = resumes.value.map((item) => ({
+      ...item,
+      isDefault: getResumeId(item) === id,
+    }));
+    if (currentResume.value && currentId.value === id) {
+      currentResume.value = { ...currentResume.value, isDefault: true };
+    }
+    try {
+      await syncResumeList();
+    } catch {
+      // 列表同步失败不回滚已成功的设置
+    }
+    showToast('已设为默认简历');
+  } catch (err) {
+    showToast(getErrorMessage(err, '设置默认简历失败，请稍后重试'));
+  } finally {
+    settingDefault.value = false;
+  }
+}
+
+/** 删除当前简历：确认弹窗 → DELETE → 刷新列表；有剩余切到默认/第一份，无则回到空态 */
+async function onDeleteResume(): Promise<void> {
+  const id = currentId.value;
+  if (!id || deleting.value || creating.value || saving.value) {
+    return;
+  }
+  const name = resumeDisplayName(currentResume.value);
+  try {
+    await showConfirmDialog({
+      title: '删除简历',
+      message: `确定删除「${name}」吗？删除后不可恢复。`,
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+      confirmButtonColor: '#ee0a24',
+    });
+  } catch {
+    // 用户取消
+    return;
+  }
+  deleting.value = true;
+  try {
+    await deleteResume(id);
+    let valid: Resume[];
+    try {
+      valid = await fetchResumeList();
+    } catch {
+      // 列表刷新失败：本地移除已删除简历，保证界面不残留已删除项
+      valid = resumes.value.filter((item) => getResumeId(item) !== id);
+    }
+    resumes.value = valid;
+    const next = pickDefaultResume(valid);
+    if (next) {
+      applyResume(next);
+    } else {
+      clearToEmpty();
+    }
+    showToast('简历已删除');
+  } catch (err) {
+    showToast(getErrorMessage(err, '删除失败，请稍后重试'));
+  } finally {
+    deleting.value = false;
+  }
+}
+
+/**
+ * 可见性开关切换：乐观更新 + PUT /{id}/visibility（loading 防重复）；
+ * 成功以服务端返回为准并 toast，失败回滚开关并 toast。
+ */
+async function onToggleVisibility(value: boolean): Promise<void> {
+  const id = currentId.value;
+  const current = currentResume.value;
+  if (!id || !current || visibilitySaving.value) {
+    return;
+  }
+  const previous: ResumeVisibility =
+    current.visibility === 'OPEN_TO_RECOMMEND' ? 'OPEN_TO_RECOMMEND' : 'APPLICATIONS_ONLY';
+  const next: ResumeVisibility = value ? 'OPEN_TO_RECOMMEND' : 'APPLICATIONS_ONLY';
+  if (previous === next) {
+    return;
+  }
+  visibilitySaving.value = true;
+  currentResume.value = { ...current, visibility: next };
+  patchResumeInList(id, { visibility: next });
+  try {
+    const result = await setResumeVisibility(id, next);
+    const confirmed: ResumeVisibility =
+      result?.visibility === 'OPEN_TO_RECOMMEND' || result?.visibility === 'APPLICATIONS_ONLY'
+        ? result.visibility
+        : next;
+    if (currentId.value === id && currentResume.value) {
+      currentResume.value = { ...currentResume.value, visibility: confirmed };
+    }
+    patchResumeInList(id, { visibility: confirmed });
+    showToast(
+      confirmed === 'OPEN_TO_RECOMMEND'
+        ? '已开启：HR 可在人才搜索中发现你'
+        : '已关闭：简历仅对你投递的企业可见',
+    );
+  } catch (err) {
+    if (currentId.value === id && currentResume.value) {
+      currentResume.value = { ...currentResume.value, visibility: previous };
+    }
+    patchResumeInList(id, { visibility: previous });
+    showToast(getErrorMessage(err, '可见性设置失败，请稍后重试'));
+  } finally {
+    visibilitySaving.value = false;
+  }
+}
+
 function onCreateClick(): void {
   const user = getUser();
   currentResume.value = null;
-  resumeId.value = '';
+  currentId.value = '';
   resetForm();
   form.name = toText(user?.nickname);
   form.phone = toText(user?.phone);
@@ -362,6 +644,8 @@ function mergeSavedResume(
     id: savedId,
     _id: savedId,
     isDefault: saved?.isDefault ?? previous?.isDefault,
+    // PUT 不携带 visibility（后端保留原值）；若保存响应带 visibility 则以服务端为准
+    visibility: saved?.visibility ?? previous?.visibility ?? null,
     basic: saved?.basic ?? payload.basic,
     intent: saved?.intent ?? payload.intent,
     educations: saved?.educations ?? payload.educations,
@@ -408,23 +692,30 @@ async function onSave(): Promise<void> {
     return;
   }
   saving.value = true;
-  const isCreate = !resumeId.value;
+  const isCreate = !currentId.value;
   try {
     const payload = buildPayload();
     const previous = currentResume.value;
-    const saved = resumeId.value
-      ? await updateResume(resumeId.value, payload)
+    const saved = currentId.value
+      ? await updateResume(currentId.value, payload)
       : await createResume(payload);
-    const savedId = (saved ? getResumeId(saved) : '') || resumeId.value;
+    const savedId = (saved ? getResumeId(saved) : '') || currentId.value;
     if (!savedId) {
       showToast('保存失败：未获取到简历 ID，请稍后重试');
       return;
     }
     const merged = mergeSavedResume(previous, payload, saved ?? null, savedId);
-    resumeId.value = savedId;
+    const exists = resumes.value.some((item) => getResumeId(item) === savedId);
+    currentId.value = savedId;
     currentResume.value = merged;
     fillForm(merged);
     editing.value = true;
+    // 同步切换区列表：替换已有项（名称等可能变化）或追加新建简历
+    if (exists) {
+      patchResumeInList(savedId, merged);
+    } else {
+      resumes.value = [...resumes.value, merged];
+    }
     showToast(isCreate ? '简历创建成功' : '保存成功');
   } catch (err) {
     showToast(getErrorMessage(err, '保存失败，请稍后重试'));
@@ -464,6 +755,72 @@ onMounted(() => {
     </div>
 
     <template v-else>
+      <!-- 我的简历切换区（M4 §5.1：多份简历 / 默认 / 新建 / 删除） -->
+      <section v-if="resumes.length > 0" class="resume-switcher">
+        <div class="switcher-head">
+          <h2 class="section-title section-title-inline">我的简历</h2>
+          <span class="switcher-count">共 {{ resumes.length }} 份</span>
+        </div>
+        <div class="resume-chips" role="tablist" aria-label="我的简历列表">
+          <button
+            v-for="item in resumes"
+            :key="getResumeId(item)"
+            type="button"
+            role="tab"
+            class="resume-chip"
+            :class="{ active: editing && getResumeId(item) === currentId }"
+            :aria-selected="editing && getResumeId(item) === currentId"
+            @click="switchResume(item)"
+          >
+            <span class="resume-chip-name">{{ resumeDisplayName(item) }}</span>
+            <van-tag v-if="item.isDefault" type="primary" round class="resume-chip-tag">默认</van-tag>
+          </button>
+        </div>
+        <div class="switcher-ops">
+          <van-button
+            size="small"
+            round
+            plain
+            type="primary"
+            icon="plus"
+            :loading="creating"
+            loading-text="创建中..."
+            :disabled="creating || deleting || saving"
+            @click="onNewResume"
+          >
+            新建简历
+          </van-button>
+          <van-button
+            v-if="canSetDefault"
+            size="small"
+            round
+            plain
+            type="success"
+            icon="passed"
+            :loading="settingDefault"
+            loading-text="设置中..."
+            :disabled="settingDefault || deleting || creating || saving"
+            @click="onSetDefault"
+          >
+            设为默认
+          </van-button>
+          <van-button
+            v-if="currentId"
+            size="small"
+            round
+            plain
+            type="danger"
+            icon="delete-o"
+            :loading="deleting"
+            loading-text="删除中..."
+            :disabled="deleting || creating || saving"
+            @click="onDeleteResume"
+          >
+            删除
+          </van-button>
+        </div>
+      </section>
+
       <!-- 顶部：最近诊断摘要 + 入口 -->
       <section class="resume-top">
         <div v-if="lastDiagnosis" class="card diagnosis-summary-card">
@@ -516,10 +873,31 @@ onMounted(() => {
 
       <!-- 编辑表单 -->
       <template v-else>
-        <div v-if="!resumeId" class="resume-new-tip">
+        <div v-if="!currentId" class="resume-new-tip">
           <van-icon name="info-o" />
           <span>正在创建新简历，填写完成后点击底部「保存简历」生成在线简历</span>
         </div>
+
+        <!-- 可见性开关（M4 §5.1：允许 HR 人才搜索；仅已保存的当前简历显示） -->
+        <van-cell-group v-if="currentId && currentResume" inset class="visibility-group">
+          <van-cell
+            title="允许 HR 搜索到我的简历"
+            label="开启后可被企业 HR 在人才搜索中发现（推荐机会）"
+            center
+            class="visibility-cell"
+          >
+            <template #right-icon>
+              <van-switch
+                :model-value="visibilityOpen"
+                :loading="visibilitySaving"
+                size="22px"
+                active-color="#1989fa"
+                aria-label="允许 HR 搜索到我的简历"
+                @update:model-value="onToggleVisibility"
+              />
+            </template>
+          </van-cell>
+        </van-cell-group>
 
         <section class="card form-section">
           <h2 class="section-title">基础信息</h2>
@@ -752,6 +1130,86 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.resume-switcher {
+  margin: 10px 12px 0;
+  padding: 12px;
+  background-color: #ffffff;
+  border-radius: 10px;
+}
+
+.switcher-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.switcher-count {
+  font-size: 12px;
+  color: #969799;
+}
+
+.resume-chips {
+  display: flex;
+  gap: 8px;
+  padding-bottom: 2px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.resume-chip {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  max-width: 220px;
+  padding: 7px 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #646566;
+  background-color: #f7f8fa;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.resume-chip.active {
+  font-weight: 600;
+  color: #1989fa;
+  background-color: #e8f3ff;
+  border-color: #1989fa;
+}
+
+.resume-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resume-chip-tag {
+  flex-shrink: 0;
+  transform: scale(0.85);
+}
+
+.switcher-ops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.switcher-ops .van-button {
+  margin-left: 0;
+}
+
+.visibility-group {
+  margin-top: 10px;
+}
+
+.visibility-cell :deep(.van-cell__label) {
+  line-height: 1.5;
+}
+
 .resume-top {
   padding-top: 10px;
 }

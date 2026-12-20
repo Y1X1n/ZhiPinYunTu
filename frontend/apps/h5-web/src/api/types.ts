@@ -15,6 +15,18 @@ export type WorkType = 'FULL_TIME' | 'PART_TIME' | 'INTERN';
 /** 简历诊断问题严重程度 */
 export type DiagnosisSeverity = 'HIGH' | 'MEDIUM' | 'LOW';
 
+/**
+ * 简历可见性（M4_CONTRACTS §2）：
+ * APPLICATIONS_ONLY 仅投递时可见（默认，缺省视同）；OPEN_TO_RECOMMEND 允许 HR 在人才搜索中发现。
+ */
+export type ResumeVisibility = 'APPLICATIONS_ONLY' | 'OPEN_TO_RECOMMEND';
+
+/** PUT /api/resume/resumes/{id}/visibility 返回结构 */
+export interface ResumeVisibilityResult {
+  id: string;
+  visibility: ResumeVisibility;
+}
+
 export interface ResumeBasic {
   name?: string | null;
   phone?: string | null;
@@ -99,6 +111,8 @@ export interface Resume {
   attachment?: ResumeAttachment | null;
   lastDiagnosis?: ResumeDiagnosis | null;
   diagnosedAt?: string | null;
+  /** M4 新增：可见性（缺省视同 APPLICATIONS_ONLY；不随 PUT 更新，走专门的可见性接口） */
+  visibility?: ResumeVisibility | null;
   createdAt?: string | null;
   updatedAt?: string | null;
 }
@@ -493,4 +507,33 @@ export interface ReportJobResult {
   id: EntityId;
   jobId: EntityId;
   status: string;
+}
+
+/* ============================== 收藏职位（M4 §1） ============================== */
+
+/** POST / DELETE /api/job/jobs/{jobId}/favorite 响应 */
+export interface FavoriteToggleResult {
+  jobId: EntityId;
+  favorited: boolean;
+}
+
+/**
+ * GET /api/job/favorites/mine 列表项（按收藏时间倒序，含已下线职位）。
+ * 注意：`id` 字段即职位 id（jobId）；`status` 原样返回（PUBLISHED / PAUSED / OFFLINE 等）。
+ */
+export interface FavoriteJobItem {
+  id: EntityId;
+  title: string;
+  companyId?: EntityId | null;
+  companyName?: string | null;
+  city?: string | null;
+  category?: string | null;
+  workType?: string | null;
+  salaryMin?: number | null;
+  salaryMax?: number | null;
+  salaryNegotiable?: boolean | null;
+  experience?: string | null;
+  education?: string | null;
+  status?: string | null;
+  favoritedAt?: string | null;
 }

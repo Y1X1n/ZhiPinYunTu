@@ -108,6 +108,12 @@ onMounted(() => {
         @click="router.push('/h5/resume')"
       />
       <van-cell
+        title="我的收藏"
+        icon="star-o"
+        is-link
+        @click="router.push('/h5/favorites')"
+      />
+      <van-cell
         title="AI 简历诊断"
         icon="bulb-o"
         is-link

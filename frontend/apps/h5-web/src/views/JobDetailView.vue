@@ -3,7 +3,15 @@ import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { showToast } from 'vant';
 import { ApiError, getToken } from '@zpy/shared';
-import { applyForJob, getJobDetail, getMyResumes, reportJob } from '../api';
+import {
+  applyForJob,
+  favoriteJob,
+  getJobDetail,
+  getMyFavorites,
+  getMyResumes,
+  reportJob,
+  unfavoriteJob,
+} from '../api';
 import type { JobDetail, Resume } from '../api';
 import { JOB_REPORT_REASONS } from '../utils/constants';
 import { formatDateTime, formatSalary, formatWorkType, formatWeight, getErrorMessage, toText } from '../utils/format';
@@ -17,12 +25,17 @@ import { getResumeId, pickDefaultResume } from '../utils/resume';
  *   无简历 → 提示并跳 `/h5/resume`）→ 确认 → POST /api/application/applications {jobId, resumeId}
  *   → 成功 toast + replace `/h5/applications`；失败展示 ApiError.message（40001 已投递过、40002 已下线等）；
  * - 职位不存在（40010）/ 已下线（40002）展示空态；
+ * - 收藏职位（M4_CONTRACTS §1、§5.1）：进入详情后用 GET /api/job/favorites/mine?page=1&pageSize=100
+ *   判断当前职位是否已收藏（失败忽略，按未收藏展示）；点击「收藏 / 已收藏」→ POST / DELETE
+ *   /api/job/jobs/{id}/favorite → 成功切换态并 toast「已收藏 / 已取消收藏」，失败 toast ApiError.message；
  * - 举报职位（M3_CONTRACTS §3、§6.1）：职位详情加载成功且有登录 token 时展示「举报该职位」按钮 →
  *   底部弹层选择举报原因（默认第一项）+ 补充说明（选填，≤200 字）→ POST /api/job/jobs/{id}/report
  *   {reason, detail} → 成功 toast「举报已提交，平台将尽快核实」并关闭弹层；失败 toast 后端 message。
  */
 const JOB_GONE_CODES = [40002, 40010];
 const DEFAULT_REPORT_REASON = JOB_REPORT_REASONS[0] ?? '';
+/** 进入详情时用于判断「是否已收藏」的拉取条数（契约建议 pageSize=100） */
+const FAVORITE_CHECK_PAGE_SIZE = 100;
 
 const route = useRoute();
 const router = useRouter();
@@ -43,10 +56,25 @@ const reportReason = ref(DEFAULT_REPORT_REASON);
 const reportDetail = ref('');
 const reportSubmitting = ref(false);
 
+/** 收藏态：进入详情时查询一次（失败按未收藏展示），点击收藏/取消收藏后更新 */
+const favorited = ref(false);
+const favoriteToggling = ref(false);
+/** 用户本次进入详情后是否已操作过收藏（避免迟到的初始查询覆盖用户操作） */
+let favoriteTouched = false;
+
 const jobIdParam = computed(() => String(route.params.id ?? ''));
+
+/** 当前职位 id（优先详情数据，其次路由参数） */
+const currentJobId = computed(() => {
+  const id = job.value?.id;
+  return id === null || id === undefined ? jobIdParam.value : String(id);
+});
 
 /** 举报入口：仅在职位数据存在且本地有登录 token 时展示（页面本身已由路由守卫要求登录） */
 const canReport = computed(() => Boolean(job.value) && !gone.value && Boolean(getToken()));
+
+/** 收藏入口：与举报入口同条件（职位存在且已登录） */
+const canFavorite = computed(() => Boolean(job.value) && !gone.value && Boolean(getToken()));
 
 const salaryText = computed(() =>
   job.value
@@ -100,8 +128,11 @@ async function loadJob(): Promise<void> {
   loading.value = true;
   loadError.value = '';
   gone.value = false;
+  favorited.value = false;
+  favoriteTouched = false;
   try {
     job.value = await getJobDetail(jobIdParam.value);
+    void loadFavoriteState(currentJobId.value);
   } catch (err) {
     job.value = null;
     if (err instanceof ApiError && JOB_GONE_CODES.includes(err.code)) {
@@ -112,6 +143,59 @@ async function loadJob(): Promise<void> {
     }
   } finally {
     loading.value = false;
+  }
+}
+
+/**
+ * 查询当前职位是否已收藏：GET /api/job/favorites/mine?page=1&pageSize=100。
+ * 接口失败忽略（按未收藏展示）；若用户已在本页操作过收藏则不再回写，避免覆盖用户操作。
+ */
+async function loadFavoriteState(jobId: string): Promise<void> {
+  if (!jobId) {
+    return;
+  }
+  try {
+    const result = await getMyFavorites({ page: 1, pageSize: FAVORITE_CHECK_PAGE_SIZE });
+    if (favoriteTouched) {
+      return;
+    }
+    const list = Array.isArray(result?.items) ? result.items : [];
+    favorited.value = list.some((item) => String(item.id) === jobId);
+  } catch {
+    // 收藏状态查询失败：忽略，按未收藏展示
+    if (!favoriteTouched) {
+      favorited.value = false;
+    }
+  }
+}
+
+async function toggleFavorite(): Promise<void> {
+  const current = job.value;
+  if (!current || favoriteToggling.value) {
+    return;
+  }
+  const targetId = currentJobId.value;
+  if (!targetId) {
+    return;
+  }
+  favoriteToggling.value = true;
+  try {
+    if (favorited.value) {
+      await unfavoriteJob(targetId);
+      favorited.value = false;
+      favoriteTouched = true;
+      showToast('已取消收藏');
+    } else {
+      await favoriteJob(targetId);
+      favorited.value = true;
+      favoriteTouched = true;
+      showToast('已收藏');
+    }
+  } catch (err) {
+    // 40002 职位已下线 / 40010 职位不存在 等：统一展示后端 message
+    showToast(getErrorMessage(err, '操作失败，请稍后重试'));
+  } finally {
+    favoriteToggling.value = false;
   }
 }
 
@@ -352,8 +436,22 @@ onMounted(() => {
         </div>
       </section>
 
-      <div v-if="canReport" class="job-report-row">
-        <van-button size="small" plain round class="job-report-btn" @click="openReport">
+      <div v-if="canReport" class="job-actions-row">
+        <van-button
+          v-if="canFavorite"
+          size="small"
+          plain
+          round
+          class="job-action-btn job-favorite-btn"
+          :class="{ 'is-active': favorited }"
+          :icon="favorited ? 'star' : 'star-o'"
+          :loading="favoriteToggling"
+          :disabled="favoriteToggling"
+          @click="toggleFavorite"
+        >
+          {{ favorited ? '已收藏' : '收藏' }}
+        </van-button>
+        <van-button size="small" plain round class="job-action-btn job-report-btn" @click="openReport">
           举报该职位
         </van-button>
       </div>
@@ -648,15 +746,30 @@ onMounted(() => {
   padding: 0 4px;
 }
 
-.job-report-row {
+.job-actions-row {
   display: flex;
   justify-content: center;
+  gap: 12px;
   padding: 14px 12px 0;
+}
+
+.job-action-btn {
+  margin-left: 0;
+}
+
+.job-favorite-btn {
+  color: #969799;
+  border-color: #dcdee0;
 }
 
 .job-report-btn {
   color: #969799;
   border-color: #dcdee0;
+}
+
+.job-favorite-btn.is-active {
+  color: #ff976a;
+  border-color: #ff976a;
 }
 
 .report-sheet {
