@@ -52,7 +52,21 @@
             <artifactId>spring-security-crypto</artifactId>
         </dependency>
 
-        <!-- 单测（JUnit 5 + AssertJ），不依赖数据库 -->
+        <!-- 对象存储（S3 协议，MinIO Java SDK）：optional，仅引入该依赖的服务（company/resume）启用 S3StorageClient -->
+        <dependency>
+            <groupId>io.minio</groupId>
+            <artifactId>minio</artifactId>
+            <version>8.5.17</version>
+            <optional>true</optional>
+        </dependency>
+        <!-- Kafka 生产者封装（EventPublisher）：optional，仅引入 spring-kafka 且存在 KafkaTemplate 的服务启用 -->
+        <dependency>
+            <groupId>org.springframework.kafka</groupId>
+            <artifactId>spring-kafka</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- 单测（JUnit 5 + AssertJ + Mockito），不依赖数据库 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>

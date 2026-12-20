@@ -7,6 +7,7 @@ import com.zhipinyuntu.common.auth.JwtService;
 import com.zhipinyuntu.common.auth.PasswordHasher;
 import com.zhipinyuntu.common.error.GlobalExceptionHandler;
 import com.zhipinyuntu.common.trace.TraceIdFilter;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -65,12 +66,17 @@ public class ZpyCommonAutoConfiguration {
     }
 
     /**
-     * 登录态校验拦截器：放行 @PublicApi，其余 /api/** 校验 Bearer Token。
+     * 登录态校验拦截器：校验 @InternalApi（X-Internal-Token），放行 @PublicApi，其余 /api/** 校验 Bearer Token。
+     *
+     * <p>内部接口 Token 取值优先级：{@code zpy.internal-token} 配置项 → 环境变量 {@code INTERNAL_TOKEN}
+     * → 默认 {@code zpy-internal-dev-token}。</p>
      */
     @Bean
     @ConditionalOnMissingBean
-    public AuthInterceptor authInterceptor(JwtService jwtService, ObjectMapper objectMapper) {
-        return new AuthInterceptor(jwtService, objectMapper);
+    public AuthInterceptor authInterceptor(JwtService jwtService, ObjectMapper objectMapper,
+                                           @Value("${zpy.internal-token:${INTERNAL_TOKEN:zpy-internal-dev-token}}")
+                                           String internalToken) {
+        return new AuthInterceptor(jwtService, objectMapper, internalToken);
     }
 
     /**

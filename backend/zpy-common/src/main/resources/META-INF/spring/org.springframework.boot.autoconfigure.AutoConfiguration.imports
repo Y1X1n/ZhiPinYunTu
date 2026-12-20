@@ -1,1 +1,3 @@
 com.zhipinyuntu.common.autoconfigure.ZpyCommonAutoConfiguration
+com.zhipinyuntu.common.autoconfigure.S3AutoConfiguration
+com.zhipinyuntu.common.autoconfigure.EventPublisherAutoConfiguration

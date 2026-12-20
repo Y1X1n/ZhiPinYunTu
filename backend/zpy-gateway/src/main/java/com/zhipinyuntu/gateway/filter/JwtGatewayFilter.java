@@ -24,17 +24,18 @@ import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 import java.nio.charset.StandardCharsets;
-import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * 网关统一 JWT 校验过滤器（WebFlux {@link GlobalFilter}，ACC-02 / DEV_STANDARDS §4.6）。
+ * 网关统一 JWT 校验过滤器（WebFlux {@link GlobalFilter}，ACC-02 / DEV_STANDARDS §4.6 / M1_CONTRACTS §1.4）。
  *
  * <ul>
- *   <li>仅作用于 {@code /api/**}；放行 {@code /api/*}{@code /health}、{@code /api/user/auth/register}、
- *       {@code /api/user/auth/login}（以及 CORS 预检 OPTIONS）；非 /api 路径（如 /actuator/**）直接放行；</li>
- *   <li>要求请求头 {@code Authorization: Bearer <token>} 且用 {@code zpy.jwt.secret} 验签通过；</li>
- *   <li>不通过直接返回 HTTP 401 + {@code Result} JSON（code 20001，含 traceId）；通过则透传，不改写业务头。</li>
+ *   <li>仅作用于 {@code /api/**}；非 /api 路径（如 /actuator/**）与 CORS 预检 OPTIONS 直接放行；</li>
+ *   <li>请求<b>未携带</b> {@code Authorization} 头时直接放行，由下游 {@code @PublicApi} / {@code AuthInterceptor}
+ *       做最终鉴权（双层校验：公开接口无需 Token，受保护接口由业务服务返回 401 / 20001）；</li>
+ *   <li>请求<b>携带</b> {@code Authorization} 头时，要求 {@code Bearer <token>} 且用 {@code zpy.jwt.secret}
+ *       验签通过；无效 / 过期 / 格式错误直接返回 HTTP 401 + {@code Result} JSON（code 20001，含 traceId）；</li>
+ *   <li>验签通过则原样透传，不改写业务头。</li>
  * </ul>
  *
  * @author zhipinyuntu
@@ -44,8 +45,6 @@ public class JwtGatewayFilter implements GlobalFilter, Ordered {
 
     private static final Logger log = LoggerFactory.getLogger(JwtGatewayFilter.class);
     private static final String BEARER_PREFIX = "Bearer ";
-    private static final Set<String> PUBLIC_PATHS = Set.of("/api/user/auth/register", "/api/user/auth/login");
-    private static final Pattern HEALTH_PATH = Pattern.compile("^/api/[^/]+/health$");
     private static final Pattern SAFE_TRACE_ID = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
 
     private final JwtService jwtService;
@@ -60,13 +59,17 @@ public class JwtGatewayFilter implements GlobalFilter, Ordered {
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         ServerHttpRequest request = exchange.getRequest();
         String path = request.getURI().getPath();
-        if (!requiresAuth(path) || HttpMethod.OPTIONS.equals(request.getMethod())) {
+        if (path == null || !path.startsWith("/api/") || HttpMethod.OPTIONS.equals(request.getMethod())) {
             return chain.filter(exchange);
         }
         String header = request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
-        if (header == null || header.length() <= BEARER_PREFIX.length()
+        if (header == null) {
+            // 无 Authorization：透传给下游，由 @PublicApi / AuthInterceptor 最终鉴权（双层校验）
+            return chain.filter(exchange);
+        }
+        if (header.length() <= BEARER_PREFIX.length()
                 || !header.regionMatches(true, 0, BEARER_PREFIX, 0, BEARER_PREFIX.length())) {
-            log.debug("网关拒绝未携带 Bearer Token 的请求: {} {}", request.getMethod(), path);
+            log.debug("网关拒绝 Authorization 格式错误的请求: {} {}", request.getMethod(), path);
             return unauthorized(exchange);
         }
         try {
@@ -76,16 +79,6 @@ public class JwtGatewayFilter implements GlobalFilter, Ordered {
             log.debug("网关拒绝无效 Token 的请求: {} {} code={}", request.getMethod(), path, ex.getCode());
             return unauthorized(exchange);
         }
-    }
-
-    private boolean requiresAuth(String path) {
-        if (path == null || !path.startsWith("/api/")) {
-            return false;
-        }
-        if (PUBLIC_PATHS.contains(path) || HEALTH_PATH.matcher(path).matches()) {
-            return false;
-        }
-        return true;
     }
 
     private Mono<Void> unauthorized(ServerWebExchange exchange) {
