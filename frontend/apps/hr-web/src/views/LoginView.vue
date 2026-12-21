@@ -5,12 +5,14 @@ import { ElMessage } from 'element-plus';
 import type { FormInstance, FormRules } from 'element-plus';
 import { ApiError, clearAuth, login, register, setAuth } from '@zpy/shared';
 import type { UserRole } from '@zpy/shared';
+import ForgotPasswordDialog from '../components/ForgotPasswordDialog.vue';
 
 /**
  * 登录 / 注册（PRD 8.1，ACC-01 / ACC-02）：
  * - 登录：POST /api/user/auth/login；
  * - 注册：POST /api/user/auth/register（role=HR，注册成功即自动登录）；
- * - 仅 HR 角色可进入招聘端：角色不符时提示「该账号不可登录本端」且不保存 token（ACC-03）。
+ * - 仅 HR 角色可进入招聘端：角色不符时提示「该账号不可登录本端」且不保存 token（ACC-03）；
+ * - 忘记密码入口（ACC-06 / M8）：打开 ForgotPasswordDialog（验证码找回密码，成功后回填账号）。
  */
 const EXPECTED_ROLE: UserRole = 'HR';
 const HOME_PATH = '/dashboard';
@@ -26,6 +28,7 @@ const mode = ref<Mode>('login');
 const submitting = ref(false);
 const errorMessage = ref('');
 const formRef = ref<FormInstance>();
+const forgotVisible = ref(false);
 
 const form = reactive({
   phone: '',
@@ -122,6 +125,21 @@ function switchMode(): void {
 function showError(message: string): void {
   errorMessage.value = message;
   ElMessage.error(message);
+}
+
+/** 打开忘记密码对话框 */
+function openForgot(): void {
+  errorMessage.value = '';
+  forgotVisible.value = true;
+}
+
+/** 密码重置成功：若账号为手机号则回填登录表单，清空密码等待重新登录 */
+function onResetSuccess(account: string): void {
+  if (PHONE_PATTERN.test(account)) {
+    form.phone = account;
+  }
+  form.password = '';
+  errorMessage.value = '';
 }
 
 async function onSubmit(): Promise<void> {
@@ -266,11 +284,22 @@ async function onSubmit(): Promise<void> {
           </el-button>
           <p v-if="errorMessage" class="login-error" role="alert">{{ errorMessage }}</p>
           <div class="login-switch">
+            <el-button v-if="mode === 'login'" link type="primary" @click="openForgot">
+              忘记密码？
+            </el-button>
+            <span v-if="mode === 'login'" class="login-switch-sep" aria-hidden="true">·</span>
             <el-button link type="primary" @click="switchMode">{{ switchText }}</el-button>
           </div>
         </el-form>
       </el-card>
     </main>
+
+    <!-- 忘记密码对话框（M8 ACC-06） -->
+    <ForgotPasswordDialog
+      v-model="forgotVisible"
+      :initial-account="form.phone"
+      @success="onResetSuccess"
+    />
   </div>
 </template>
 
@@ -440,8 +469,20 @@ async function onSubmit(): Promise<void> {
 }
 
 .login-switch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   margin-top: 12px;
-  text-align: center;
+}
+
+.login-switch :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.login-switch-sep {
+  font-size: 12px;
+  color: var(--zpy-ink-3);
 }
 
 .login-agreement :deep(.el-checkbox__label) {

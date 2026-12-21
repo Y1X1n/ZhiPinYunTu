@@ -1,6 +1,12 @@
 package com.zhipinyuntu.resume.client;
 
 import com.zhipinyuntu.common.error.BizException;
+import com.zhipinyuntu.resume.domain.Education;
+import com.zhipinyuntu.resume.domain.Experience;
+import com.zhipinyuntu.resume.domain.Intent;
+import com.zhipinyuntu.resume.domain.Project;
+import com.zhipinyuntu.resume.domain.ResumeDocument;
+import com.zhipinyuntu.resume.domain.ResumeVisibility;
 import com.zhipinyuntu.resume.error.ResumeErrorCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,15 +22,21 @@ import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
- * AI 服务客户端（M1_CONTRACTS §5 / §8：简历诊断 AI-PRS-02、附件解析 AI-PRS-01）。
+ * AI 服务客户端（M1_CONTRACTS §5 / §8：简历诊断 AI-PRS-02、附件解析 AI-PRS-01；M8 契约 §6 / §11.2：简历向量同步与召回）。
  *
- * <p>连接超时 5s、读取超时 100s（AI 服务内部对 DeepSeek 有 60s 读超时 + 最多 1 次重试）。
+ * <p>诊断 / 解析：连接超时 5s、读取超时 100s（AI 服务内部对 DeepSeek 有 60s 读超时 + 最多 1 次重试）。
  * 任何失败（连接 / 超时 / 非 2xx / 返回结构不合法）统一映射为：诊断 → 41003，解析 → 41004。
  * 日志只记录状态与异常摘要，不记录简历正文。</p>
+ *
+ * <p>向量相关（{@link #embedResume} / {@link #removeResume} / {@link #recommendResumes}）：使用短超时 RestClient
+ * （连接 1s / 读取 8s）；任何失败（连接 / 超时 / 非 2xx / 返回结构不合法）一律吞掉并记日志，返回 void / 空列表，
+ * 不阻塞主流程。</p>
  *
  * @author zhipinyuntu
  */
@@ -37,21 +49,37 @@ public class AiClient {
     static final int CONNECT_TIMEOUT_MS = 5_000;
     /** AI 服务读取超时（毫秒）：覆盖 AI 内部 DeepSeek 读超时 60s 与重试。 */
     static final int READ_TIMEOUT_MS = 100_000;
+    /** 向量接口连接超时（毫秒）：短超时，不可用时不阻塞主流程。 */
+    static final int VECTOR_CONNECT_TIMEOUT_MS = 1_000;
+    /** 向量接口读取超时（毫秒）：本地 embedding + Milvus 检索为毫秒级，8s 足够。 */
+    static final int VECTOR_READ_TIMEOUT_MS = 8_000;
+
+    /** 简历向量文本最大长度（M8 契约 §6：截断 1500）。 */
+    static final int MAX_EMBED_TEXT_LENGTH = 1_500;
 
     private static final ParameterizedTypeReference<Map<String, Object>> MAP_TYPE =
             new ParameterizedTypeReference<>() {
             };
 
     private final RestClient restClient;
+    private final RestClient vectorRestClient;
 
     public AiClient(@Value("${zpy.ai-service-url:http://127.0.0.1:8200}") String baseUrl) {
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(CONNECT_TIMEOUT_MS);
-        factory.setReadTimeout(READ_TIMEOUT_MS);
         this.restClient = RestClient.builder()
                 .baseUrl(baseUrl)
-                .requestFactory(factory)
+                .requestFactory(requestFactory(CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS))
                 .build();
+        this.vectorRestClient = RestClient.builder()
+                .baseUrl(baseUrl)
+                .requestFactory(requestFactory(VECTOR_CONNECT_TIMEOUT_MS, VECTOR_READ_TIMEOUT_MS))
+                .build();
+    }
+
+    private static SimpleClientHttpRequestFactory requestFactory(int connectTimeoutMs, int readTimeoutMs) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(connectTimeoutMs);
+        factory.setReadTimeout(readTimeoutMs);
+        return factory;
     }
 
     /**
@@ -126,5 +154,209 @@ public class AiClient {
             log.warn("调用 AI 简历解析失败: {}", ex.toString());
             throw new BizException(ResumeErrorCode.RESUME_PARSE_FAILED);
         }
+    }
+
+    // ---- M8 契约 §6 / §11.2：简历向量同步与召回（全部 best-effort，异常吞掉记日志） ----
+
+    /**
+     * 简历向量写入（AI-MTC-01）：{@code POST /api/ai/matching/embed}
+     * body {@code {items:[{id, type:"RESUME", text, city, category, visibility}]}}。
+     *
+     * <p>text = skills + expectedCategory + expectedCity + selfEvaluation +
+     * experiences(title/company/description) + projects(name/description) +
+     * educations(school/major/degree)，截断 1500 字符。任何失败吞掉并记日志，不阻塞主流程。</p>
+     *
+     * @param doc 简历文档（id 为空时跳过）
+     */
+    public void embedResume(ResumeDocument doc) {
+        if (doc == null || doc.getId() == null || doc.getId().isBlank()) {
+            return;
+        }
+        String id = doc.getId();
+        try {
+            Intent intent = doc.getIntent();
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", id);
+            item.put("type", "RESUME");
+            item.put("text", buildResumeText(doc));
+            if (intent != null) {
+                if (intent.getExpectedCity() != null) {
+                    item.put("city", intent.getExpectedCity());
+                }
+                if (intent.getExpectedCategory() != null) {
+                    item.put("category", intent.getExpectedCategory());
+                }
+            }
+            item.put("visibility", ResumeVisibility.normalize(doc.getVisibility()));
+            vectorRestClient.post()
+                    .uri("/api/ai/matching/embed")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("items", List.of(item)))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (Exception ex) {
+            log.warn("简历向量写入失败（忽略）id={}: {}", id, ex.toString());
+        }
+    }
+
+    /**
+     * 简历向量删除：{@code POST /api/ai/matching/embed/remove} body {@code {type:"RESUME", ids:[id]}}。
+     * 任何失败吞掉并记日志。
+     *
+     * @param id 简历 id（空白时跳过）
+     */
+    public void removeResume(String id) {
+        if (id == null || id.isBlank()) {
+            return;
+        }
+        try {
+            vectorRestClient.post()
+                    .uri("/api/ai/matching/embed/remove")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("type", "RESUME", "ids", List.of(id)))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (Exception ex) {
+            log.warn("简历向量删除失败（忽略）id={}: {}", id, ex.toString());
+        }
+    }
+
+    /**
+     * 推荐简历（AI-MTC-03）：{@code POST /api/ai/matching/recommend}
+     * body {@code {sourceType:"JOB", queryId, queryText, targetType:"RESUME", topK}}。
+     *
+     * @param queryId   来源职位 id 字符串（可空）
+     * @param queryText 职位文本（可空）
+     * @param topK      返回条数
+     * @return 按 AI 返回顺序的简历 id 列表；任何失败（连接 / 超时 / 非 2xx / 结构不合法）返回空列表
+     */
+    public List<String> recommendResumes(String queryId, String queryText, int topK) {
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("sourceType", "JOB");
+            if (queryId != null) {
+                payload.put("queryId", queryId);
+            }
+            if (queryText != null) {
+                payload.put("queryText", queryText);
+            }
+            payload.put("targetType", "RESUME");
+            payload.put("topK", topK);
+            Map<String, Object> body = vectorRestClient.post()
+                    .uri("/api/ai/matching/recommend")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(payload)
+                    .retrieve()
+                    .body(MAP_TYPE);
+            Object rawItems = body == null ? null : body.get("items");
+            if (!(rawItems instanceof List<?> items)) {
+                log.warn("AI 简历向量推荐返回结构不合法（缺少 items）");
+                return List.of();
+            }
+            List<String> ids = new ArrayList<>();
+            for (Object raw : items) {
+                if (!(raw instanceof Map<?, ?> item)) {
+                    continue;
+                }
+                Object rawId = item.get("id");
+                if (rawId == null) {
+                    continue;
+                }
+                String id = String.valueOf(rawId);
+                if (!id.isBlank()) {
+                    ids.add(id);
+                }
+            }
+            return List.copyOf(ids);
+        } catch (Exception ex) {
+            log.warn("调用 AI 简历向量推荐失败（忽略）: {}", ex.toString());
+            return List.of();
+        }
+    }
+
+    /**
+     * 组装简历向量文本：skills + expectedCategory + expectedCity + selfEvaluation +
+     * experiences(title/company/description) + projects(name/description) +
+     * educations(school/major/degree)，截断 {@value #MAX_EMBED_TEXT_LENGTH} 字符。
+     */
+    static String buildResumeText(ResumeDocument doc) {
+        StringBuilder sb = new StringBuilder();
+        if (doc.getSkills() != null) {
+            List<String> skills = new ArrayList<>();
+            for (String skill : doc.getSkills()) {
+                if (skill != null && !skill.isBlank()) {
+                    skills.add(skill.trim());
+                }
+            }
+            appendPart(sb, String.join(" ", skills));
+        }
+        Intent intent = doc.getIntent();
+        if (intent != null) {
+            appendPart(sb, intent.getExpectedCategory());
+            appendPart(sb, intent.getExpectedCity());
+        }
+        appendPart(sb, doc.getSelfEvaluation());
+        if (doc.getExperiences() != null) {
+            for (Experience experience : doc.getExperiences()) {
+                if (experience == null) {
+                    continue;
+                }
+                appendPart(sb, joinNonBlank(experience.getTitle(), experience.getCompany()));
+                appendPart(sb, experience.getDescription());
+            }
+        }
+        if (doc.getProjects() != null) {
+            for (Project project : doc.getProjects()) {
+                if (project == null) {
+                    continue;
+                }
+                appendPart(sb, project.getName());
+                appendPart(sb, project.getDescription());
+            }
+        }
+        if (doc.getEducations() != null) {
+            for (Education education : doc.getEducations()) {
+                if (education == null) {
+                    continue;
+                }
+                appendPart(sb, joinNonBlank(education.getSchool(), education.getMajor(), education.getDegree()));
+            }
+        }
+        String text = sb.toString().trim();
+        return truncate(text, MAX_EMBED_TEXT_LENGTH);
+    }
+
+    private static void appendPart(StringBuilder sb, String value) {
+        if (value == null || value.isBlank()) {
+            return;
+        }
+        if (sb.length() > 0) {
+            sb.append('\n');
+        }
+        sb.append(value.trim());
+    }
+
+    private static String joinNonBlank(String... parts) {
+        StringBuilder sb = new StringBuilder();
+        for (String part : parts) {
+            if (part != null && !part.isBlank()) {
+                if (sb.length() > 0) {
+                    sb.append(' ');
+                }
+                sb.append(part.trim());
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String truncate(String text, int maxLength) {
+        if (text.length() <= maxLength) {
+            return text;
+        }
+        int end = maxLength;
+        if (Character.isHighSurrogate(text.charAt(end - 1))) {
+            end--;
+        }
+        return text.substring(0, end);
     }
 }

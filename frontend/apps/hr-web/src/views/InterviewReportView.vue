@@ -1,10 +1,17 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import type { ComponentPublicInstance } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { fetchInterviewInviteDetail } from '../api';
+import {
+  fetchInterviewInviteDetail,
+  fetchInterviewRecordingBlob,
+  fetchInterviewRecordings,
+} from '../api';
 import type {
   InterviewInviteDetail,
+  InterviewRecordingFile,
+  InterviewRecordingItem,
   InterviewReportItem,
   InterviewReportScoreItem,
   ReportItemScoreDetail,
@@ -26,10 +33,15 @@ import { formatDateTime, getErrorMessage } from '../utils/format';
  * - reportReady !== true 或 report 为空 → 展示「评估中，请稍后刷新」+ 刷新按钮（不展示报告内容）；
  * - 有 report 时展示：综合评分 overallScore、结论 suggestion（HIRE 绿 / CONSIDER 蓝 / NO_HIRE 红）、
  *   维度评分 dimensionScores、优势 strengths、风险提示 risks、综合评语 summary、逐题明细
- *   （兼容 report.items || detail.items，并兼容嵌套 score 对象与 itemScores 平铺评分）。
+ *   （兼容 report.items || detail.items，并兼容嵌套 score 对象与 itemScores 平铺评分）；
+ * - 面试录音回放（M8 HR-INT-03）：报告就绪后拉取 GET /api/application/interviews/{id}/recordings
+ *   （失败 / 空静默跳过），逐题卡片内按 index 匹配录音展示「播放录音」按钮（多段标 录音 1/2…）；
+ *   点击时带 token fetch 录音二进制 → URL.createObjectURL → 页内 <audio controls autoplay> 播放，
+ *   切换 / 重新加载 / 卸载时 revoke。
  */
 interface NormalizedReportItem {
   key: string;
+  index: number;
   indexLabel: string;
   dimension: string;
   question: string;
@@ -59,24 +71,164 @@ const loading = ref(false);
 const loadError = ref('');
 const detail = ref<InterviewInviteDetail | null>(null);
 
+/* ------------------------------ 面试录音回放（M8 HR-INT-03） ------------------------------ */
+
+const recordingItems = ref<InterviewRecordingItem[]>([]);
+const recordingLoadingKey = ref<string | null>(null);
+const activeRecordingKey = ref<string | null>(null);
+const activeRecordingItemKey = ref<string | null>(null);
+const activeRecordingUrl = ref<string | null>(null);
+const audioRef = ref<HTMLAudioElement | null>(null);
+let activeObjectUrl: string | null = null;
+
+function setAudioRef(el: Element | ComponentPublicInstance | null): void {
+  audioRef.value = el instanceof HTMLAudioElement ? el : null;
+}
+
+function revokeActiveObjectUrl(): void {
+  if (activeObjectUrl) {
+    URL.revokeObjectURL(activeObjectUrl);
+    activeObjectUrl = null;
+  }
+}
+
+/** 停止播放并释放当前录音 object URL（切换 / 重新加载 / 卸载时调用） */
+function stopPlayback(): void {
+  revokeActiveObjectUrl();
+  activeRecordingUrl.value = null;
+  activeRecordingKey.value = null;
+  activeRecordingItemKey.value = null;
+  recordingLoadingKey.value = null;
+}
+
+/** 拉取录音列表：失败 / 空静默跳过（不影响报告展示） */
+async function loadRecordings(id: string): Promise<void> {
+  if (!id) {
+    recordingItems.value = [];
+    return;
+  }
+  try {
+    const res = await fetchInterviewRecordings(id);
+    if (inviteId.value !== id) {
+      return;
+    }
+    const items = Array.isArray(res?.items) ? res.items : [];
+    recordingItems.value = items.filter(
+      (entry) => entry && Array.isArray(entry.recordings) && entry.recordings.length > 0,
+    );
+  } catch {
+    // 录音接口失败静默跳过
+    if (inviteId.value === id) {
+      recordingItems.value = [];
+    }
+  }
+}
+
+/** 按题目 index 匹配录音条目（优先 questionIndex，缺失时回退 index） */
+function recordingEntryForQuestion(questionIndex: number): InterviewRecordingItem | null {
+  const list = recordingItems.value;
+  const byQuestionIndex = list.find(
+    (entry) => typeof entry.questionIndex === 'number' && entry.questionIndex === questionIndex,
+  );
+  if (byQuestionIndex) {
+    return byQuestionIndex;
+  }
+  return (
+    list.find(
+      (entry) => typeof entry.questionIndex !== 'number' && entry.index === questionIndex,
+    ) ?? null
+  );
+}
+
+function recordingButtonLabel(total: number, position: number): string {
+  if (total <= 1) {
+    return '播放录音';
+  }
+  return `播放录音 ${position + 1}/${total}`;
+}
+
+async function onPlayRecording(
+  itemKey: string,
+  recording: InterviewRecordingFile,
+): Promise<void> {
+  const id = inviteId.value;
+  if (!id || recordingLoadingKey.value) {
+    return;
+  }
+  if (activeRecordingKey.value === recording.key && activeRecordingUrl.value) {
+    if (activeRecordingItemKey.value === itemKey) {
+      const audio = audioRef.value;
+      if (audio) {
+        audio.currentTime = 0;
+        void audio.play().catch(() => {});
+      }
+      return;
+    }
+  }
+  recordingLoadingKey.value = recording.key;
+  try {
+    const blob = await fetchInterviewRecordingBlob(id, recording.key);
+    if (inviteId.value !== id) {
+      return;
+    }
+    stopPlayback();
+    const url = URL.createObjectURL(blob);
+    activeObjectUrl = url;
+    activeRecordingKey.value = recording.key;
+    activeRecordingItemKey.value = itemKey;
+    activeRecordingUrl.value = url;
+    await nextTick();
+    const audio = audioRef.value;
+    if (audio) {
+      void audio.play().catch(() => {});
+    }
+  } catch {
+    if (inviteId.value === id) {
+      ElMessage.error('录音加载失败，请稍后重试');
+    }
+  } finally {
+    if (recordingLoadingKey.value === recording.key) {
+      recordingLoadingKey.value = null;
+    }
+  }
+}
+
 async function loadDetail(): Promise<void> {
+  stopPlayback();
+  recordingItems.value = [];
   if (!inviteId.value) {
     detail.value = null;
     loadError.value = '缺少面试邀约编号';
     return;
   }
+  const id = inviteId.value;
   loading.value = true;
   loadError.value = '';
   try {
-    detail.value = await fetchInterviewInviteDetail(inviteId.value);
+    const data = await fetchInterviewInviteDetail(id);
+    if (inviteId.value !== id) {
+      return;
+    }
+    detail.value = data;
+    if (data.reportReady === true) {
+      // 报告就绪后加载录音列表（异步静默，不阻塞报告渲染）
+      void loadRecordings(id);
+    }
   } catch (err) {
     detail.value = null;
+    recordingItems.value = [];
     loadError.value = getErrorMessage(err, '面试评估报告加载失败，请稍后重试');
     ElMessage.error(loadError.value);
   } finally {
-    loading.value = false;
+    if (inviteId.value === id) {
+      loading.value = false;
+    }
   }
 }
+
+onBeforeUnmount(() => {
+  stopPlayback();
+});
 
 watch(
   inviteId,
@@ -214,6 +366,7 @@ function normalizeItems(current: InterviewInviteDetail): NormalizedReportItem[] 
       }
       return {
         key: `item-${idx}-${position}`,
+        index: idx,
         indexLabel: `第 ${idx + 1} 题`,
         dimension,
         question: asText(item.question),
@@ -231,6 +384,7 @@ function normalizeItems(current: InterviewInviteDetail): NormalizedReportItem[] 
     const idx = typeof entry.index === 'number' ? entry.index : position;
     return {
       key: `score-${idx}-${position}`,
+      index: idx,
       indexLabel: `第 ${idx + 1} 题`,
       dimension: asText(entry.dimension) || '未分类维度',
       question: '',
@@ -249,6 +403,18 @@ const reportItems = computed<NormalizedReportItem[]>(() => {
     return [];
   }
   return normalizeItems(current);
+});
+
+/** 逐题卡片 → 对应录音条目（按题目 index 匹配） */
+const recordingByItemKey = computed<Map<string, InterviewRecordingItem>>(() => {
+  const map = new Map<string, InterviewRecordingItem>();
+  for (const item of reportItems.value) {
+    const entry = recordingEntryForQuestion(item.index);
+    if (entry) {
+      map.set(item.key, entry);
+    }
+  }
+  return map;
 });
 
 function scoreColor(score: number): string {
@@ -438,6 +604,42 @@ function goList(): void {
               <div v-if="item.comment" class="item-block">
                 <div class="item-block-label">评语</div>
                 <p class="item-block-text">{{ item.comment }}</p>
+              </div>
+
+              <!-- 面试录音回放（按题目 index 匹配） -->
+              <div v-if="recordingByItemKey.get(item.key)" class="item-block recording-block">
+                <div class="item-block-label">面试录音</div>
+                <div class="recording-actions">
+                  <el-button
+                    v-for="(rec, recIndex) in recordingByItemKey.get(item.key)?.recordings ?? []"
+                    :key="rec.key"
+                    size="small"
+                    :type="activeRecordingKey === rec.key ? 'primary' : 'default'"
+                    :loading="recordingLoadingKey === rec.key"
+                    :title="rec.fileName"
+                    @click="onPlayRecording(item.key, rec)"
+                  >
+                    {{
+                      recordingButtonLabel(
+                        recordingByItemKey.get(item.key)?.recordings.length ?? 1,
+                        recIndex,
+                      )
+                    }}
+                  </el-button>
+                </div>
+                <div
+                  v-if="activeRecordingUrl && activeRecordingItemKey === item.key"
+                  class="recording-player"
+                >
+                  <audio
+                    :ref="setAudioRef"
+                    :key="activeRecordingUrl"
+                    :src="activeRecordingUrl"
+                    controls
+                    autoplay
+                    class="recording-audio"
+                  ></audio>
+                </div>
               </div>
             </div>
           </div>
@@ -673,5 +875,34 @@ function goList(): void {
 
 .followup-answer-label {
   margin-top: 8px;
+}
+
+/* ---------- 面试录音回放 ---------- */
+.recording-block {
+  padding: 12px 14px;
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
+}
+
+.recording-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.recording-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.recording-player {
+  margin-top: 10px;
+}
+
+.recording-audio {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  height: 36px;
 }
 </style>

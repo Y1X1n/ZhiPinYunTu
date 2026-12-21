@@ -13,7 +13,8 @@ public record UserResponse(
         String nickname,
         String avatarUrl,
         String role,
-        String status
+        String status,
+        String email
 ) {
 
     public static UserResponse from(User user) {
@@ -23,6 +24,7 @@ public record UserResponse(
                 user.nickname(),
                 user.avatarUrl(),
                 user.role(),
-                user.status());
+                user.status(),
+                user.email());
     }
 }

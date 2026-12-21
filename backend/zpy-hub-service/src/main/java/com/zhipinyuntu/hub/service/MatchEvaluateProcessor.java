@@ -50,17 +50,20 @@ public class MatchEvaluateProcessor {
     private final AiEvaluateClient aiEvaluateClient;
     private final ObjectMapper objectMapper;
     private final Sleeper sleeper;
+    private final AiQuotaGate aiQuotaGate;
 
     public MatchEvaluateProcessor(HubTaskRepository hubTaskRepository,
                                   ApplicationClient applicationClient,
                                   AiEvaluateClient aiEvaluateClient,
                                   ObjectMapper objectMapper,
-                                  Sleeper sleeper) {
+                                  Sleeper sleeper,
+                                  AiQuotaGate aiQuotaGate) {
         this.hubTaskRepository = hubTaskRepository;
         this.applicationClient = applicationClient;
         this.aiEvaluateClient = aiEvaluateClient;
         this.objectMapper = objectMapper;
         this.sleeper = sleeper;
+        this.aiQuotaGate = aiQuotaGate;
     }
 
     /**
@@ -239,7 +242,21 @@ public class MatchEvaluateProcessor {
         copyNumber(job, "salaryMin", jobNode);
         copyNumber(job, "salaryMax", jobNode);
         body.set("resume", resume);
-        return aiEvaluateClient.evaluate(body, traceId);
+        return evaluateWithQuota(body, traceId);
+    }
+
+    /**
+     * 以低优先级（批量匹配）获取 AI 并发配额后调用 AI；获取超时视为本次 AI 失败走既有重试路径。
+     */
+    private JsonNode evaluateWithQuota(JsonNode body, String traceId) {
+        if (!aiQuotaGate.acquire(false, aiQuotaGate.acquireTimeoutMs())) {
+            throw new UpstreamException("等待 AI 配额超时");
+        }
+        try {
+            return aiEvaluateClient.evaluate(body, traceId);
+        } finally {
+            aiQuotaGate.release(false);
+        }
     }
 
     /**

@@ -53,6 +53,10 @@ zpy:
   ai-service-url: ${AI_SERVICE_URL:http://127.0.0.1:8200}
   # 服务间内部接口 Token（@InternalApi 的 X-Internal-Token）
   internal-token: ${INTERNAL_TOKEN:zpy-internal-dev-token}
+  # AI 调用并发配额（M8_CONTRACTS §8 / HUB-06）：全局并发上限、批量匹配（低优先级）并发上限、获取配额超时（毫秒）
+  ai-max-concurrency: ${HUB_AI_MAX_CONCURRENCY:3}
+  batch-max-concurrency: ${HUB_BATCH_MAX_CONCURRENCY:1}
+  ai-acquire-timeout-ms: ${HUB_AI_ACQUIRE_TIMEOUT_MS:120000}
 
 management:
   endpoints:

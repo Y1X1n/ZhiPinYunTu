@@ -3,7 +3,6 @@ import type { RouteRecordRaw } from 'vue-router';
 import { clearAuth, getToken, getUser } from '@zpy/shared';
 import type { UserRole } from '@zpy/shared';
 import MainLayout from '../layouts/MainLayout.vue';
-import PlaceholderPage from '../components/PlaceholderPage.vue';
 import LoginView from '../views/LoginView.vue';
 import OnboardingView from '../views/OnboardingView.vue';
 import DashboardView from '../views/DashboardView.vue';
@@ -19,6 +18,8 @@ import FairsView from '../views/FairsView.vue';
 import AnalyticsView from '../views/AnalyticsView.vue';
 import TalentSearchView from '../views/TalentSearchView.vue';
 import MembersView from '../views/MembersView.vue';
+import CompanyView from '../views/CompanyView.vue';
+import SettingsView from '../views/SettingsView.vue';
 
 /** 本端允许的角色：招聘端仅 HR 可登录（ACC-03 三端角色隔离） */
 const EXPECTED_ROLE: UserRole = 'HR';
@@ -33,7 +34,8 @@ const HOME_PATH = '/dashboard';
  * M3 已接入：/fairs（招聘会）、/analytics（招聘数据）；
  * M4 已接入：/talent（人才搜索）；
  * M5 已接入：/members（企业成员）；
- * 其余页面保留占位页（展示「页面建设中」+ 页面名 + PRD 需求编号）。
+ * M8 已接入：/company（企业主页管理）、/settings（账号设置）；
+ * 全部页面均已接入真实功能，无占位页。
  */
 const routes: RouteRecordRaw[] = [
   {
@@ -68,8 +70,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'company',
         name: 'company',
-        component: PlaceholderPage,
-        props: { title: '企业主页管理', requirement: 'HR-ENT-04' },
+        component: CompanyView,
         meta: { title: '企业主页管理' },
       },
       {
@@ -147,8 +148,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'settings',
         name: 'settings',
-        component: PlaceholderPage,
-        props: { title: '账号设置', requirement: 'ACC-04' },
+        component: SettingsView,
         meta: { title: '账号设置' },
       },
     ],

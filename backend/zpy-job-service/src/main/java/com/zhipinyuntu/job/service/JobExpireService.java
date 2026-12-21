@@ -1,6 +1,8 @@
 package com.zhipinyuntu.job.service;
 
 import com.zhipinyuntu.job.cache.JobCache;
+import com.zhipinyuntu.job.client.AiVectorClient;
+import com.zhipinyuntu.job.domain.Job;
 import com.zhipinyuntu.job.repository.JobRepository;
 import com.zhipinyuntu.job.search.JobSearchService;
 import org.springframework.stereotype.Service;
@@ -8,7 +10,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 职位到期自动过期业务（HR-JOB-06，M6_CONTRACTS §2）。
@@ -28,24 +32,45 @@ public class JobExpireService {
     private final JobRepository jobRepository;
     private final JobSearchService jobSearchService;
     private final JobCache jobCache;
+    private final ChannelDispatchService channelDispatchService;
+    private final AiVectorClient aiVectorClient;
 
-    public JobExpireService(JobRepository jobRepository, JobSearchService jobSearchService, JobCache jobCache) {
+    public JobExpireService(JobRepository jobRepository, JobSearchService jobSearchService, JobCache jobCache,
+                            ChannelDispatchService channelDispatchService, AiVectorClient aiVectorClient) {
         this.jobRepository = jobRepository;
         this.jobSearchService = jobSearchService;
         this.jobCache = jobCache;
+        this.channelDispatchService = channelDispatchService;
+        this.aiVectorClient = aiVectorClient;
     }
 
     /**
-     * 执行一次过期扫描：置 EXPIRED → 事务提交后清理 ES 文档与 Redis 详情缓存；返回 {@code {expired, jobIds}}。
+     * 执行一次过期扫描：置 EXPIRED → 事务提交后清理 ES 文档与 Redis 详情缓存，并发送渠道 OFFLINE 推送、
+     * 删除职位向量（M8_CONTRACTS §5.2 / §5.3）；返回 {@code {expired, jobIds}}。
      */
     @Transactional
     public ExpireResult expireJobs() {
         List<Long> jobIds = jobRepository.expireOverdueJobs();
         if (!jobIds.isEmpty()) {
+            // 提交前取过期职位快照（用于渠道 OFFLINE 推送载荷）
+            Map<Long, Job> snapshots = new HashMap<>();
+            List<Job> expiredJobs = jobRepository.findByIds(jobIds);
+            if (expiredJobs != null) {
+                for (Job job : expiredJobs) {
+                    if (job != null) {
+                        snapshots.put(job.id(), job);
+                    }
+                }
+            }
             runAfterCommit(() -> {
                 for (Long jobId : jobIds) {
                     jobCache.evict(jobId);
                     jobSearchService.delete(jobId);
+                    aiVectorClient.removeJob(jobId);
+                    Job snapshot = snapshots.get(jobId);
+                    if (snapshot != null) {
+                        channelDispatchService.dispatchOffline(snapshot);
+                    }
                 }
             });
         }

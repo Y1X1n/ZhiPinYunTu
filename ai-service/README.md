@@ -3,7 +3,7 @@
 智聘云图（AI 驱动智能招聘平台）的 Python · FastAPI AI 服务（端口 **8200**），承接 PRD 7.5「AI 服务层」全部能力：
 简历解析、职位匹配（向量检索 / 匹配评估 / 推荐）、知识图谱、AI 面试助手、语音 ASR/TTS、智能问答、招聘分析、内容合规识别。
 
-> **当前状态：M4 + 语音补齐（v0.6.0，PRD D21）—— M1 / M2 / M3 / M4 全部已实现能力 + 真实语音 ASR / TTS 已接入**
+> **当前状态：M8 全量补齐（v0.7.0，PRD D22）—— PRD 7.5 全部 AI 能力已真实落地，无 HTTP 501 占位**
 > - **M1 已实现（真实调用 DeepSeek，结构化 JSON + pydantic 校验）**：
 >   `POST /api/ai/job/generate`（AI-JOB-01）、`POST /api/ai/compliance/check`（AI-CRC-01）、
 >   `POST /api/ai/matching/evaluate`（AI-MTC-02）、`POST /api/ai/resume/diagnose`（AI-PRS-02）、
@@ -23,14 +23,16 @@
 >   `HAS_SKILL` / `RELATED_TO` 共现关系）、`POST /api/ai/kg/recall`（AI-KG-02 图谱关系召回：直接共享 1.0 +
 >   `RELATED_TO` 一跳扩展 0.5 打分排序）；Neo4j 连接 / 认证失败返回 HTTP 503 `KG_UNAVAILABLE`，
 >   不影响 `/healthz` 与其他接口；
-> - 其余接口（AI-MTC-01/03）保持
->   **HTTP 501 占位**：`{"code":"NOT_IMPLEMENTED","message":"<里程碑> 待实现","requirement":"<需求编号>"}`，
->   绝不返回编造的解析 / 评分 / 推荐结果；
-> - 已具备：配置加载（`DEEPSEEK_*` / `NEO4J_*` / `INTERVIEW_QUESTION_COUNT`）、`/healthz` 健康检查、DeepSeek 客户端
+> - **M8 已实现**：`POST /api/ai/qa/chat/stream`（AI-QA-01/02 流式回答：SSE `delta`/`done`/`[DONE]`，流中错误以 error 帧返回）；
+>   `POST /api/ai/analysis/forecast`（AI-ANL-02 预测分析：需求趋势 / 招聘难度 / 到岗周期 / 供需缺口 / 风险与行动）；
+>   `POST /api/ai/matching/embed`、`POST /api/ai/matching/embed/remove`、`POST /api/ai/matching/recommend`
+>   （AI-MTC-01/03：本地 ONNX `bge-small-zh-v1.5` 512 维 embedding + Milvus `zpy_jobs_vec`/`zpy_resumes_vec` 写入与召回；
+>   D19 更新为 D22）；缺模型 503 `EMBEDDING_NOT_CONFIGURED`、Milvus 不可用 503 `MILVUS_UNAVAILABLE`；
+> - 已具备：配置加载（`DEEPSEEK_*` / `NEO4J_*` / `EMBEDDING_MODEL_DIR` / `MILVUS_URI` / `INTERVIEW_QUESTION_COUNT`）、`/healthz` 健康检查、DeepSeek 客户端
 >   （`app/services/llm.py`：连接 10s / 读取 60s 超时、有限重试与指数退避、`response_format=json_object`
->   自动降级、pydantic 结构化校验失败重试一次、纯文本调用 `chat_text`（M3，结构化输出失败降级用）、调用观测日志）、
->   Neo4j 图谱服务（`app/services/kg.py`，M4）、版本化提示词（`app/prompts/`）、简历附件文本抽取
->   （`pypdf` / `python-docx`）与统一错误体 / 异常处理器。
+>   自动降级、pydantic 结构化校验失败重试一次、纯文本调用 `chat_text`、流式调用 `chat_stream`（M8）、调用观测日志）、
+>   Neo4j 图谱服务（`app/services/kg.py`，M4）、本地向量服务（`embedding.py` / `milvus_store.py`，M8）、版本化提示词（`app/prompts/`）、
+>   简历附件文本抽取（`pypdf` / `python-docx`）与统一错误体 / 异常处理器。
 
 ## 1. 环境要求
 
@@ -71,6 +73,9 @@ cp .env.example .env        # 填入 DEEPSEEK_API_KEY 等；本地开发可留�
 | `NEO4J_URI` | `bolt://localhost:7687` | Neo4j Bolt 地址（技能图谱，PRD D17） |
 | `NEO4J_USER` | `neo4j` | Neo4j 用户名 |
 | `NEO4J_PASSWORD` | 空 | Neo4j 密码（本地 compose 默认值见 `deploy/.env.example`） |
+| `EMBEDDING_MODEL_DIR` | 空 | **M8 新增**：本地 embedding 模型目录；空时用 `{ai-service}/models/bge-small-zh-v1.5`（运行 `scripts/download_embedding_model.py` 从 `HF_ENDPOINT`（默认 hf-mirror）下载） |
+| `MILVUS_URI` | `http://127.0.0.1:19530` | **M8 新增**：Milvus 服务地址（本地 compose 容器 `zpy-milvus`） |
+| `MILVUS_TOKEN` | 空 | **M8 新增**：Milvus Token（本地未开启鉴权时为空） |
 
 语音能力（AI-VOC-01/02）复用 `DEEPSEEK_API_KEY` 与 `DEEPSEEK_BASE_URL`：ASR 调用 `{DEEPSEEK_BASE_URL}/v1/tools/asr`，
 TTS 调用 `{DEEPSEEK_BASE_URL}/v1/tools/tts`，无独立环境变量（PRD D21）。
@@ -84,9 +89,10 @@ TTS 调用 `{DEEPSEEK_BASE_URL}/v1/tools/tts`，无独立环境变量（PRD D21�
 | --- | --- | --- | --- | --- | --- |
 | POST | `/api/ai/resume/parse` | AI-PRS-01 | 附件简历解析（multipart `file`：PDF / DOCX → 结构化字段） | P0 | **M1 已实现**（pypdf/python-docx + DeepSeek） |
 | POST | `/api/ai/resume/diagnose` | AI-PRS-02 | 简历诊断（完整度评分 / 问题清单 / 优化建议 / 匹配建议） | P0 | **M1 已实现**（DeepSeek） |
-| POST | `/api/ai/matching/embed` | AI-MTC-01 | 简历 / 岗位画像 Embedding 写入 Milvus | P0 | M1 占位（501）· DeepSeek 无 embedding 接口（PRD D19）延期 |
+| POST | `/api/ai/matching/embed` | AI-MTC-01 | 本地 ONNX embedding（512 维）→ 写入 Milvus（`zpy_jobs_vec`/`zpy_resumes_vec`，带 city/category/status/visibility） | P0 | **M8 已实现**（`bge-small-zh-v1.5` + Milvus；缺模型 503 `EMBEDDING_NOT_CONFIGURED`、Milvus 异常 503 `MILVUS_UNAVAILABLE`） |
+| POST | `/api/ai/matching/embed/remove` | AI-MTC-01 | 按 type+ids 删除 Milvus 向量 | P0 | **M8 已实现** |
 | POST | `/api/ai/matching/evaluate` | AI-MTC-02 | 匹配评估（总分 0–100 + 五维度分 + 理由，服务端加权） | P0 | **M1 已实现**（DeepSeek + Python 加权总分） |
-| POST | `/api/ai/matching/recommend` | AI-MTC-03 | 职位推荐 / 候选人推荐（HR 侧为 P1） | P0 / P1 | M1 占位（501）· M1 推荐由 job-service 以 ES + 意向规则实现（D19） |
+| POST | `/api/ai/matching/recommend` | AI-MTC-03 | 向量召回（sourceType/queryId|queryText → targetType topK，支持 city/category 过滤） | P0 / P1 | **M8 已实现**（Milvus COSINE 检索；业务侧 job/resume 推荐混合召回见 job-service / resume-service） |
 | POST | `/api/ai/job/generate` | AI-JOB-01 | 职位描述（JD）与岗位画像生成 | P0 | **M1 已实现**（DeepSeek） |
 | POST | `/api/ai/kg/build` | AI-KG-01 | 技能图谱构建（Neo4j：技能归一 / 抽取 → MERGE 写入实体、技能与共现关系） | P1 | **M4 已实现**（DeepSeek + Neo4j；不可用 503 `KG_UNAVAILABLE`） |
 | POST | `/api/ai/kg/recall` | AI-KG-02 | 图谱关系召回（技能归一 + 图内对齐 + `RELATED_TO` 一跳扩展打分） | P1 | **M4 已实现**（DeepSeek + Neo4j；不可用 503 `KG_UNAVAILABLE`） |
@@ -97,7 +103,9 @@ TTS 调用 `{DEEPSEEK_BASE_URL}/v1/tools/tts`，无独立环境变量（PRD D21�
 | POST | `/api/ai/voice/asr` | AI-VOC-01 | 语音识别 ASR（multipart `file`：16-bit PCM WAV / Ogg Opus，≤8MiB、≤120s → `{text, durationMs}`） | P0 | **M2 已实现 · D21 对齐官方工具 API**（`/v1/tools/asr`；缺 Key 503 `ASR_NOT_CONFIGURED`） |
 | POST | `/api/ai/voice/tts` | AI-VOC-02 | 语音合成 TTS（JSON `text`/`voiceId`/`format` → 音频流 `audio/wav` 或 `audio/pcm`） | P1 | **已实现（D21）**（`/v1/tools/tts`；H5 面试间开关式播报） |
 | POST | `/api/ai/qa/chat` | AI-QA-01/02 | 求职助手智能问答（多轮对话 + 上下文接入；简历优化 / 面试准备 / 职位解读 / 平台使用） | P1 | **M3 已实现**（DeepSeek；JSON 校验失败重试一次后降级纯文本） |
+| POST | `/api/ai/qa/chat/stream` | AI-QA-01/02 | 求职助手流式回答（SSE：`delta` / `done:true` / `[DONE]`，流中错误 `error` 帧） | P1 | **M8 已实现**（`llm.chat_stream`，H5 助手增量渲染） |
 | POST | `/api/ai/analysis/insight` | AI-ANL-01 | 招聘分析洞察（HR / PLATFORM 视角：摘要 + 关键发现 + 优化建议） | P1 | **M3 已实现**（DeepSeek） |
+| POST | `/api/ai/analysis/forecast` | AI-ANL-02 | 预测分析（需求趋势 / 招聘难度 / 预计到岗周期 / 供需缺口 / 风险与行动，服务端范围钳制） | P2 | **M8 已实现**（DeepSeek；HR / PLATFORM 真实 stats） |
 | POST | `/api/ai/compliance/check` | AI-CRC-01 | 内容合规识别（风险等级 + 命中项 + 摘要） | P0 | **M1 已实现**（DeepSeek） |
 | GET | `/healthz` | — | 健康检查（服务状态 + LLM Key 是否已配置） | — | 可用 |
 
@@ -105,17 +113,9 @@ TTS 调用 `{DEEPSEEK_BASE_URL}/v1/tools/tts`，无独立环境变量（PRD D21�
 
 - 里程碑归属依据 PRD 第 11 章（M1 正向闭环 / M2 回程闭环 / M3 运营与增强）。AI-KG-01/02 为 P1 图谱增强能力
   （PRD D17：P0 不依赖图谱也能闭环），按 M4 契约（`docs/M4_CONTRACTS.md` §4）于 M4 落地；AI-MTC-01/03 的向量能力
-  受限于 DeepSeek 无 embedding 接口（PRD D19）保持 501。
-- AI-QA-02（上下文接入）并入 `/api/ai/qa/chat` 的可选 `context` 字段；AI-VOC-03（工具能力适配层）为内部模块
-  （M2 接入 `app/services/tools.py`），不单独暴露 HTTP 接口。
-- 501 响应示例：
-
-```bash
-curl -i -X POST http://localhost:8200/api/ai/matching/embed \
-  -H "Content-Type: application/json" -d '{}'
-# HTTP/1.1 501 Not Implemented
-# {"code":"NOT_IMPLEMENTED","message":"受限于 embedding 能力（PRD D19），后续里程碑实现","requirement":"AI-MTC-01"}
-```
+  于 M8 以本地 ONNX `bge-small-zh-v1.5` + Milvus 落地（PRD D22，更新 D19），全部接口均已实现，无 501 占位。
+- AI-QA-02（上下文接入）并入 `/api/ai/qa/chat`（及 `/stream`）的可选 `context` 字段；AI-VOC-03（工具能力适配层）为内部模块
+  （`app/services/asr.py` / `tts.py` / `embedding.py` / `milvus_store.py`），不单独暴露 HTTP 接口。
 
 ## 5. M1 已实现接口说明
 
@@ -139,6 +139,8 @@ curl -i -X POST http://localhost:8200/api/ai/matching/embed \
 | 503 | `TTS_NOT_CONFIGURED` | **D21 新增（AI-VOC-02）**：语音合成未配置（缺少 `DEEPSEEK_API_KEY`） | H5 直接展示降级提示（不影响作答） |
 | 422 | `TTS_TEXT_REJECTED` | **D21 新增（AI-VOC-02）**：上游 400——文本无可读内容或未通过内容审核 | 同上 |
 | 502 / 504 | `TTS_FAILED` | **D21 新增（AI-VOC-02）**：上游 429/503/5xx、连接异常、响应非音频 / 非法 / 截断（502）或超时（504） | 同上（提示「语音播报暂不可用，可直接查看文字」） |
+| 503 | `EMBEDDING_NOT_CONFIGURED` | **M8 新增（AI-MTC-01/03）**：本地向量模型未安装（`models/bge-small-zh-v1.5` 缺文件），提示运行下载脚本 | 调用方降级跳过向量召回 |
+| 503 | `MILVUS_UNAVAILABLE` | **M8 新增（AI-MTC-01/03）**：Milvus 连接 / 写入 / 检索异常，`message` 固定为「向量检索服务暂不可用」 | 调用方降级跳过向量召回 |
 | 504 | `AI_TIMEOUT` | 模型调用超时（超时最多重试 1 次） | 50001 |
 | 500 | `INTERNAL_ERROR` | 未预期内部错误（堆栈只进日志，不进响应） | 60999 |
 
@@ -522,6 +524,10 @@ M4 已落地 `app/services/kg.py`（Neo4j 技能图谱 AI-KG-01/02）。
 | python-docx | 1.2.0 | **M1 新增**：DOCX 简历附件文本抽取（段落 + 表格，AI-PRS-01） | MIT |
 | lxml | 6.2.1 | **M1 新增（传递依赖）**：python-docx 的 XML 解析后端 | BSD-3-Clause |
 | neo4j | 6.4.1 | Neo4j 官方驱动（技能图谱 AI-KG-01/02） | Apache-2.0 |
+| onnxruntime | 1.32.0 | **M8 新增**：本地 embedding 模型（`bge-small-zh-v1.5`）CPU 推理 | MIT |
+| tokenizers | 1.0.0 | **M8 新增**：本地分词（`tokenizer.json`，Truncation/Padding） | Apache-2.0 |
+| numpy | 2.5.5 | **M8 新增**：向量计算（CLS pooling / L2 归一化） | BSD-3-Clause |
+| pymilvus | 2.5.18 | **M8 新增**：Milvus 客户端（**必须 2.5.x**：3.0.5 对 Milvus 2.4.15 写入不可见，已实测弃用） | Apache-2.0 |
 | langgraph | 1.3.5 | 多智能体 / 工具调用编排（PRD HUB-02；仅预装，运行代码尚未引用，M2+ 接入） | MIT |
 | langchain-core | 1.9.5 | LangGraph 基础抽象（同上） | MIT |
 
@@ -538,15 +544,15 @@ M4 已落地 `app/services/kg.py`（Neo4j 技能图谱 AI-KG-01/02）。
 
 - `app/services/llm.py`：按需补充熔断 / 并发限流（HUB-06）；结构化输出校验、重试、降级（`chat_text` 纯文本降级）
   与观测日志已在 M1/M3 完成；
-- `app/services/`：`tools.py`（AI-VOC-03 工具能力适配层：ASR/TTS 密钥配置、超时重试、限流与用量统计、失败降级；
-  AI-VOC-01/02 已在 `asr.py` / `tts.py` 落地——D21 对齐官方 `/v1/tools/asr` 与 `/v1/tools/tts`，复用同一套 Key 与
-  BASE_URL）；`neo4j` 封装已在 M4 落地于 `kg.py`（AI-KG-01/02，见 §7.3 / §7.4）；引入 embedding 能力后接入
-  `embedding` / `milvus`（AI-MTC-01/03）；
+- `app/services/`：AI-VOC-01/02 已在 `asr.py` / `tts.py` 落地（D21 对齐官方 `/v1/tools/asr` 与 `/v1/tools/tts`）；
+  `neo4j` 封装在 `kg.py`（AI-KG-01/02）；M8 已落地 `embedding.py`（本地 ONNX 512 维）、`milvus_store.py`（集合
+  `zpy_jobs_vec` / `zpy_resumes_vec`，COSINE）与 `matching_vector.py`（`/api/ai/matching/embed|embed/remove|recommend`）；
+  模型下载脚本 `scripts/download_embedding_model.py`（默认 hf-mirror，模型目录 `models/` 已 gitignore）；
 - M3 求职助手（AI-QA-01/02）与招聘分析洞察（AI-ANL-01）已完成：沿用 `chat_json` + `app/prompts/` 版本化模板
-  + 服务编排模式；提示词安全边界 / 防注入 / 真实数字约束见 §7；
-- 测试：pytest 单测 + 外部调用打桩；验收按 PRD 12.1 真实调用 DeepSeek API；
+  + 服务编排模式；M8 新增 `llm.chat_stream`（SSE 流式）与 AI-ANL-02 预测分析；提示词安全边界 / 防注入 / 真实数字约束见 §7；
+- 测试：pytest 单测 + 外部调用打桩；验收按 PRD 12.1 真实调用 DeepSeek API / 本地模型 + Milvus；
 - 已知限制：PDF 仅支持可复制文本（不做 OCR / 扫描件识别）；旧版 `.doc` 不支持（返回 422 提示另存为 docx / PDF）；
-  AI-MTC-01/03 受限于 embedding 能力（PRD D19）保持 501；AI-VOC-01/02 语音 ASR / TTS 已实现（PRD D21），
-  上游失败 / 超时按 502 / 504 `ASR_FAILED` / `TTS_FAILED` 降级（ASR 由调用方映射为 50002 提示文字作答）；
+  AI-VOC-01/02 上游失败 / 超时按 502 / 504 `ASR_FAILED` / `TTS_FAILED` 降级（ASR 由调用方映射为 50002 提示文字作答）；
+  向量能力依赖本地模型文件（`scripts/download_embedding_model.py`）与 Milvus，缺任一返回 503 并由业务侧降级到规则/ES 召回；
   AI-KG-01 重复 build 同一来源会使 `RELATED_TO.weight` 累加虚增（节点与实体-技能关系幂等，见 §7.3 幂等性说明），
   且共现关系不区分来源类型（职位与简历的同源技能对共享同一 `RELATED_TO` 权重）。

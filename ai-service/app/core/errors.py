@@ -13,6 +13,8 @@
 - HTTP 503 ``TTS_NOT_CONFIGURED``：语音合成未配置（缺少 DEEPSEEK_API_KEY）（AI-VOC-02）；
 - HTTP 422 ``TTS_TEXT_REJECTED``：文本无法朗读（不可读或未通过内容审核）（AI-VOC-02）；
 - HTTP 502 / 504 ``TTS_FAILED``：语音合成上游失败 / 超时 / 音频截断（AI-VOC-02）；
+- HTTP 503 ``EMBEDDING_NOT_CONFIGURED``：本地向量模型未安装（AI-MTC-01/03，M8）；
+- HTTP 503 ``MILVUS_UNAVAILABLE``：向量检索服务暂不可用（Milvus 连接 / 查询失败，AI-MTC-01/03，M8）；
 - HTTP 422 ``RESUME_PARSE_FAILED``：简历附件解析失败（旧版 .doc / 损坏 / 无文本 / 非简历内容，对应 41004）；
 - HTTP 422 ``VALIDATION_ERROR``：请求参数校验失败；
 - HTTP 500 ``INTERNAL_ERROR``：未预期的服务内部错误（堆栈只进日志不进响应）。
@@ -147,7 +149,9 @@ _PATH_REQUIREMENTS: dict[str, str] = {
     "/api/ai/voice/asr": "AI-VOC-01",
     "/api/ai/voice/tts": "AI-VOC-02",
     "/api/ai/qa/chat": "AI-QA-01",
+    "/api/ai/qa/chat/stream": "AI-QA-01",
     "/api/ai/analysis/insight": "AI-ANL-01",
+    "/api/ai/analysis/forecast": "AI-ANL-02",
     "/api/ai/compliance/check": "AI-CRC-01",
     "/api/ai/job/generate": "AI-JOB-01",
 }

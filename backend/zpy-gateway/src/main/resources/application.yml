@@ -5,6 +5,14 @@ server:
 spring:
   application:
     name: zpy-gateway
+  # Redis（M8-5 NFR-04 网关限流固定窗口计数）：Lettuce 懒连接，Redis 未启动不影响应用启动；
+  # 计数失败时 RateLimitFilter fail-open（记 warn 并放行），超时设短避免 Redis 故障拖慢请求
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:1s}
+      timeout: ${REDIS_TIMEOUT:2s}
   cloud:
     nacos:
       discovery:
@@ -16,6 +24,20 @@ spring:
     gateway:
       server:
         webflux:
+          httpclient:
+            # 下游连接超时 3s（毫秒）；响应超时 90s（与 Resilience4j TimeLimiter 默认值对齐，覆盖 SSE/长回答）
+            connect-timeout: 3000
+            response-timeout: 90s
+          # 全局默认过滤器：熔断 + 降级（M8-5 NFR-04）。下游连接异常、超时、返回 500 或熔断器打开时，
+          # 转发到本地 FallbackController（/fallback/service-unavailable → HTTP 503 + code 60003）
+          # 注：Gateway 4.3 的 CircuitBreaker 过滤器 statusCodes 默认为空（仅异常/超时计失败），
+          #     这里显式声明 500，使下游 5xx（服务内部错误）同样触发降级并计入熔断失败率
+          default-filters:
+            - name: CircuitBreaker
+              args:
+                name: zpyBackend
+                fallbackUri: forward:/fallback/service-unavailable
+                statusCodes: 500
           # 9 条业务路由：/api/<domain>/** → lb://zpy-<domain>-service
           # 说明：
           #   - lb://<service-name> 使用服务发现（Nacos）按注册名负载均衡，禁止硬编码下游 URL；
@@ -67,11 +89,37 @@ spring:
               predicates:
                 - Path=/api/ai/**
 
+# 熔断器 / 限时器（M8-5 NFR-04）：CircuitBreaker 过滤器 name=zpyBackend 未单独命名配置，
+# 回落到注册表默认配置（即 configs.default）
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        slidingWindowSize: 20
+        minimumNumberOfCalls: 10
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        permittedNumberOfCallsInHalfOpenState: 5
+        automaticTransitionFromOpenToHalfOpenEnabled: true
+  timelimiter:
+    configs:
+      default:
+        # Gateway CircuitBreaker 使用的 TimeLimiter 默认仅 1s，会误杀长耗时/流式接口；统一放宽到 90s（与 response-timeout 对齐）
+        timeoutDuration: 90s
+
 # JWT（ACC-02）：网关只做验签，secret 必须与业务服务一致；生产环境通过环境变量 JWT_SECRET 覆盖默认开发密钥
 zpy:
   jwt:
     secret: ${JWT_SECRET:zpy-dev-jwt-secret-change-me-0123456789}
     expire-hours: ${JWT_EXPIRE_HOURS:168}
+  # 网关限流（M8-5 NFR-04）：默认 3000/min 为本机 E2E 留量，认证敏感路径 30/min
+  gateway:
+    rate-limit:
+      enabled: ${GATEWAY_RATE_LIMIT_ENABLED:true}
+      default-limit: ${GATEWAY_RATE_LIMIT_DEFAULT:3000}
+      default-window-seconds: ${GATEWAY_RATE_LIMIT_DEFAULT_WINDOW_SECONDS:60}
+      auth-limit: ${GATEWAY_RATE_LIMIT_AUTH:30}
+      auth-window-seconds: ${GATEWAY_RATE_LIMIT_AUTH_WINDOW_SECONDS:60}
 
 management:
   endpoints:

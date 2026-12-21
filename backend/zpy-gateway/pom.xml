@@ -39,6 +39,16 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
+        <!-- 网关限流（M8-5 NFR-04）：响应式 Redis（Lettuce 懒连接，未启动 Redis 不影响应用启动） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis-reactive</artifactId>
+        </dependency>
+        <!-- 网关熔断（M8-5 NFR-04）：Spring Cloud CircuitBreaker + Resilience4j（Gateway CircuitBreaker 过滤器） -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-circuitbreaker-reactor-resilience4j</artifactId>
+        </dependency>
         <!-- 单测（WebFlux 过滤器，不依赖数据库与 Nacos） -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

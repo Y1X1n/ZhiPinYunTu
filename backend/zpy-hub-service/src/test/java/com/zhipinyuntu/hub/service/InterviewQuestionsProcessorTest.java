@@ -46,13 +46,16 @@ class InterviewQuestionsProcessorTest {
     private ApplicationClient applicationClient;
     @Mock
     private AiInterviewClient aiInterviewClient;
+    @Mock
+    private AiQuotaGate quotaGate;
 
+    private final AiQuotaGate aiQuotaGate = new AiQuotaGate(3, 1);
     private InterviewQuestionsProcessor processor;
 
     @BeforeEach
     void setUp() {
         processor = new InterviewQuestionsProcessor(hubTaskRepository, applicationClient, aiInterviewClient,
-                objectMapper, sleeps::add);
+                objectMapper, sleeps::add, aiQuotaGate);
     }
 
     private static String envelope(String eventId, String traceId, String inviteId) {
@@ -290,6 +293,47 @@ class InterviewQuestionsProcessorTest {
         assertThat(body.path("job").has("profile")).isFalse();
         assertThat(body.has("focus")).isFalse();
         assertThat(body.path("resume").path("skills").get(0).asText()).isEqualTo("Vue");
+        verify(hubTaskRepository).markDone(eq(10L), anyString());
+    }
+
+    @Test
+    void handle_quotaAcquireTimeout_treatedAsAiFailureAndRetries() {
+        when(hubTaskRepository.insertIfAbsent(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(Optional.of(10L));
+        when(quotaGate.acquireTimeoutMs()).thenReturn(120L);
+        when(quotaGate.acquire(true, 120L)).thenReturn(false);
+        InterviewQuestionsProcessor quotaProcessor = new InterviewQuestionsProcessor(hubTaskRepository,
+                applicationClient, aiInterviewClient, objectMapper, sleeps::add, quotaGate);
+
+        quotaProcessor.handle(envelope("evt-quota", "trace-quota", "500"));
+
+        verifyNoInteractions(aiInterviewClient, applicationClient);
+        assertThat(sleeps).containsExactly(1000L, 2000L);
+        verify(hubTaskRepository, times(3)).incrementRetry(10L);
+        ArgumentCaptor<String> errorCaptor = ArgumentCaptor.forClass(String.class);
+        verify(hubTaskRepository).markFailed(eq(10L), errorCaptor.capture());
+        assertThat(errorCaptor.getValue()).contains("等待 AI 配额超时");
+        verify(quotaGate, never()).release(true);
+        verify(quotaGate, never()).release(false);
+    }
+
+    @Test
+    void handle_usesHighPriorityQuotaAndReleasesAfterAiCall() {
+        when(hubTaskRepository.insertIfAbsent(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(Optional.of(10L));
+        when(quotaGate.acquireTimeoutMs()).thenReturn(120L);
+        when(quotaGate.acquire(true, 120L)).thenReturn(true);
+        JsonNode result = aiResult();
+        when(aiInterviewClient.questions(any(JsonNode.class), eq("trace-hi"))).thenReturn(result);
+        InterviewQuestionsProcessor quotaProcessor = new InterviewQuestionsProcessor(hubTaskRepository,
+                applicationClient, aiInterviewClient, objectMapper, sleeps::add, quotaGate);
+
+        quotaProcessor.handle(envelope("evt-hi", "trace-hi", "500"));
+
+        verify(quotaGate, times(1)).acquire(true, 120L);
+        verify(quotaGate, times(1)).release(true);
+        verify(quotaGate, never()).acquire(false, 120L);
+        verify(quotaGate, never()).release(false);
         verify(hubTaskRepository).markDone(eq(10L), anyString());
     }
 }

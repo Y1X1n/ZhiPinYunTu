@@ -194,7 +194,7 @@ export interface JobDetail extends JobCard {
   applyCount?: number | null;
 }
 
-export type RecommendStrategy = 'INTENT_MATCH' | 'LATEST';
+export type RecommendStrategy = 'INTENT_MATCH' | 'LATEST' | 'VECTOR_MATCH';
 
 /** 推荐职位响应（GET /api/job/jobs/recommend） */
 export interface RecommendResult {
@@ -277,6 +277,25 @@ export interface NotificationItem {
 
 export interface UnreadCountResult {
   count: number;
+}
+
+/* ============================== 通知偏好（M8 §3.2） ============================== */
+
+/** 通知分类（固定 5 类，顺序固定） */
+export type NotificationCategory = 'APPLICATION' | 'OFFER' | 'MESSAGE' | 'COMPANY' | 'SYSTEM';
+
+/** GET / PUT /api/notify/preferences 返回项 */
+export interface NotificationPreference {
+  category: NotificationCategory | string;
+  name: string;
+  description?: string | null;
+  enabled: boolean;
+}
+
+/** PUT /api/notify/preferences 单项更新 */
+export interface NotificationPreferenceItem {
+  category: NotificationCategory | string;
+  enabled: boolean;
 }
 
 /* ============================== 企业主页（§2） ============================== */

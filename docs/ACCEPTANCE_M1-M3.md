@@ -138,16 +138,40 @@
 - 构建：`pnpm --filter admin-web build`、`hr-web`、`h5-web` 全部通过。
 - 截图：`docs/acceptance/screenshots/admin_roles.png`、`admin_roles_dialog.png`、`admin_settings_dicts.png`、`admin_settings_announcements.png`、`admin_settings_risk.png`、`admin_auditor_menu.png`、`h5_home_announcement.png`、`hr_job_dict_select.png`。
 
-## 4. 明确未完成 / 延期项（如实记录，M0–M6 后更新）
+## 3.7 全量补齐验收（M8，2026-12-21 深夜追加）
+
+**交付**（docs/M8_CONTRACTS.md）：PRD 剩余全部功能一次性落地：
+- 个人中心与账号（ACC-02/04/05/06）：`PUT /api/user/me` 扩展邮箱（唯一 21010）、头像上传 + 公开读取、改手机号（密码确认）、修改密码、账号注销（匿名化手机号/清资料/随机密码）；验证码服务（6 位码、60s 冷却 20010、10 分钟有效、错 5 次失效）+ `POST /api/user/auth/code` + `POST /api/user/auth/password/reset`（邮箱走 SMTP、手机号走可配置 Webhook 短信，未配置 21008/21009）+ 注册可选验证码开关；H5「我的」升级个人中心、HR 新增 `/settings`；HR/H5 登录页「忘记密码」。
+- 企业主页（HR-ENT-04）：`PUT /api/company/companies/mine/homepage`（owner + 已认证 + 未冻结）、`POST /api/company/files/logo`、公开 `GET /api/company/files/public/{*key}`（仅 `company/logo/`）；hr-web `/company` 页面（Logo 上传 / 6 字段表单 / 主页预览 / 求职端查看）。
+- 警告与日志（ADM-CRC-02 / ADM-SYS-03）：`POST /api/user/admin/users/{id}/warn`（写 USER_WARNED + Kafka `PLATFORM_WARNING` 站内信）；新增 `user_svc.admin_audit_events` 记录管理员/角色/字典/公告/风控/敏感词变更；analytics 日志聚合新增 `USER_WARN`、`ADMIN_OP` 来源；admin-web 用户页「警告」、日志页新类型与导出。
+- 网关限流熔断（NFR-04）：Redis 固定窗口限流（`auth` 30 次/60s，默认 3000 次/60s，超限 429/60002；Redis 异常 fail-open）+ Resilience4j CircuitBreaker（下游 5xx/异常 → fallback 503/60003，响应超时 90s）。
+- 邮件/短信与通知偏好（NTF-03/04/05/06）：notify-service 5 类偏好（GET/PUT `/api/notify/preferences`，消费端按偏好跳过）+ SMTP 邮件通知（默认排除 MESSAGE 类）+ 可选短信通知（Webhook）；user-service 内部联系人接口；H5/HR 设置页偏好开关。
+- 中枢限流与优先级（HUB-06）：`AiQuotaGate`（总并发 3、批量匹配 1、面试类优先唤醒、获取超时 120s）+ `GET /api/hub/admin/quota`。
+- 流式问答（JS-QA-01 / AI-QA-01）：ai-service `POST /api/ai/qa/chat/stream`（SSE `delta`/`done`/`[DONE]`、流中 error 帧）+ H5 助手增量渲染（首个 delta 前失败自动回退非流式）。
+- 录音回放（HR-INT-03 / D12）：`GET /api/application/interviews/{inviteId}/recordings` 与 `.../recording?key=`（HR 本企业、key 前缀校验、40051）；hr-web 报告页逐题「播放录音」。
+- 预测分析（HR-ANA-03 / AI-ANL-02）：ai-service `POST /api/ai/analysis/forecast`（demandTrend / recruitmentDifficulty / timeToHire / supplyGap / risks / actions，服务端范围钳制）+ analytics `POST /api/analytics/hr/forecast`、`/admin/forecast`（真实看板 stats + 近 30 天趋势 + avgOfferResponseDays）+ 两端分析页「AI 趋势预测」卡片。
+- 报表导出（ADM-ANA-03）：`GET /api/analytics/admin/export?type=overview|audit-logs`（UTF-8 BOM CSV，权限分别 `analytics:view` / `log:view`）+ admin 分析页/日志页下载按钮。
+- 渠道分发（CHN-01/02/03）：job-service `dist_channels/dist_deliveries/dist_callbacks`（V5）、HMAC-SHA256 签名推送（PUBLISH/OFFLINE/PING）、回传接口验签、渠道 CRUD/测试/事件分页（`system:manage`）、admin 设置页「渠道分发」Tab；H5 职位分享（复制链接 + 750×1000 canvas 海报下载）。
+- 本地 Embedding + Milvus 向量召回（AI-MTC-01/03，D19→D22）：`bge-small-zh-v1.5` ONNX（512 维，hf-mirror 下载脚本，`ai-service/models/` gitignored）+ Milvus 2.4.15（`pymilvus 2.5.18`）；`/api/ai/matching/embed|embed/remove|recommend`；job/resume 发布/保存/可见性变更写向量；求职者职位推荐升级混合召回（向量命中优先 → 意向 → 最新，`strategy=VECTOR_MATCH`），人才推荐规则为主 + 向量补充；`POST /api/job/admin/vectors/reindex`。
+- 新错误码 20008–20010、21008–21011、40016、40051 已登记；AI 新 code `EMBEDDING_NOT_CONFIGURED` / `MILVUS_UNAVAILABLE`；ai-service 已无 501 占位（版本 0.7.0）。
+
+**验证（真实中间件 + 真实 DeepSeek + 真实浏览器 + 真实 Milvus / 本地模型）**：
+- 后端全量 `mvn install`：**1533** 项单测全绿（common 47 / gateway 37 / user 275 / company 129 / job 293 / resume 166 / application 210 / fair 69 / notify 98 / analytics 114 / hub 95）；较 M7 新增 465 项。
+- **M8 E2E：152 / 152 通过**（`scripts/e2e/e2e_m8.py`；前置：`scripts/e2e/m8_channel_sink.py` 本地 SMTP:1025 + HTTP:18081 模拟接收端，user/notify 服务配置 `MAIL_HOST/MAIL_PORT/SMS_WEBHOOK_URL` 等环境变量）：A 个人中心（改资料 / 邮箱唯一 21010 / 头像上传与公开读取 / 改手机号 / 注销 20004+20005）；B 邮箱 EMAIL 验证码重置、SMS 验证码重置、验证码复用 20009、60s 冷却 20010、不存在账号 20008；C 企业主页 Logo / homepage / 公开主页 / 未认证拒绝；D 警告通知到达、warn ADMIN 20003、USER_WARN 与 ADMIN_OP 日志；E 偏好关闭 SYSTEM 后警告不入站内信、恢复后到达；F HR/平台预测结构校验、overview / audit-logs CSV（BOM / 表头 / 行）、受限角色 20003；H 流式问答（SSE、多 delta、done+[DONE]）与非流式回归；I 渠道 PING / PUBLISH / OFFLINE 推送签名校验、事件列表、回传验签 / 20003 / 40016、不返回 secret、删除；J 录音回放全链路（面试 → TTS WAV → transcribe → recordings/recording，SEEKER / 跨企业 20003、非法 key 10002、缺失 40051）；K 向量 embed/recommend（queryId 首位 Java 0.87 > 设计、queryText、NONE、city 过滤、remove）与业务链路 reindex 后 seeker 推荐 `strategy=VECTOR_MATCH` 含本次职位；L 中枢配额快照；G 连续错误密码登录 → HTTP 429 / code 60002。
+- 回归全绿（每轮脚本前清理 Redis `zpy:rl:*`）：M1+M2 **35/35**、M3 **19/19**、M4 **18/18**、M5 **26/26**、M6 **18/18**、M7 **78/78**；累计 E2E **346** 项。
+- **M8 UI 检查：28 / 28 通过**（`scripts/e2e/ui_check_m8.mjs`，Headless Chrome CDP）：admin 用户警告 / 日志新类型与导出 / 分析预测与导出 / 设置「渠道分发」Tab 与新建渠道对话框；hr `/company` 表单+预览、`/settings`、登录页忘记密码弹窗、`/analytics` 预测入口；h5 登录忘记密码、`/h5/me` 个人中心、求职助手真实流式回复（213 字）、职位详情分享弹层与 750×1000 海报（data:image/png 预览 + 保存按钮）；全部无控制台错误。
+- 集成期修复（复现后修复并复测）：notify-service `NotificationMailSender` 多构造器缺 `@Autowired` 导致启动失败；user-service 注销随机密码超 BCrypt 72 字节上限导致 60003（改为 UUID）。
+- 截图（14 张，`docs/acceptance/screenshots/`）：`admin_users_warn.png`、`admin_logs_m8.png`、`admin_analytics_m8.png`、`admin_settings_channels.png`、`admin_settings_channel_dialog.png`、`hr_company.png`、`hr_settings.png`、`hr_forgot.png`、`hr_analytics_m8.png`、`h5_login_m8.png`、`h5_me_m8.png`、`h5_assistant_stream.png`、`h5_job_share_sheet.png`、`h5_job_share.png`。
+- 运行说明：本地以 `m8_channel_sink.py` 模拟 SMTP / SMS / 渠道接收端（消息落 `%TEMP%/zpy_m8_sink.jsonl`），生产配置真实环境变量即可；`ai-service/models/bge-small-zh-v1.5` 由 `ai-service/scripts/download_embedding_model.py` 下载（不入库）。
+
+## 4. 明确未完成 / 延期项（如实记录，M8 后更新）
 
 | 项 | 状态 | 原因/说明 |
 | --- | --- | --- |
-| 通知邮件 / 短信通道（NTF-03/04/05、ACC-06 短信验证码） | 未实现 | D6：待供应商账号与签名/模板报备；站内信（P0）已覆盖全部关键事件 |
-| Milvus 向量召回（AI-MTC-01、AI-MTC-03 向量部分） | 延期 | D19：DeepSeek 无 embedding 接口；ES + 简历意向/技能规则版（职位推荐、人才搜索、按职位推荐候选人）已上线；Milvus 容器已就绪 |
-| 语音 TTS 播报（AI-VOC-02 / JS-INT-04） | ~~未实现（P1）~~ → ✅ 已补齐（2026-12-21，D21） | 原按 D20 记录「DeepSeek 官方 API 无音频端点」延后；复核官方 Tools API 实际提供 `/v1/tools/tts` 与 `/v1/tools/asr`，已实现真实 TTS、H5 开关式播报（默认关）与官方 ASR 对齐（H5 录音转 16kHz WAV），验证见 §3.5 |
-| 管理端：警告类分级处置（警告 / 禁用账号 / 冻结企业分级） | 部分未实现（延期） | 角色权限配置（RBAC 10 权限点）、管理员账号、数据字典、公告管理、风控规则配置已于 M7 补齐（见 §3.6）；「警告」动作与分级策略未实现，既有处置能力为 禁用账号 / 冻结企业 / 驳回或下架职位 |
-| 第三方渠道分发（CHN-*） | 未实现 | D15 二期再做（P2） |
-| AI 预测类分析（AI-ANL-02）、通知偏好、报表导出等 P2 项 | 未实现 | P2 远期 |
+| 真实第三方供应商账号与平台协议对接（SMTP 服务商 / 短信签名与模板报备 / 社交与招聘平台渠道适配） | 待部署方提供 | 通道与渠道适配层已实现（SMTP / Webhook 短信 / 带签名的渠道 Webhook 协议），缺省未配置时明确报错；本地以模拟接收端验收（§3.7）；提供真实账号或平台协议后配置环境变量或加适配器即可 |
+| CI/CD 与业务服务容器化（GitHub Actions、业务服务 Dockerfile / 一键部署） | 未实现（工程化建议） | 本地 compose 仅起中间件，业务服务以 jar / pnpm / uvicorn 运行；不涉及 PRD 功能项，未在本地验证 |
+
+> 说明：PRD 全部功能需求已落地（D20 误判由 D21 修正见 §3.5；D19 向量召回由 D22 以本地 ONNX + Milvus 落地见 §3.7）；既有技术限制：PDF 简历仅支持可复制文本（不做 OCR 扫描件）、旧版 `.doc` 不支持。
 
 ---
 
@@ -171,6 +195,12 @@ cd ai-service
 PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe ../scripts/e2e/e2e_m1_m2.py   # M1+M2 35 项（J1–J3 含真实 TTS→ASR 回环）
 PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe ../scripts/e2e/e2e_m3.py      # M3 19 项
 PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe ../scripts/e2e/e2e_m7.py      # M7 78 项（RBAC/管理员/字典/公告/风控规则）
+# M8 152 项（个人中心/验证码/企业主页/警告日志/偏好/预测/导出/流式/渠道/录音/向量/限流）：
+#   1) 启动本地模拟接收端：.venv/Scripts/python.exe ../scripts/e2e/m8_channel_sink.py &
+#   2) user-service / notify-service 带 MAIL_HOST=127.0.0.1 MAIL_PORT=1025 MAIL_FROM=noreply@zhipinyuntu.local
+#      SMS_WEBHOOK_URL=http://127.0.0.1:18081/sms（notify 另加 NOTIFY_SMS_ENABLED=true）
+#   3) 确保 ai-service 模型已下载（../ai-service/scripts/download_embedding_model.py）且 Milvus 运行
+PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe ../scripts/e2e/e2e_m8.py      # M8 152 项（G 限流放最后；跑完清 Redis zpy:rl:*）
 
 # 4) 前端（三端 dev）
 cd frontend && pnpm --filter hr-web dev & pnpm --filter h5-web dev & pnpm --filter admin-web dev &

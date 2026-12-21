@@ -5,12 +5,15 @@ import { showToast } from 'vant';
 import type { FieldRule, FormInstance } from 'vant';
 import { ApiError, clearAuth, login, register, setAuth } from '@zpy/shared';
 import type { UserRole } from '@zpy/shared';
+import ForgotPasswordPopup from '../components/ForgotPasswordPopup.vue';
 
 /**
  * 登录 / 注册（PRD 8.2，ACC-01 / ACC-02）：
  * - 登录：POST /api/user/auth/login；
  * - 注册：POST /api/user/auth/register（role=SEEKER，注册成功即自动登录）；
- * - 仅 SEEKER 角色可进入应聘端：角色不符时提示「该账号不可登录本端」且不保存 token（ACC-03）。
+ * - 仅 SEEKER 角色可进入应聘端：角色不符时提示「该账号不可登录本端」且不保存 token（ACC-03）；
+ * - 忘记密码（M8 ACC-02）：登录态下展示「忘记密码」入口 → ForgotPasswordPopup 弹层流程
+ *   （发送验证码 → 重置密码），成功后回到登录并回填手机号（账号为手机号时）。
  */
 const EXPECTED_ROLE: UserRole = 'SEEKER';
 const HOME_PATH = '/h5';
@@ -24,6 +27,7 @@ const router = useRouter();
 const mode = ref<Mode>('login');
 const submitting = ref(false);
 const errorMessage = ref('');
+const forgotVisible = ref(false);
 const formRef = ref<FormInstance>();
 
 const form = reactive({
@@ -103,6 +107,22 @@ function switchMode(): void {
   errorMessage.value = '';
   form.confirmPassword = '';
   form.agreed = false;
+  formRef.value?.resetValidation();
+}
+
+function openForgotPassword(): void {
+  errorMessage.value = '';
+  forgotVisible.value = true;
+}
+
+/** 找回密码成功：回到登录态；账号为手机号时回填到登录表单 */
+function onForgotSuccess(account: string): void {
+  mode.value = 'login';
+  errorMessage.value = '';
+  if (/^1[3-9]\d{9}$/.test(account)) {
+    form.phone = account;
+  }
+  form.password = '';
   formRef.value?.resetValidation();
 }
 
@@ -203,6 +223,11 @@ async function onSubmit(): Promise<void> {
             :rules="confirmRules"
           />
         </van-cell-group>
+        <div v-if="mode === 'login'" class="h5-login-forgot">
+          <button type="button" class="h5-login-forgot-btn" @click="openForgotPassword">
+            忘记密码？
+          </button>
+        </div>
         <div v-if="mode === 'register'" class="h5-login-agreement">
           <van-checkbox v-model="form.agreed" icon-size="16px">
             我已阅读并同意《用户协议》与《隐私政策》
@@ -229,6 +254,8 @@ async function onSubmit(): Promise<void> {
     </section>
 
     <p class="login-foot zpy-eyebrow">智聘云图 · 应聘端</p>
+
+    <ForgotPasswordPopup v-model:show="forgotVisible" @success="onForgotSuccess" />
   </div>
 </template>
 
@@ -324,6 +351,26 @@ async function onSubmit(): Promise<void> {
 .login-card :deep(.van-field__control) {
   font-size: 14px;
   color: var(--zpy-ink);
+}
+
+.h5-login-forgot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 10px;
+}
+
+.h5-login-forgot-btn {
+  padding: 2px 4px;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--zpy-accent);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+}
+
+.h5-login-forgot-btn:active {
+  color: var(--zpy-accent-strong);
 }
 
 .h5-login-agreement {

@@ -19,6 +19,8 @@ public class AdminOperationRepository {
     public static final String ACTION_USER_ENABLED = "USER_ENABLED";
     /** 操作类型：禁用用户（DISABLED）。 */
     public static final String ACTION_USER_DISABLED = "USER_DISABLED";
+    /** 操作类型：平台警告用户（M8）。 */
+    public static final String ACTION_USER_WARNED = "USER_WARNED";
 
     private final JdbcClient jdbcClient;
 

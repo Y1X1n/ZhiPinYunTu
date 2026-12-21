@@ -6,6 +6,7 @@ import com.zhipinyuntu.common.error.BizException;
 import com.zhipinyuntu.common.mq.EventPublisher;
 import com.zhipinyuntu.common.result.PageResult;
 import com.zhipinyuntu.job.cache.JobCache;
+import com.zhipinyuntu.job.client.AiVectorClient;
 import com.zhipinyuntu.job.domain.Job;
 import com.zhipinyuntu.job.domain.JobReview;
 import com.zhipinyuntu.job.domain.JobStatus;
@@ -58,6 +59,10 @@ class JobAuditServiceTest {
     private JobCache jobCache;
     @Mock
     private EventPublisher eventPublisher;
+    @Mock
+    private ChannelDispatchService channelDispatchService;
+    @Mock
+    private AiVectorClient aiVectorClient;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -65,7 +70,8 @@ class JobAuditServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new JobAuditService(jobRepository, reviewRepository, jobSearchService, jobCache, eventPublisher);
+        service = new JobAuditService(jobRepository, reviewRepository, jobSearchService, jobCache, eventPublisher,
+                channelDispatchService, aiVectorClient);
     }
 
     private static Job job(JobStatus status, String rejectReason) {
@@ -330,5 +336,92 @@ class JobAuditServiceTest {
 
         verify(eventPublisher, never()).notifyUser(anyLong(), anyString(), anyString(), anyString());
         verify(jobSearchService).index(published);
+    }
+
+    // ------------------------------------------------------------------ M8 渠道分发 / 向量
+
+    @Test
+    void approve_dispatchesPublishAndEmbedsVectorAfterCommit() {
+        Job reviewing = job(JobStatus.REVIEWING, null);
+        Job published = job(JobStatus.PUBLISHED, null);
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(reviewing));
+        when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.of(review()));
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(published));
+
+        service.approve(ADMIN_UID, JOB_ID);
+
+        verify(channelDispatchService).dispatchPublish(published);
+        verify(aiVectorClient).embedJob(published);
+        verify(channelDispatchService, never()).dispatchOffline(any());
+    }
+
+    @Test
+    void approve_failureDoesNotDispatchOrEmbed() {
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PUBLISHED, null)));
+
+        assertThatThrownBy(() -> service.approve(ADMIN_UID, JOB_ID))
+                .isInstanceOf(BizException.class);
+        verifyNoInteractions(channelDispatchService, aiVectorClient);
+    }
+
+    @Test
+    void offline_dispatchesOfflineAndRemovesVector() {
+        Job paused = job(JobStatus.PAUSED, null);
+        Job offline = job(JobStatus.OFFLINE, null);
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(paused));
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(offline));
+        when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.empty());
+
+        service.offline(ADMIN_UID, JOB_ID, null);
+
+        verify(channelDispatchService).dispatchOffline(offline);
+        verify(aiVectorClient).removeJob(JOB_ID);
+        verify(channelDispatchService, never()).dispatchPublish(any());
+    }
+
+    @Test
+    void reindexVectors_countsEmbeddedAndFailed() {
+        Job first = job(JobStatus.PUBLISHED, null);
+        Job second = new Job(2002L, HR_UID, 7L, "某某科技", "前端开发工程师", "技术", "上海", "FULL_TIME",
+                15000, 25000, false, "3-5年", "本科", 2, "负责前端开发", null, JobStatus.PUBLISHED, null, null,
+                null, 10, 3, 1, OffsetDateTime.now(), OffsetDateTime.now());
+        Job third = new Job(2003L, HR_UID, 7L, "某某科技", "测试工程师", "技术", "上海", "FULL_TIME",
+                15000, 25000, false, "3-5年", "本科", 2, "负责测试", null, JobStatus.PUBLISHED, null, null,
+                null, 10, 3, 1, OffsetDateTime.now(), OffsetDateTime.now());
+        when(jobRepository.listPublished()).thenReturn(List.of(first, second, third));
+        when(aiVectorClient.embedJob(first)).thenReturn(true);
+        when(aiVectorClient.embedJob(second)).thenReturn(false);
+        when(aiVectorClient.embedJob(third)).thenReturn(true);
+
+        JobAuditService.ReindexResult result = service.reindexVectors();
+
+        assertThat(result.total()).isEqualTo(3);
+        assertThat(result.embedded()).isEqualTo(2);
+        assertThat(result.failed()).isEqualTo(1);
+    }
+
+    @Test
+    void reindexVectors_embedThrowsCountsAsFailed() {
+        Job first = job(JobStatus.PUBLISHED, null);
+        when(jobRepository.listPublished()).thenReturn(List.of(first));
+        when(aiVectorClient.embedJob(first)).thenThrow(new IllegalStateException("boom"));
+
+        JobAuditService.ReindexResult result = service.reindexVectors();
+
+        assertThat(result.total()).isEqualTo(1);
+        assertThat(result.embedded()).isZero();
+        assertThat(result.failed()).isEqualTo(1);
+    }
+
+    @Test
+    void reindexVectors_noPublishedJobs_returnsZeros() {
+        when(jobRepository.listPublished()).thenReturn(List.of());
+
+        JobAuditService.ReindexResult result = service.reindexVectors();
+
+        assertThat(result.total()).isZero();
+        assertThat(result.embedded()).isZero();
+        assertThat(result.failed()).isZero();
+        verifyNoInteractions(aiVectorClient);
     }
 }

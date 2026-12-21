@@ -48,17 +48,20 @@ public class InterviewQuestionsProcessor {
     private final AiInterviewClient aiInterviewClient;
     private final ObjectMapper objectMapper;
     private final Sleeper sleeper;
+    private final AiQuotaGate aiQuotaGate;
 
     public InterviewQuestionsProcessor(HubTaskRepository hubTaskRepository,
                                        ApplicationClient applicationClient,
                                        AiInterviewClient aiInterviewClient,
                                        ObjectMapper objectMapper,
-                                       Sleeper sleeper) {
+                                       Sleeper sleeper,
+                                       AiQuotaGate aiQuotaGate) {
         this.hubTaskRepository = hubTaskRepository;
         this.applicationClient = applicationClient;
         this.aiInterviewClient = aiInterviewClient;
         this.objectMapper = objectMapper;
         this.sleeper = sleeper;
+        this.aiQuotaGate = aiQuotaGate;
     }
 
     /**
@@ -138,7 +141,7 @@ public class InterviewQuestionsProcessor {
         String lastError = null;
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             try {
-                result = aiInterviewClient.questions(body, traceId);
+                result = questionsWithQuota(body, traceId);
                 break;
             } catch (Exception ex) {
                 lastError = errorMessage(ex);
@@ -187,6 +190,20 @@ public class InterviewQuestionsProcessor {
                     inviteId, eventId, count, traceId);
         } catch (Exception ex) {
             log.error("更新 hub_task DONE 失败 taskId={} inviteId={} eventId={}", taskId, inviteId, eventId, ex);
+        }
+    }
+
+    /**
+     * 以高优先级（面试类）获取 AI 并发配额后调用出题；获取超时视为本次 AI 失败走既有重试路径。
+     */
+    private JsonNode questionsWithQuota(JsonNode body, String traceId) {
+        if (!aiQuotaGate.acquire(true, aiQuotaGate.acquireTimeoutMs())) {
+            throw new UpstreamException("等待 AI 配额超时");
+        }
+        try {
+            return aiInterviewClient.questions(body, traceId);
+        } finally {
+            aiQuotaGate.release(true);
         }
     }
 

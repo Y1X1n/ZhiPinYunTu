@@ -7,6 +7,7 @@ import com.zhipinyuntu.common.error.CommonErrorCode;
 import com.zhipinyuntu.common.result.PageResult;
 import com.zhipinyuntu.job.cache.JobCache;
 import com.zhipinyuntu.job.client.AiClient;
+import com.zhipinyuntu.job.client.AiVectorClient;
 import com.zhipinyuntu.job.client.CompanyClient;
 import com.zhipinyuntu.job.client.RiskClient;
 import com.zhipinyuntu.job.domain.Job;
@@ -79,6 +80,10 @@ class JobServiceTest {
     private JobCache jobCache;
     @Mock
     private RiskClient riskClient;
+    @Mock
+    private ChannelDispatchService channelDispatchService;
+    @Mock
+    private AiVectorClient aiVectorClient;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -87,7 +92,7 @@ class JobServiceTest {
     @BeforeEach
     void setUp() {
         service = new JobService(jobRepository, reviewRepository, companyClient, aiClient,
-                jobSearchService, jobCache, objectMapper, riskClient);
+                jobSearchService, jobCache, objectMapper, riskClient, channelDispatchService, aiVectorClient);
     }
 
     private static Job job(JobStatus status, long companyId, String description) {
@@ -1007,5 +1012,63 @@ class JobServiceTest {
         JobDetailResponse result = service.manage(UID, AUTH, JOB_ID);
 
         assertThat(result.review()).isNull();
+    }
+
+    // ------------------------------------------------------------------ M8 渠道分发 / 向量
+
+    @Test
+    void pause_published_dispatchesOfflineAndRemovesVector() {
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PUBLISHED)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+        Job paused = job(JobStatus.PAUSED);
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(paused));
+        when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.empty());
+
+        service.pause(UID, AUTH, JOB_ID);
+
+        verify(channelDispatchService).dispatchOffline(paused);
+        verify(aiVectorClient).removeJob(JOB_ID);
+        verify(channelDispatchService, never()).dispatchPublish(any());
+        verify(aiVectorClient, never()).embedJob(any());
+    }
+
+    @Test
+    void resume_paused_dispatchesPublishAndEmbedsVector() {
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PAUSED)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+        Job published = job(JobStatus.PUBLISHED);
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(published));
+        when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.empty());
+
+        service.resume(UID, AUTH, JOB_ID);
+
+        verify(channelDispatchService).dispatchPublish(published);
+        verify(aiVectorClient).embedJob(published);
+        verify(channelDispatchService, never()).dispatchOffline(any());
+        verify(aiVectorClient, never()).removeJob(anyLong());
+    }
+
+    @Test
+    void offline_published_dispatchesOfflineAndRemovesVector() {
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PUBLISHED)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+        Job offline = job(JobStatus.OFFLINE);
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(offline));
+        when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.empty());
+
+        service.offline(UID, AUTH, JOB_ID);
+
+        verify(channelDispatchService).dispatchOffline(offline);
+        verify(aiVectorClient).removeJob(JOB_ID);
+    }
+
+    @Test
+    void pause_invalidState_doesNotDispatchOrTouchVector() {
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PAUSED)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+
+        assertThatThrownBy(() -> service.pause(UID, AUTH, JOB_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40011));
+        verifyNoInteractions(channelDispatchService, aiVectorClient);
     }
 }

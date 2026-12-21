@@ -7,6 +7,7 @@ import com.zhipinyuntu.common.result.PageResult;
 import com.zhipinyuntu.common.result.Result;
 import com.zhipinyuntu.user.dto.AdminUserItem;
 import com.zhipinyuntu.user.dto.UpdateUserStatusRequest;
+import com.zhipinyuntu.user.dto.WarnUserRequest;
 import com.zhipinyuntu.user.service.AdminUserService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,6 +21,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -107,5 +109,42 @@ class UserAdminControllerTest {
 
         assertThat(result.code()).isZero();
         assertThat(result.data()).isSameAs(expected);
+    }
+
+    // ------------------------------------------------------------------ warn (M8)
+
+    @Test
+    void warnUser_seekerOrHr_throws20003() {
+        UserContext.set(new AuthUser(5L, "SEEKER"));
+        assertThatThrownBy(() -> controller.warnUser(11L, new WarnUserRequest("违规")))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20003));
+
+        UserContext.set(new AuthUser(6L, "HR"));
+        assertThatThrownBy(() -> controller.warnUser(11L, new WarnUserRequest("违规")))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20003));
+
+        verifyNoInteractions(adminUserService);
+    }
+
+    @Test
+    void warnUser_adminWithoutUserManagePermission_throws20003WithMessage() {
+        UserContext.set(new AuthUser(10L, "ADMIN", java.util.List.of("log:view")));
+        assertThatThrownBy(() -> controller.warnUser(11L, new WarnUserRequest("违规")))
+                .isInstanceOfSatisfying(BizException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(20003);
+                    assertThat(ex.getMessage()).isEqualTo("无权限访问该功能");
+                });
+        verifyNoInteractions(adminUserService);
+    }
+
+    @Test
+    void warnUser_admin_delegatesWithAdminUidAndReason() {
+        UserContext.set(new AuthUser(1L, "ADMIN"));
+
+        Result<Void> result = controller.warnUser(11L, new WarnUserRequest("发布虚假信息"));
+
+        assertThat(result.code()).isZero();
+        assertThat(result.data()).isNull();
+        verify(adminUserService).warnUser(1L, 11L, "发布虚假信息");
     }
 }

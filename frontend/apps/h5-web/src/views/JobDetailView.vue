@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { showToast } from 'vant';
 import { ApiError, getToken } from '@zpy/shared';
@@ -31,7 +31,12 @@ import { getResumeId, pickDefaultResume } from '../utils/resume';
  *   /api/job/jobs/{id}/favorite → 成功切换态并 toast「已收藏 / 已取消收藏」，失败 toast ApiError.message；
  * - 举报职位（M3_CONTRACTS §3、§6.1）：职位详情加载成功且有登录 token 时展示「举报该职位」按钮 →
  *   底部弹层选择举报原因（默认第一项）+ 补充说明（选填，≤200 字）→ POST /api/job/jobs/{id}/report
- *   {reason, detail} → 成功 toast「举报已提交，平台将尽快核实」并关闭弹层；失败 toast 后端 message。
+ *   {reason, detail} → 成功 toast「举报已提交，平台将尽快核实」并关闭弹层；失败 toast 后端 message；
+ * - 分享职位（CHN-03，M8_CONTRACTS §12.3）：「分享」入口 → 底部弹层：
+ *   分享链接 `${location.origin}/h5/jobs/${id}` + 「复制链接」（clipboard 失败降级 execCommand / 提示手动复制）；
+ *   「生成分享海报」→ 750×1000 canvas 绘制（暖纸底 #f5f2eb、墨蓝 #2946c4 点缀、品牌「智聘云图」、
+ *   自动换行的职位标题、薪资、公司名、城市 · 经验 · 学历、前 5 个标签、底部链接文案与完整 URL）→
+ *   toDataURL 展示预览 `<img>` + 「保存海报」下载 `zhipin-job-{id}.png`；关闭弹层释放海报状态。
  */
 const JOB_GONE_CODES = [40002, 40010];
 const DEFAULT_REPORT_REASON = JOB_REPORT_REASONS[0] ?? '';
@@ -76,6 +81,9 @@ const canReport = computed(() => Boolean(job.value) && !gone.value && Boolean(ge
 
 /** 收藏入口：与举报入口同条件（职位存在且已登录） */
 const canFavorite = computed(() => Boolean(job.value) && !gone.value && Boolean(getToken()));
+
+/** 分享入口：职位数据存在且未下线即可分享 */
+const canShare = computed(() => Boolean(job.value) && !gone.value);
 
 const salaryText = computed(() =>
   job.value
@@ -334,6 +342,458 @@ function goBack(): void {
   goBackOr(router, '/h5/jobs');
 }
 
+/* ============================== 分享职位（CHN-03） ============================== */
+
+const shareVisible = ref(false);
+const posterUrl = ref('');
+const posterGenerating = ref(false);
+const posterCanvasRef = ref<HTMLCanvasElement | null>(null);
+
+/** 分享链接：`${location.origin}/h5/jobs/${id}` */
+const shareLink = computed(() => {
+  const id = currentJobId.value;
+  if (!id || typeof window === 'undefined' || !window.location) {
+    return '';
+  }
+  return `${window.location.origin}/h5/jobs/${id}`;
+});
+
+/** 海报标签：优先职位画像 skills，否则回退到职位标签数据；最多 5 个 */
+const posterTags = computed(() => {
+  if (profileSkills.value.length > 0) {
+    return profileSkills.value.slice(0, 5);
+  }
+  return metaTags.value.slice(0, 5);
+});
+
+/** 海报元信息：`城市 · 经验 · 学历` */
+const posterMetaText = computed(() => {
+  const current = job.value;
+  if (!current) {
+    return '';
+  }
+  return [toText(current.city), toText(current.experience), toText(current.education)]
+    .filter((item) => item.length > 0)
+    .join(' · ');
+});
+
+const POSTER_WIDTH = 750;
+const POSTER_HEIGHT = 1000;
+/** 海报字体：仅使用系统无衬线，不依赖外部字体 */
+const POSTER_FONT =
+  "'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', 'Segoe UI', system-ui, -apple-system, sans-serif";
+const POSTER_COLORS = {
+  paper: '#f5f2eb',
+  surface: '#ffffff',
+  accent: '#2946c4',
+  accentSoft: 'rgba(41, 70, 196, 0.08)',
+  accentFaint: 'rgba(41, 70, 196, 0.16)',
+  ink: '#1d2129',
+  ink2: '#5a6068',
+  ink3: '#8e9299',
+  line: 'rgba(29, 33, 41, 0.10)',
+  lineStrong: 'rgba(29, 33, 41, 0.16)',
+};
+
+function openShare(): void {
+  if (!canShare.value) {
+    return;
+  }
+  posterUrl.value = '';
+  posterGenerating.value = false;
+  shareVisible.value = true;
+}
+
+/** 关闭弹层时释放海报状态（dataURL 预览与生成态） */
+function resetShareState(): void {
+  posterUrl.value = '';
+  posterGenerating.value = false;
+}
+
+watch(shareVisible, (visible) => {
+  if (!visible) {
+    resetShareState();
+  }
+});
+
+/** 复制失败时的降级方案：隐藏 textarea + document.execCommand('copy') */
+function fallbackCopyText(text: string): boolean {
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '-9999px';
+    textarea.style.left = '-9999px';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, textarea.value.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+async function copyShareLink(): Promise<void> {
+  const link = shareLink.value;
+  if (!link) {
+    return;
+  }
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(link);
+      showToast('链接已复制');
+      return;
+    }
+    throw new Error('clipboard-unavailable');
+  } catch {
+    const ok = fallbackCopyText(link);
+    showToast(ok ? '链接已复制' : '复制失败，请长按或手动复制链接');
+  }
+}
+
+function posterFont(weight: number, size: number): string {
+  return `${weight} ${size}px ${POSTER_FONT}`;
+}
+
+function roundRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+): void {
+  const r = Math.min(radius, width / 2, height / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + width - r, y);
+  ctx.arcTo(x + width, y, x + width, y + r, r);
+  ctx.lineTo(x + width, y + height - r);
+  ctx.arcTo(x + width, y + height, x + width - r, y + height, r);
+  ctx.lineTo(x + r, y + height);
+  ctx.arcTo(x, y + height, x, y + height - r, r);
+  ctx.lineTo(x, y + r);
+  ctx.arcTo(x, y, x + r, y, r);
+  ctx.closePath();
+}
+
+/** 按测量宽度逐字断行（超出最大行数时末行加省略号） */
+function wrapPosterText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number,
+): string[] {
+  const raw = text.replace(/\s+/g, ' ').trim();
+  if (!raw || maxLines <= 0) {
+    return [];
+  }
+  const lines: string[] = [];
+  let current = '';
+  for (const char of Array.from(raw)) {
+    const candidate = current + char;
+    if (current && ctx.measureText(candidate).width > maxWidth) {
+      lines.push(current);
+      current = char;
+    } else {
+      current = candidate;
+    }
+  }
+  if (current) {
+    lines.push(current);
+  }
+  if (lines.length <= maxLines) {
+    return lines;
+  }
+  const kept = lines.slice(0, maxLines);
+  let last = kept[maxLines - 1] ?? '';
+  while (last.length > 0 && ctx.measureText(`${last}…`).width > maxWidth) {
+    last = last.slice(0, -1);
+  }
+  kept[maxLines - 1] = `${last}…`;
+  return kept;
+}
+
+/** 单行截断（超出宽度时末尾加省略号） */
+function truncatePosterLine(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  const raw = text.replace(/\s+/g, ' ').trim();
+  if (!raw || ctx.measureText(raw).width <= maxWidth) {
+    return raw;
+  }
+  let result = raw;
+  while (result.length > 0 && ctx.measureText(`${result}…`).width > maxWidth) {
+    result = result.slice(0, -1);
+  }
+  return `${result}…`;
+}
+
+/** 在 750×1000 canvas 上绘制职位分享海报，返回 PNG dataURL */
+function drawPoster(canvas: HTMLCanvasElement): string | null {
+  const ctx = canvas.getContext('2d');
+  const current = job.value;
+  if (!ctx || !current) {
+    return null;
+  }
+  const W = POSTER_WIDTH;
+  const H = POSTER_HEIGHT;
+  canvas.width = W;
+  canvas.height = H;
+
+  // 1. 暖纸底
+  ctx.fillStyle = POSTER_COLORS.paper;
+  ctx.fillRect(0, 0, W, H);
+
+  // 2. 右上角云图坐标环（淡墨蓝点缀）
+  ctx.save();
+  ctx.strokeStyle = 'rgba(41, 70, 196, 0.12)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(W - 78, 92, 76, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(41, 70, 196, 0.22)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(W - 78, 92, 44, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(W - 78 - 92, 92);
+  ctx.lineTo(W - 78 + 92, 92);
+  ctx.moveTo(W - 78, 0);
+  ctx.lineTo(W - 78, 184);
+  ctx.stroke();
+  ctx.restore();
+
+  // 3. 品牌区：坐标环标记 + 「智聘云图」+ 定位小字
+  ctx.save();
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  ctx.strokeStyle = POSTER_COLORS.accent;
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.arc(86, 92, 24, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(86, 92, 13, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(86, 62);
+  ctx.lineTo(86, 122);
+  ctx.moveTo(56, 92);
+  ctx.lineTo(116, 92);
+  ctx.stroke();
+  ctx.fillStyle = POSTER_COLORS.accent;
+  ctx.beginPath();
+  ctx.arc(86, 92, 4, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = POSTER_COLORS.ink;
+  ctx.font = posterFont(700, 40);
+  ctx.fillText('智聘云图', 128, 106);
+  ctx.fillStyle = POSTER_COLORS.ink2;
+  ctx.font = posterFont(400, 22);
+  ctx.fillText('AI 驱动的智能招聘平台', 130, 146);
+  ctx.restore();
+
+  // 4. 白色职位卡片
+  const cardX = 56;
+  const cardY = 196;
+  const cardW = W - cardX * 2;
+  const cardH = 610;
+  ctx.save();
+  roundRectPath(ctx, cardX, cardY, cardW, cardH, 28);
+  ctx.fillStyle = POSTER_COLORS.surface;
+  ctx.fill();
+  ctx.strokeStyle = POSTER_COLORS.line;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
+
+  // 卡片左上墨蓝刻度短线
+  ctx.save();
+  ctx.strokeStyle = POSTER_COLORS.accent;
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cardX + 44, cardY + 40);
+  ctx.lineTo(cardX + 90, cardY + 40);
+  ctx.stroke();
+  ctx.restore();
+
+  const innerX = cardX + 44;
+  const innerWidth = cardW - 88;
+  const rightEdge = innerX + innerWidth;
+
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+
+  // 5. 职位标题（自动换行，最多 2 行）
+  const titleText = toText(current.title) || '职位详情';
+  ctx.fillStyle = POSTER_COLORS.ink;
+  ctx.font = posterFont(700, 44);
+  const titleLines = wrapPosterText(ctx, titleText, innerWidth, 2);
+  const titleLineHeight = 58;
+  let titleBaseline = cardY + 118;
+  for (const line of titleLines) {
+    ctx.fillText(line, innerX, titleBaseline);
+    titleBaseline += titleLineHeight;
+  }
+  const lastTitleBaseline = titleBaseline - titleLineHeight;
+
+  // 6. 薪资（面议 / min-maxK 等，沿用现有格式化工具）
+  const salaryBaseline = lastTitleBaseline + 76;
+  ctx.fillStyle = POSTER_COLORS.accent;
+  ctx.font = posterFont(700, 40);
+  ctx.fillText(truncatePosterLine(ctx, salaryText.value || '面议', innerWidth), innerX, salaryBaseline);
+
+  // 7. 公司名
+  const companyBaseline = salaryBaseline + 62;
+  ctx.fillStyle = POSTER_COLORS.ink;
+  ctx.font = posterFont(600, 30);
+  ctx.fillText(
+    truncatePosterLine(ctx, toText(current.companyName) || '企业名称待完善', innerWidth),
+    innerX,
+    companyBaseline,
+  );
+
+  // 8. 城市 · 经验 · 学历
+  const metaBaseline = companyBaseline + 44;
+  ctx.fillStyle = POSTER_COLORS.ink2;
+  ctx.font = posterFont(400, 26);
+  ctx.fillText(
+    truncatePosterLine(ctx, posterMetaText.value || '职位信息待完善', innerWidth),
+    innerX,
+    metaBaseline,
+  );
+  ctx.restore();
+
+  // 9. 前 5 个标签（描边药丸，最多 3 行）
+  const tags = posterTags.value.slice(0, 5);
+  if (tags.length > 0) {
+    const pillHeight = 52;
+    const pillGap = 14;
+    const pillPaddingX = 22;
+    const maxTagBottom = cardY + cardH - 28;
+    ctx.save();
+    ctx.font = posterFont(500, 24);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    let tagX = innerX;
+    let tagY = metaBaseline + 34;
+    for (const tag of tags) {
+      ctx.font = posterFont(500, 24);
+      const label = truncatePosterLine(ctx, tag, innerWidth - pillPaddingX * 2);
+      if (!label) {
+        continue;
+      }
+      const pillW = Math.min(innerWidth, Math.ceil(ctx.measureText(label).width) + pillPaddingX * 2);
+      if (tagX > innerX && tagX + pillW > rightEdge) {
+        tagX = innerX;
+        tagY += pillHeight + pillGap;
+      }
+      if (tagY + pillHeight > maxTagBottom) {
+        break;
+      }
+      roundRectPath(ctx, tagX, tagY, pillW, pillHeight, 12);
+      ctx.fillStyle = POSTER_COLORS.paper;
+      ctx.fill();
+      ctx.strokeStyle = POSTER_COLORS.lineStrong;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = POSTER_COLORS.ink2;
+      ctx.fillText(label, tagX + pillPaddingX, tagY + pillHeight / 2 + 1);
+      tagX += pillW + 14;
+    }
+    ctx.restore();
+  }
+
+  // 卡片右下角淡墨蓝坐标环小点缀
+  ctx.save();
+  ctx.strokeStyle = POSTER_COLORS.accentFaint;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(cardX + cardW - 52, cardY + cardH - 52, 26, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cardX + cardW - 52, cardY + cardH - 52, 12, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // 10. 底部链接引导 + 完整 URL
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = POSTER_COLORS.ink;
+  ctx.font = posterFont(500, 26);
+  ctx.fillText('长按/访问链接查看详情', W / 2, 872);
+  ctx.fillStyle = POSTER_COLORS.accent;
+  ctx.font = posterFont(400, 21);
+  const linkLines = wrapPosterText(ctx, shareLink.value, W - 120, 2);
+  let linkBaseline = 916;
+  for (const line of linkLines) {
+    ctx.fillText(line, W / 2, linkBaseline);
+    linkBaseline += 34;
+  }
+  ctx.restore();
+
+  try {
+    return canvas.toDataURL('image/png');
+  } catch {
+    return null;
+  }
+}
+
+function generatePoster(): void {
+  if (posterGenerating.value) {
+    return;
+  }
+  const canvas = posterCanvasRef.value;
+  if (!canvas || !job.value) {
+    showToast('海报生成失败，请稍后重试');
+    return;
+  }
+  posterGenerating.value = true;
+  try {
+    const dataUrl = drawPoster(canvas);
+    if (!dataUrl) {
+      posterUrl.value = '';
+      showToast('海报生成失败，请稍后重试');
+      return;
+    }
+    posterUrl.value = dataUrl;
+  } catch {
+    posterUrl.value = '';
+    showToast('海报生成失败，请稍后重试');
+  } finally {
+    posterGenerating.value = false;
+  }
+}
+
+/** 保存海报：创建 `<a download="zhipin-job-{id}.png">` 触发下载 */
+function savePoster(): void {
+  if (!posterUrl.value) {
+    return;
+  }
+  try {
+    const link = document.createElement('a');
+    link.href = posterUrl.value;
+    link.download = `zhipin-job-${currentJobId.value || 'poster'}.png`;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast('海报已保存');
+  } catch {
+    showToast('海报保存失败，请长按图片保存');
+  }
+}
+
 onMounted(() => {
   void loadJob();
 });
@@ -439,7 +899,16 @@ onMounted(() => {
         </div>
       </section>
 
-      <div v-if="canReport" class="job-actions-row">
+      <div v-if="canShare" class="job-actions-row">
+        <van-button
+          size="small"
+          plain
+          icon="share-o"
+          class="job-action-btn job-share-btn"
+          @click="openShare"
+        >
+          分享
+        </van-button>
         <van-button
           v-if="canFavorite"
           size="small"
@@ -453,7 +922,13 @@ onMounted(() => {
         >
           {{ favorited ? '已收藏' : '收藏' }}
         </van-button>
-        <van-button size="small" plain class="job-action-btn job-report-btn" @click="openReport">
+        <van-button
+          v-if="canReport"
+          size="small"
+          plain
+          class="job-action-btn job-report-btn"
+          @click="openReport"
+        >
           举报该职位
         </van-button>
       </div>
@@ -564,6 +1039,68 @@ onMounted(() => {
         </div>
       </div>
     </van-action-sheet>
+
+    <van-action-sheet
+      v-model:show="shareVisible"
+      title="分享职位"
+      cancel-text="关闭"
+      round
+      safe-area-inset-bottom
+    >
+      <div class="share-sheet">
+        <div class="share-link-box">
+          <p class="share-link-label">职位链接</p>
+          <p class="share-link-url">{{ shareLink }}</p>
+          <van-button
+            class="share-copy-btn"
+            size="small"
+            plain
+            type="primary"
+            icon="link-o"
+            @click="copyShareLink"
+          >
+            复制链接
+          </van-button>
+        </div>
+
+        <div class="share-poster-block">
+          <van-button
+            block
+            type="primary"
+            class="share-poster-btn"
+            :loading="posterGenerating"
+            loading-text="海报生成中..."
+            :disabled="posterGenerating"
+            @click="generatePoster"
+          >
+            生成分享海报
+          </van-button>
+
+          <div v-if="posterUrl" class="share-poster-preview-box">
+            <img :src="posterUrl" alt="分享海报预览" class="share-poster-preview" />
+            <van-button
+              block
+              plain
+              type="primary"
+              class="share-save-btn"
+              icon="down"
+              @click="savePoster"
+            >
+              保存海报
+            </van-button>
+          </div>
+        </div>
+      </div>
+    </van-action-sheet>
+
+    <!-- 海报离屏画布（750×1000，仅用于绘制后 toDataURL，不直接展示） -->
+    <canvas
+      ref="posterCanvasRef"
+      class="share-poster-canvas"
+      width="750"
+      height="1000"
+      aria-hidden="true"
+    ></canvas>
   </div>
 </template>
 
@@ -814,5 +1351,86 @@ onMounted(() => {
 .report-sheet-actions {
   margin-top: 16px;
   padding: 0 4px;
+}
+
+/* ============================== 分享弹层 ============================== */
+
+.share-sheet {
+  padding: 4px 16px 16px;
+}
+
+.share-link-box {
+  padding: 14px;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius-lg);
+}
+
+.share-link-label {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--zpy-ink-3);
+}
+
+.share-link-url {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--zpy-ink);
+  word-break: break-all;
+}
+
+.share-copy-btn.van-button {
+  height: 32px;
+  margin-top: 10px;
+  margin-left: 0;
+  padding: 0 12px;
+  font-size: 12px;
+  border-radius: var(--van-radius-md);
+}
+
+.share-poster-block {
+  margin-top: 16px;
+}
+
+.share-poster-btn.van-button {
+  height: 44px;
+  font-size: 15px;
+  border-radius: var(--van-radius-md);
+}
+
+.share-poster-preview-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.share-poster-preview {
+  display: block;
+  width: 168px;
+  height: auto;
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
+  box-shadow: var(--zpy-shadow-sm);
+}
+
+.share-save-btn.van-button {
+  height: 40px;
+  font-size: 14px;
+  border-radius: var(--van-radius-md);
+}
+
+/* 离屏画布：移出视口且不占位（绘制不依赖可见性） */
+.share-poster-canvas {
+  position: fixed;
+  top: 0;
+  left: -9999px;
+  width: 750px;
+  height: 1000px;
+  pointer-events: none;
+  opacity: 0;
 }
 </style>

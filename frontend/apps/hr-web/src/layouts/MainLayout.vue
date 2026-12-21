@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { clearAuth, getUser } from '@zpy/shared';
@@ -53,10 +53,40 @@ const menuItems: MenuItem[] = [...menuGroups.flatMap((group) => group.items), ..
 const route = useRoute();
 const router = useRouter();
 
-// 顶栏展示的当前用户昵称（登录 / 注册成功时由 setAuth 写入本地；无昵称回退手机号）
-const currentUser = getUser();
-const nickname = currentUser?.nickname || currentUser?.phone || '未登录';
-const avatarText = nickname.slice(0, 1);
+// 顶栏展示的当前用户昵称 / 头像（登录 / 注册成功时由 setAuth 写入本地；账号设置更新后通过事件刷新）
+const currentUser = ref(getUser());
+
+function syncCurrentUser(): void {
+  currentUser.value = getUser();
+}
+
+watch(
+  () => route.fullPath,
+  () => {
+    syncCurrentUser();
+  },
+);
+
+onMounted(() => {
+  window.addEventListener('zpy:user-updated', syncCurrentUser);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('zpy:user-updated', syncCurrentUser);
+});
+
+// 无昵称回退手机号
+const nickname = computed(
+  () => currentUser.value?.nickname || currentUser.value?.phone || '未登录',
+);
+const avatarText = computed(() => nickname.value.slice(0, 1));
+const avatarUrl = computed(() => currentUser.value?.avatarUrl?.trim() || '');
+const avatarBroken = ref(false);
+const showAvatarImage = computed(() => avatarUrl.value.length > 0 && !avatarBroken.value);
+
+watch(avatarUrl, () => {
+  avatarBroken.value = false;
+});
 
 const ROLE_LABEL: Record<string, string> = {
   HR: '企业 HR',
@@ -64,7 +94,7 @@ const ROLE_LABEL: Record<string, string> = {
   ADMIN: '平台管理员',
 };
 const roleLabel = computed(() => {
-  const role = currentUser?.role;
+  const role = currentUser.value?.role;
   if (!role) {
     return '未登录';
   }
@@ -120,7 +150,16 @@ const pageTitle = computed(() => (typeof route.meta.title === 'string' ? route.m
       <el-header class="layout-header" height="64px">
         <span class="layout-title zpy-display">{{ pageTitle }}</span>
         <div class="layout-user">
-          <span class="user-avatar" aria-hidden="true">{{ avatarText }}</span>
+          <span class="user-avatar" aria-hidden="true">
+            <img
+              v-if="showAvatarImage"
+              :src="avatarUrl"
+              alt=""
+              class="user-avatar-img"
+              @error="avatarBroken = true"
+            />
+            <template v-else>{{ avatarText }}</template>
+          </span>
           <div class="user-meta">
             <span class="layout-nickname" :title="nickname">{{ nickname }}</span>
             <span class="user-role">{{ roleLabel }}</span>
@@ -292,15 +331,24 @@ const pageTitle = computed(() => (typeof route.meta.title === 'string' ? route.m
 
 .user-avatar {
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   width: 32px;
   height: 32px;
+  overflow: hidden;
   font-size: 13px;
   font-weight: 500;
   color: var(--zpy-accent);
   background-color: var(--zpy-accent-soft);
   border-radius: 50%;
+}
+
+.user-avatar-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .user-meta {

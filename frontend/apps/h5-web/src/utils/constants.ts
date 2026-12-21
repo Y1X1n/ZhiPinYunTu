@@ -143,6 +143,7 @@ export function offerStatusTagType(status?: string | null): VanTagType {
 export const RECOMMEND_STRATEGY_LABELS: Record<string, string> = {
   INTENT_MATCH: '意向匹配',
   LATEST: '最新职位',
+  VECTOR_MATCH: '语义向量匹配',
 };
 
 export function recommendStrategyLabel(strategy?: string | null): string {

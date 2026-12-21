@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v1.7 |
+| 文档版本 | v1.8 |
 | 更新日期 | 2026-12-21 |
 | 文档状态 | 待评审 |
 | 产品名称 | 智聘云图 · AI 驱动的智能招聘平台 |
@@ -30,6 +30,7 @@
 | v1.5 | 2026-12-21 | M6 实现完成并验收（E2E 18/18、UI 2 项）；M0–M6 全部里程碑完成；验收证据见 docs/ACCEPTANCE_M1-M3.md §3.1–§3.3 |
 | v1.6 | 2026-12-21 | 语音端点修正（D21，修正 D20）：DeepSeek 工具 API 实际提供 `/v1/tools/asr` 与 `/v1/tools/tts`，AI-VOC-01/02 真实调用落地；H5 面试录音转 16kHz 16-bit PCM WAV 上传，新增开关式语音播报（默认关），见验收报告 §3.5 |
 | v1.7 | 2026-12-21 | 管理端「用户与系统」补全（M7）：RBAC 权限点（10 项）与内置角色（超级管理员/审核员/运营）、管理员账号管理（ADM-USR-02/03）、数据字典 / 公告 / 敏感词库与风控规则配置（ADM-SYS-01/02/04）、职位提交本地敏感词检测联动；新增 docs/M7_CONTRACTS.md；新错误码 21002–21007、40015 |
+| v1.8 | 2026-12-21 | 全量补齐（M8）：HR 企业主页管理（HR-ENT-04）、个人中心与账号注销（ACC-04/05）、验证码找回密码与邮件/短信可配置通道（ACC-02/06、NTF-03/04/05）、通知偏好（NTF-06）、警告与操作日志补齐（ADM-CRC-02、ADM-SYS-03）、网关限流与熔断（NFR-04）、中枢并发限流与优先级（HUB-06）、求职助手流式输出（JS-QA-01）、面试录音回放（HR-INT-03）、AI 预测分析（HR-ANA-03 / AI-ANL-02）、报表导出（ADM-ANA-03）、渠道分发/回传/分享（CHN-01/02/03）、本地 ONNX Embedding + Milvus 向量召回（AI-MTC-01/03，D19 更新）；新增 docs/M8_CONTRACTS.md；新错误码 20008–20010、21008–21011、40016、40051；PRD 7.5 全部能力已落地 |
 
 **阅读约定**
 
@@ -998,7 +999,7 @@ stateDiagram-v2
 | D3 | 向量数据库 | 新增 Milvus；Elasticsearch 仅保留全文检索 | 2026-12-20 |
 | D4 | 大模型与 Key（原 Q3） | LLM 统一走 DeepSeek API，与全家桶工具 API（ASR/TTS）共用同一套 Key；部署时通过环境变量/配置注入；供应商配置化可切换 | 2026-12-20 |
 | D5 | 首版节奏（原 Q1） | 分阶段 M0→M3，每阶段可验收 | 2026-12-20 |
-| D6 | 短信/邮件通道（原 Q4） | 站内信 P0；注册登录用手机号+密码，不依赖验证码；邮件/短信 P1 配置化后接，需真发时再提供供应商账号 | 2026-12-20 |
+| D6 | 短信/邮件通道（原 Q4） | 站内信 P0；注册登录用手机号+密码，不依赖验证码；邮件/短信 P1 配置化后接，需真发时再提供供应商账号（**M8 更新**：已实现可配置 SMTP 邮件与 Webhook 短信通道适配层，缺省未配置时接口明确返回 21008/21009；本地以模拟接收端完成真实验收，接入真实供应商只需配置环境变量） | 2026-12-20 |
 | D7 | 评分维度（原 Q6） | 匹配：技能、经验、学历、薪资、城市；面试：专业能力、经验匹配、沟通表达、逻辑思维；支持后台配置调整 | 2026-12-20 |
 | D8 | 候选人可见性（原 Q7） | 候选人不可见匹配评分、AI 面试评分与报告，仅见进度与结果状态 | 2026-12-20 |
 | D9 | 跳过 AI 面试（原 Q9） | 不允许：须完成 AI 面试生成报告后 HR 才可发放 Offer；标记不合适不受限 | 2026-12-20 |
@@ -1007,13 +1008,14 @@ stateDiagram-v2
 | D12 | 语音录音留存（原 Q14） | 录音存对象存储随面试会话保留，报告展示转写文本；HR 回放录音 P2 | 2026-12-20 |
 | D13 | 招聘会（原 Q10） | 线上 + 线下场次信息展示，企业参展免费，管理端审核编排 | 2026-12-20 |
 | D14 | 部署形态（原 Q11） | 单平台 SaaS 多企业；本地开发用 docker compose 起中间件 | 2026-12-20 |
-| D15 | 第三方渠道（原 Q5） | 二期再做（P2） | 2026-12-20 |
+| D15 | 第三方渠道（原 Q5） | 二期再做（P2）（**M8 落地**：CHN-01/02 以可配置 Webhook 渠道协议实现职位分发与回传统计，CHN-03 分享链接 + 分享海报已实现；对接具体社交/招聘平台时按其协议做适配器） | 2026-12-20 |
 | D16 | 界面语言（原 Q12） | 仅中文 | 2026-12-20 |
 | D17 | 图数据库 | 新增 Neo4j 图数据库：技能/人才/职位关系图谱（AI-KG-01/02，P1 功能依赖；P0 不依赖图谱也能闭环）；本地 compose 纳入中间件 | 2026-12-20 |
 | D18 | 后端技术栈锁定 | 后端采用 Spring Cloud 微服务：JDK17 + Spring Boot 3.5.x + Spring Cloud 2025.0.x + Spring Cloud Gateway + Spring Cloud Alibaba 2025.0.0.0（Nacos 服务发现/配置）；服务间同步 OpenFeign/RestClient，异步 Kafka | 2026-12-20 |
-| D19 | Embedding 与向量推荐（技术事实） | DeepSeek API（/models）当前仅提供对话模型（deepseek-flash、deepseek-v4-pro），无 embedding 接口；M1 职位推荐采用 ES + 简历意向/技能规则匹配，Milvus 向量召回（AI-MTC-01 / AI-MTC-03 向量部分）待引入 embedding 能力后启用 | 2026-12-20 |
+| D19 | Embedding 与向量推荐（技术事实） | DeepSeek API（/models）当前仅提供对话模型（deepseek-flash、deepseek-v4-pro），无 embedding 接口；M1 职位推荐采用 ES + 简历意向/技能规则匹配，Milvus 向量召回（AI-MTC-01 / AI-MTC-03 向量部分）待引入 embedding 能力后启用（**已由 D22 更新**：M8 采用本地 ONNX 模型 `bge-small-zh-v1.5` + Milvus 落地） | 2026-12-20 |
 | D20 | 语音 ASR/TTS 端点实测 | DeepSeek 官方 API（api.deepseek.com）实测无 /audio/transcriptions、/audio/speech（均 404）；ASR 适配层按可配置预留（DEEPSEEK_ASR_BASE_URL + DEEPSEEK_ASR_MODEL），未配置或调用失败返回 50002 并提示改用文字作答（NFR-09）；M2 面试以文本作答为主链路，语音为可选增强，TTS 延后（P1） | 2026-12-20（**已由 D21 修正**） |
 | D21 | 语音工具 API 对齐官方端点（修正 D20） | DeepSeek 官方文档已提供 Tools API：`POST /v1/tools/asr`（multipart `file`：16-bit PCM WAV 或 Ogg Opus，≤8MiB、≤120 秒，语言自动检测，返回 `{request_id,text,duration_ms}`）与 `POST /v1/tools/tts`（JSON `text/voice_id=stella|tide/format=wav|pcm/filter_markdown`，响应流式音频，≤10000 计费字符、≤64KiB 请求体）。D20「无音频端点」系按 OpenAI 风格路径 `/audio/*` 探测导致的误判，予以修正。AI-VOC-01/02 复用 `DEEPSEEK_API_KEY` 与 `DEEPSEEK_BASE_URL` 真实调用；H5 面试录音在浏览器端转 16kHz 16-bit PCM WAV（≤120 秒自动停止）后上传；TTS 为开关式播报（默认关、偏好本地持久化，自动播放被拦截可点击播放，失败静默降级不影响作答） | 2026-12-21 |
+| D22 | M8 全量补齐的技术选型 | ① 向量召回：不新增付费供应商，采用**本地 ONNX 模型 `bge-small-zh-v1.5`**（512 维，CLS+L2，`ai-service/models/` gitignored，脚本从 hf-mirror 下载）+ Milvus 2.4.15（`pymilvus 2.5.18`）；② 邮件/短信：可配置 SMTP 与通用 Webhook 适配层（缺省未配置明确报错，本地以模拟接收端验收；D6 的真实供应商账号仍由部署方提供）；③ 第三方渠道：以带 HMAC-SHA256 签名的可配置 Webhook 渠道实现分发（PUBLISH/OFFLINE）与回传（VIEW/APPLICATION/CLICK），分享链接+海报为 CHN-03；④ 网关限流（Redis 固定窗口，登录类 30 次/分、默认 3000 次/分）+ Resilience4j 熔断降级（503/60003）；⑤ 中枢 AI 并发闸门（总并发默认 3、批量匹配默认 1，面试类优先）；⑥ 预测分析/流式问答调用 DeepSeek 真实完成 | 2026-12-21 |
 
 > 原 Q1–Q14 已全部关闭；后续如出现新问题，在此表追加新决策编号。
 

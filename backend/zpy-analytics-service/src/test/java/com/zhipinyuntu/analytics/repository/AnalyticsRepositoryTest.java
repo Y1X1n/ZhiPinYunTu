@@ -133,6 +133,41 @@ class AnalyticsRepositoryTest {
     }
 
     @Test
+    void hrJobTrend_mapsDailyCountRowsWithCompanyFilter() throws Exception {
+        LocalDate from = LocalDate.of(2026, 11, 22);
+        LocalDate to = LocalDate.of(2026, 12, 21);
+        when(jdbcTemplate.query(
+                argThat((String sql) -> sql.contains("FROM job_svc.jobs")
+                        && sql.contains("company_id = ?")
+                        && sql.contains("AT TIME ZONE 'Asia/Shanghai'")),
+                ArgumentMatchers.<RowMapper<AnalyticsRepository.DailyCount>>any(), eq(5L), eq(from), eq(to)))
+                .thenAnswer(inv -> {
+                    RowMapper<?> mapper = inv.getArgument(1);
+                    when(rs.getString("d")).thenReturn("2026-12-20");
+                    when(rs.getLong("cnt")).thenReturn(4L);
+                    return List.of(mapper.mapRow(rs, 0));
+                });
+
+        List<AnalyticsRepository.DailyCount> trend = repository.hrJobTrend(5L, from, to);
+
+        assertThat(trend).containsExactly(new AnalyticsRepository.DailyCount("2026-12-20", 4));
+    }
+
+    @Test
+    void hrAvgOfferResponseDays_mapsNumericAverageAndHandlesNull() {
+        when(jdbcTemplate.queryForObject(
+                argThat((String sql) -> sql.contains("FROM application_svc.offers")
+                        && sql.contains("responded_at IS NOT NULL")
+                        && sql.contains("company_id = ?")),
+                eq(java.math.BigDecimal.class), eq(5L)))
+                .thenReturn(new java.math.BigDecimal("2.456"))
+                .thenReturn(null);
+
+        assertThat(repository.hrAvgOfferResponseDays(5L)).isEqualTo(2.456);
+        assertThat(repository.hrAvgOfferResponseDays(5L)).isNull();
+    }
+
+    @Test
     void trendQueries_mapDailyCountRowsWithAsiaShanghaiDateRange() throws Exception {
         LocalDate from = LocalDate.of(2026, 12, 15);
         LocalDate to = LocalDate.of(2026, 12, 21);
@@ -215,10 +250,18 @@ class AnalyticsRepositoryTest {
         assertThat(offers).isEqualTo(new AnalyticsRepository.OfferStats(5, 2, 1, 1, 1));
     }
 
-    // ------------------------------------------------------------------ 操作日志聚合（M4 §3.2）
+    // ------------------------------------------------------------------ 操作日志聚合（M4 §3.2 / M8 §4.1）
 
     @Test
-    void auditLogCount_withoutType_unionsAllFourSources() {
+    void auditLogTypes_fixedOrderIncludesNewSources() {
+        assertThat(AnalyticsRepository.AUDIT_LOG_TYPES).containsExactly(
+                "COMPANY_AUDIT", "JOB_REVIEW", "REPORT_HANDLE", "USER_STATUS", "USER_WARN", "ADMIN_OP");
+        assertThat(AnalyticsRepository.LOG_TYPE_USER_WARN).isEqualTo("USER_WARN");
+        assertThat(AnalyticsRepository.LOG_TYPE_ADMIN_OP).isEqualTo("ADMIN_OP");
+    }
+
+    @Test
+    void auditLogCount_withoutType_unionsAllSixSources() {
         when(jdbcTemplate.queryForObject(
                 argThat((String sql) -> sql.startsWith("SELECT count(*) FROM (")
                         && sql.contains("UNION ALL")
@@ -227,7 +270,12 @@ class AnalyticsRepositoryTest {
                         && sql.contains("WHERE decision IS NOT NULL")
                         && sql.contains("FROM job_svc.reports")
                         && sql.contains("WHERE handled_at IS NOT NULL")
-                        && sql.contains("FROM user_svc.admin_operations")),
+                        && sql.contains("FROM user_svc.admin_operations")
+                        && sql.contains("WHERE action IN ('USER_ENABLED', 'USER_DISABLED')")
+                        && sql.contains("WHERE action = 'USER_WARNED'")
+                        && sql.contains("FROM user_svc.admin_audit_events")
+                        && sql.contains("COALESCE(target_id, 0) AS target_id")
+                        && sql.contains("'ADMIN_OP' AS log_type")),
                 eq(Long.class)))
                 .thenReturn(42L);
 
@@ -243,11 +291,57 @@ class AnalyticsRepositoryTest {
                         && !sql.contains("company_svc.company_audits")
                         && !sql.contains("job_svc.job_reviews")
                         && !sql.contains("user_svc.admin_operations")
+                        && !sql.contains("user_svc.admin_audit_events")
                         && !sql.contains("UNION ALL")),
                 eq(Long.class)))
                 .thenReturn(null);
 
         assertThat(repository.auditLogCount("REPORT_HANDLE")).isZero();
+    }
+
+    @Test
+    void auditLogRowsBySource_userStatusFiltersToEnabledAndDisabledOnly() {
+        when(jdbcTemplate.query(
+                argThat((String sql) -> sql.contains("'USER_STATUS' AS log_type")
+                        && sql.contains("FROM user_svc.admin_operations")
+                        && sql.contains("WHERE action IN ('USER_ENABLED', 'USER_DISABLED')")
+                        && !sql.contains("USER_WARNED")
+                        && !sql.contains("UNION ALL")),
+                ArgumentMatchers.<RowMapper<AnalyticsRepository.AuditLogRow>>any()))
+                .thenReturn(List.of());
+
+        assertThat(repository.auditLogRowsBySource("USER_STATUS")).isEmpty();
+    }
+
+    @Test
+    void auditLogRowsBySource_userWarnSelectsOnlyWarnedOperations() {
+        when(jdbcTemplate.query(
+                argThat((String sql) -> sql.contains("'USER_WARN' AS log_type")
+                        && sql.contains("FROM user_svc.admin_operations")
+                        && sql.contains("WHERE action = 'USER_WARNED'")
+                        && sql.contains("detail AS reason")
+                        && sql.contains("target_user_id AS target_id")
+                        && !sql.contains("UNION ALL")),
+                ArgumentMatchers.<RowMapper<AnalyticsRepository.AuditLogRow>>any()))
+                .thenReturn(List.of());
+
+        assertThat(repository.auditLogRowsBySource("USER_WARN")).isEmpty();
+    }
+
+    @Test
+    void auditLogRowsBySource_adminOpSelectsAdminAuditEventsWithCoalescedTarget() {
+        when(jdbcTemplate.query(
+                argThat((String sql) -> sql.contains("'ADMIN_OP' AS log_type")
+                        && sql.contains("FROM user_svc.admin_audit_events")
+                        && sql.contains("admin_id AS actor_id")
+                        && sql.contains("COALESCE(target_id, 0) AS target_id")
+                        && sql.contains("detail AS reason")
+                        && sql.contains("created_at AS created_at")
+                        && !sql.contains("UNION ALL")),
+                ArgumentMatchers.<RowMapper<AnalyticsRepository.AuditLogRow>>any()))
+                .thenReturn(List.of());
+
+        assertThat(repository.auditLogRowsBySource("ADMIN_OP")).isEmpty();
     }
 
     @Test

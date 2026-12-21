@@ -1,19 +1,21 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { ApiError, fetchAdminUsers, updateAdminUserStatus } from '../api';
+import { ApiError, fetchAdminUsers, updateAdminUserStatus, warnUser } from '../api';
 import type { AdminUserItem, UserStatus } from '../api';
 import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { userRoleMeta, userStatusMeta } from '../utils/dict';
 import { displayText, formatDateTime } from '../utils/format';
 
 /**
- * 用户管理（PRD 8.3 / ADM-USR-01 / ADM-USR-04，M3_CONTRACTS §4、§6.3）：
+ * 用户管理（PRD 8.3 / ADM-USR-01 / ADM-USR-04 / M8_CONTRACTS §1.4、§12.1）：
  * - 筛选：角色（全部/SEEKER/HR/ADMIN）、状态（全部/ACTIVE/DISABLED）、关键词（手机号/昵称）；
  * - GET /api/user/admin/users?role=&status=&keyword=&page=&pageSize=10；
  * - 表格：手机号、昵称、角色标签、状态标签、注册时间、操作；
  * - 操作：role !== 'ADMIN' 时 ACTIVE 行可「禁用」（confirm → {status:"DISABLED"}），
- *   DISABLED 行可「启用」（confirm → {status:"ACTIVE"}）；role === 'ADMIN' 显示「-」。
+ *   DISABLED 行可「启用」（confirm → {status:"ACTIVE"}）；role === 'ADMIN' 显示「-」；
+ * - 警告：非 ADMIN 行可「警告」→ 弹窗填写原因（去空白 1-200 字）→
+ *   POST /api/user/admin/users/{id}/warn {reason}（目标不存在 21001 / 管理员 20003 / 原因非法 10002）。
  */
 
 const PAGE_SIZE = 10;
@@ -126,7 +128,7 @@ function canOperate(user: AdminUserItem): boolean {
 }
 
 async function onToggleStatus(user: AdminUserItem): Promise<void> {
-  if (!canOperate(user) || actingId.value !== null) {
+  if (!canOperate(user) || actingId.value !== null || warnSubmitting.value) {
     return;
   }
   const disabling = user.status === 'ACTIVE';
@@ -164,6 +166,96 @@ async function onToggleStatus(user: AdminUserItem): Promise<void> {
   }
 }
 
+/* ------------------------------ 平台警告 ------------------------------ */
+
+const WARN_REASON_MAX = 200;
+
+const warnDialogVisible = ref(false);
+const warnTarget = ref<AdminUserItem | null>(null);
+const warnReason = ref('');
+const warnReasonError = ref('');
+const warnError = ref('');
+const warnSubmitting = ref(false);
+
+const warnTargetName = computed(() => {
+  const target = warnTarget.value;
+  if (!target) {
+    return '-';
+  }
+  return target.nickname?.trim() || target.phone;
+});
+
+/** 非 ADMIN 行均可警告（管理员账号不可警告：后端 20003） */
+function canWarn(user: AdminUserItem): boolean {
+  return user.role !== 'ADMIN';
+}
+
+function openWarnDialog(user: AdminUserItem): void {
+  if (!canWarn(user) || actingId.value !== null || warnSubmitting.value) {
+    return;
+  }
+  warnTarget.value = user;
+  warnReason.value = '';
+  warnReasonError.value = '';
+  warnError.value = '';
+  warnDialogVisible.value = true;
+}
+
+function onWarnReasonInput(): void {
+  if (warnReasonError.value) {
+    warnReasonError.value = '';
+  }
+  if (warnError.value) {
+    warnError.value = '';
+  }
+}
+
+function validateWarnReason(): string {
+  const text = warnReason.value.trim();
+  if (!text) {
+    return '请输入警告原因';
+  }
+  if (text.length > WARN_REASON_MAX) {
+    return `警告原因不能超过 ${WARN_REASON_MAX} 个字符`;
+  }
+  return '';
+}
+
+async function submitWarn(): Promise<void> {
+  if (warnSubmitting.value) {
+    return;
+  }
+  const target = warnTarget.value;
+  if (!target) {
+    return;
+  }
+  const validation = validateWarnReason();
+  if (validation) {
+    warnReasonError.value = validation;
+    return;
+  }
+  const reason = warnReason.value.trim();
+  warnSubmitting.value = true;
+  warnReasonError.value = '';
+  warnError.value = '';
+  try {
+    await warnUser(target.id, reason);
+    warnDialogVisible.value = false;
+    ElMessage.success(`已向用户「${warnTargetName.value}」发送平台警告`);
+  } catch (err) {
+    const message = errorMessage(err, '发送警告失败，请稍后重试');
+    warnError.value = message;
+    ElMessage.error(message);
+    if (isStateError(err)) {
+      // 目标已变为管理员 / 用户不存在：关闭弹窗并刷新列表
+      warnDialogVisible.value = false;
+      void loadList();
+    }
+  } finally {
+    warnSubmitting.value = false;
+  }
+}
+
 onMounted(() => {
   void loadList();
 });
@@ -174,7 +266,9 @@ onMounted(() => {
     <header class="page-head">
       <div class="page-head-main">
         <h1 class="page-head-title zpy-display">平台用户</h1>
-        <p class="page-head-desc">查询平台注册用户，可按角色、状态与关键词筛选，支持禁用或启用账号</p>
+        <p class="page-head-desc">
+          查询平台注册用户，可按角色、状态与关键词筛选，支持禁用、启用账号或向违规用户发送平台警告
+        </p>
       </div>
       <div class="page-head-actions">
         <el-button :loading="loading" @click="onRefresh">刷新</el-button>
@@ -251,19 +345,29 @@ onMounted(() => {
             <span class="cell-time zpy-num">{{ formatDateTime(row.createdAt) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="100" align="center" fixed="right">
+        <el-table-column label="操作" width="150" align="center" fixed="right">
           <template #default="{ row }">
-            <template v-if="canOperate(row)">
+            <div v-if="canWarn(row) || canOperate(row)" class="action-cell">
               <el-button
+                v-if="canWarn(row)"
+                link
+                type="warning"
+                :disabled="warnSubmitting || actingId !== null"
+                @click="openWarnDialog(row)"
+              >
+                警告
+              </el-button>
+              <el-button
+                v-if="canOperate(row)"
                 link
                 :type="row.status === 'ACTIVE' ? 'danger' : 'success'"
                 :loading="actingId === row.id"
-                :disabled="actingId !== null && actingId !== row.id"
+                :disabled="warnSubmitting || (actingId !== null && actingId !== row.id)"
                 @click="onToggleStatus(row)"
               >
                 {{ row.status === 'ACTIVE' ? '禁用' : '启用' }}
               </el-button>
-            </template>
+            </div>
             <span v-else class="muted-text">-</span>
           </template>
         </el-table-column>
@@ -282,6 +386,52 @@ onMounted(() => {
         />
       </div>
     </section>
+
+    <!-- 发送平台警告对话框 -->
+    <el-dialog
+      v-model="warnDialogVisible"
+      title="发送平台警告"
+      width="520px"
+      append-to-body
+      :close-on-click-modal="false"
+      :close-on-press-escape="!warnSubmitting"
+      :show-close="!warnSubmitting"
+      @closed="warnTarget = null"
+    >
+      <div class="dialog-target">
+        用户：<span class="cell-primary">{{ warnTargetName }}</span>
+        <span class="dialog-target-sub zpy-num">{{ warnTarget?.phone }}</span>
+        <div class="dialog-target-desc">
+          警告将记录到操作日志，并通过站内信通知该用户，请填写具体违规原因。
+        </div>
+      </div>
+      <el-form label-width="84px" @submit.prevent>
+        <el-form-item label="警告原因" required :error="warnReasonError">
+          <el-input
+            v-model="warnReason"
+            type="textarea"
+            :rows="4"
+            :maxlength="WARN_REASON_MAX"
+            show-word-limit
+            placeholder="请输入警告原因（1-200 字）"
+            :disabled="warnSubmitting"
+            @input="onWarnReasonInput"
+          />
+        </el-form-item>
+      </el-form>
+      <el-alert
+        v-if="warnError"
+        :title="warnError"
+        type="error"
+        :closable="false"
+        show-icon
+        class="warn-error-alert"
+      />
+      <template #footer>
+        <el-button :disabled="warnSubmitting" @click="warnDialogVisible = false">取消</el-button>
+        <el-button type="warning" :loading="warnSubmitting" @click="submitWarn">发送警告</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -296,5 +446,42 @@ onMounted(() => {
 
 .data-table {
   width: 100%;
+}
+
+.action-cell {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.action-cell .el-button + .el-button {
+  margin-left: 0;
+}
+
+.dialog-target {
+  margin-bottom: 16px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--zpy-ink-2);
+  word-break: break-word;
+}
+
+.dialog-target-sub {
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--zpy-ink-3);
+}
+
+.dialog-target-desc {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--zpy-ink-3);
+}
+
+.warn-error-alert {
+  margin-top: 4px;
 }
 </style>

@@ -1,6 +1,7 @@
-"""智能问答路由（AI-QA）：求职助手多轮对话与上下文接入（M3 真实调用 DeepSeek）。"""
+"""智能问答路由（AI-QA）：求职助手多轮对话与上下文接入（M3 真实调用 DeepSeek；M8 新增流式问答）。"""
 
 from fastapi import APIRouter
+from fastapi.responses import StreamingResponse
 
 from app.schemas.common import DEFAULT_ERROR_RESPONSES
 from app.schemas.qa import QaChatRequest, QaChatResponse
@@ -31,3 +32,42 @@ async def chat(payload: QaChatRequest) -> QaChatResponse:
     提示词版本 ``AI-QA-01:v1``。
     """
     return await qa_service.chat(payload)
+
+
+@router.post(
+    "/chat/stream",
+    responses={
+        **DEFAULT_ERROR_RESPONSES,
+        200: {
+            "description": (
+                "SSE 流（text/event-stream）：增量帧 data: {\"delta\": \"...\"}；"
+                "正常结束 data: {\"done\": true} 后跟 data: [DONE]；"
+                "流中错误 data: {\"error\": {\"code\": \"AI_TIMEOUT|AI_UPSTREAM_ERROR|AI_INVALID_OUTPUT|AI_NOT_CONFIGURED\", \"message\": \"...\"}} "
+                "后跟 data: [DONE]"
+            ),
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+        },
+    },
+    summary="求职助手流式问答（AI-QA-01 流式）",
+)
+async def chat_stream(payload: QaChatRequest) -> StreamingResponse:
+    """AI-QA-01 流式求职助手（真实调用 DeepSeek，SSE 增量返回）。
+
+    请求体同 ``/api/ai/qa/chat``（``QaChatRequest``，校验失败沿用 FastAPI 422 ``VALIDATION_ERROR``）。
+    ``DEEPSEEK_API_KEY`` 未配置时在开始流之前返回 HTTP 503 统一错误体（``AI_NOT_CONFIGURED``）；
+    正常返回 ``StreamingResponse(media_type="text/event-stream")``，响应头 ``Cache-Control: no-cache``、
+    ``X-Accel-Buffering: no``。
+
+    帧格式：
+    - 文本增量：``data: {"delta": "..."}\\n\\n``（逐块 yield 模型 ``delta.content``，跳过空块）；
+    - 正常结束：``data: {"done": true}\\n\\n`` 然后 ``data: [DONE]\\n\\n``；
+    - 流中错误：``data: {"error": {"code": "AI_TIMEOUT|AI_UPSTREAM_ERROR|AI_INVALID_OUTPUT|AI_NOT_CONFIGURED", "message": "..."}}\\n\\n``
+      然后 ``data: [DONE]\\n\\n``（已输出部分不重试）。
+    提示词版本 ``AI-QA-01:stream-v1``（纯文本中文回答，沿用安全边界与 ``<data>`` 防注入数据块）。
+    """
+    qa_service.ensure_stream_configured(payload.traceId)
+    return StreamingResponse(
+        qa_service.stream_chat_frames(payload),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

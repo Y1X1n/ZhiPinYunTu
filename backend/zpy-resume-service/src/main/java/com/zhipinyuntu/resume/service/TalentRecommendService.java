@@ -2,6 +2,7 @@ package com.zhipinyuntu.resume.service;
 
 import com.zhipinyuntu.common.error.BizException;
 import com.zhipinyuntu.common.error.CommonErrorCode;
+import com.zhipinyuntu.resume.client.AiClient;
 import com.zhipinyuntu.resume.client.JobClient;
 import com.zhipinyuntu.resume.client.JobSnapshot;
 import com.zhipinyuntu.resume.domain.Experience;
@@ -12,17 +13,22 @@ import com.zhipinyuntu.resume.dto.TalentRecommendResponse;
 import com.zhipinyuntu.resume.dto.TalentSummary;
 import com.zhipinyuntu.resume.error.ResumeErrorCode;
 import com.zhipinyuntu.resume.repository.ResumeRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 /**
- * 推荐候选人（M5_CONTRACTS §2，HR-CAND-07 规则版 / PRD D19）。
+ * 推荐候选人（M5_CONTRACTS §2，HR-CAND-07 规则版 / PRD D19；M8 契约 §6 向量补充召回）。
  *
  * <ul>
  *   <li>仅 HR 可调用（其他角色一律 20003）；{@code jobId} 缺失 / 非数字 → 10002；</li>
@@ -34,6 +40,11 @@ import java.util.Map;
  *   <li>{@code matchCount} 为命中的关键词个数（去重）；仅 {@code matchCount > 0} 入选；
  *       按 {@code matchCount DESC, updatedAt DESC}（并列时 resumeId 升序）取 {@code limit} 条
  *       （默认 10，钳制到 [1, 30]）；</li>
+ *   <li>规则结果之后追加向量召回（best-effort）：调 {@link AiClient#recommendResumes}
+ *       （queryId=jobId、queryText=title + 关键词、topK=min(limit*2, 30)），对返回的简历 id 取 Mongo 文档
+ *       （visibility 必须 {@code OPEN_TO_RECOMMEND}），未在结果中的用同一 {@code score} 计算
+ *       matchCount/matchedSkills（可能 0）并生成同样脱敏 {@code Item} 追加到末尾（去重）直到 limit；
+ *       向量失败 / 无命中时行为与仅规则版一致；</li>
  *   <li>响应仅脱敏摘要（姓名同人才搜索脱敏），不返回手机 / 邮箱 / 自我评价 / 完整经历描述。</li>
  * </ul>
  *
@@ -41,6 +52,8 @@ import java.util.Map;
  */
 @Service
 public class TalentRecommendService {
+
+    private static final Logger log = LoggerFactory.getLogger(TalentRecommendService.class);
 
     /** 默认返回条数。 */
     public static final int DEFAULT_LIMIT = 10;
@@ -72,14 +85,16 @@ public class TalentRecommendService {
 
     private final ResumeRepository resumeRepository;
     private final JobClient jobClient;
+    private final AiClient aiClient;
 
-    public TalentRecommendService(ResumeRepository resumeRepository, JobClient jobClient) {
+    public TalentRecommendService(ResumeRepository resumeRepository, JobClient jobClient, AiClient aiClient) {
         this.resumeRepository = resumeRepository;
         this.jobClient = jobClient;
+        this.aiClient = aiClient;
     }
 
     /**
-     * 推荐候选人（规则版）。
+     * 推荐候选人（规则版为主序 + 向量补充召回）。
      *
      * @param role       当前登录角色（仅 HR 可用，否则 20003）
      * @param jobIdParam 职位 id 原始入参（缺失 / 非数字 → 10002）
@@ -118,15 +133,65 @@ public class TalentRecommendService {
         }
         scored.sort(RECOMMEND_ORDER);
 
+        long jobId = job.id() != null ? job.id() : requestedJobId;
         List<TalentRecommendResponse.Item> items = new ArrayList<>();
+        Set<String> includedIds = new HashSet<>();
         for (Scored candidate : scored) {
             if (items.size() >= limit) {
                 break;
             }
             items.add(toItem(candidate));
+            if (candidate.document().getId() != null) {
+                includedIds.add(candidate.document().getId());
+            }
         }
-        long jobId = job.id() != null ? job.id() : requestedJobId;
+
+        // M8 契约 §6：规则结果未满 limit 时追加向量召回（best-effort，去重，仅 OPEN_TO_RECOMMEND）
+        if (items.size() < limit) {
+            appendVectorHits(items, includedIds, jobId, job.title(), keywords, limit);
+        }
         return new TalentRecommendResponse(jobId, job.title(), keywords, List.copyOf(items));
+    }
+
+    /**
+     * 向量补充召回：调 AI recommendResumes 取简历 id 序列 → 逐个取 Mongo 文档（仅 OPEN_TO_RECOMMEND）→
+     * 未在既有结果中则用同一打分逻辑生成脱敏 Item 追加末尾，直到 limit。任何失败静默忽略（保持现状）。
+     */
+    private void appendVectorHits(List<TalentRecommendResponse.Item> items, Set<String> includedIds,
+                                  long jobId, String title, List<String> keywords, int limit) {
+        String queryText = ((title == null ? "" : title) + " " + String.join(" ", keywords)).trim();
+        int topK = Math.min(limit * 2, MAX_LIMIT);
+        List<String> vectorIds;
+        try {
+            vectorIds = aiClient.recommendResumes(String.valueOf(jobId), queryText, topK);
+        } catch (RuntimeException ex) {
+            log.warn("简历向量推荐失败（忽略，仅返回规则结果）jobId={}: {}", jobId, ex.toString());
+            return;
+        }
+        if (vectorIds == null || vectorIds.isEmpty()) {
+            return;
+        }
+        for (String resumeId : vectorIds) {
+            if (items.size() >= limit) {
+                break;
+            }
+            if (resumeId == null || resumeId.isBlank() || includedIds.contains(resumeId)) {
+                continue;
+            }
+            Optional<ResumeDocument> found;
+            try {
+                found = resumeRepository.findById(resumeId);
+            } catch (RuntimeException ex) {
+                log.warn("读取向量召回简历失败（忽略）resumeId={}: {}", resumeId, ex.toString());
+                continue;
+            }
+            ResumeDocument doc = found == null ? null : found.orElse(null);
+            if (doc == null || !ResumeVisibility.OPEN_TO_RECOMMEND.name().equals(doc.getVisibility())) {
+                continue;
+            }
+            items.add(toItem(score(doc, keywords)));
+            includedIds.add(resumeId);
+        }
     }
 
     /**

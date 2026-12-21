@@ -1,0 +1,294 @@
+package com.zhipinyuntu.job.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zhipinyuntu.job.domain.Channel;
+import com.zhipinyuntu.job.domain.Job;
+import com.zhipinyuntu.job.domain.JobStatus;
+import com.zhipinyuntu.job.repository.ChannelRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.mock.http.client.MockClientHttpRequest;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestClient;
+
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+
+/**
+ * ChannelDispatchService 单测（M8_CONTRACTS §5.2）：HMAC-SHA256 签名 / 常量时间验签、PUBLISH / OFFLINE / PING 载荷与请求头、
+ * 2xx → SUCCESS / 非 2xx 与异常 → FAILED（httpStatus、error 截断 300）、每次写 dist_deliveries、仅推送启用渠道。
+ */
+class ChannelDispatchServiceTest {
+
+    private static final String SECRET = "channel-secret-123";
+    private static final long JOB_ID = 1001L;
+    private static final String UUID_REGEX =
+            "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+
+    private ChannelRepository channelRepository;
+    private MockRestServiceServer server;
+    private ChannelDispatchService service;
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @BeforeEach
+    void setUp() {
+        channelRepository = mock(ChannelRepository.class);
+        RestClient.Builder builder = RestClient.builder();
+        server = MockRestServiceServer.bindTo(builder).build();
+        // 测试注入同步 Executor（Runnable::run），异步分发立即在同线程执行
+        service = new ChannelDispatchService(channelRepository, objectMapper, builder.build(), Runnable::run);
+    }
+
+    private static Channel channel(long id, String url) {
+        return new Channel(id, "渠道" + id, url, SECRET, true, null, null);
+    }
+
+    private static Job job() {
+        OffsetDateTime now = OffsetDateTime.of(2026, 12, 21, 10, 0, 0, 0, OffsetDateTime.now().getOffset());
+        return new Job(JOB_ID, 42L, 7L, "某某科技", "Java后端开发工程师", "技术", "上海", "FULL_TIME",
+                15000, 25000, false, "3-5年", "本科", 2, "负责后端开发", null, JobStatus.PUBLISHED,
+                null, null, null, 10, 3, 1, now, now);
+    }
+
+    private JsonNode readBody(MockClientHttpRequest request) throws Exception {
+        return objectMapper.readTree(request.getBodyAsBytes());
+    }
+
+    // ------------------------------------------------------------------ 签名
+
+    @Test
+    void signHex_matchesKnownHmacSha256Vector() {
+        byte[] body = "hello".getBytes(StandardCharsets.UTF_8);
+        String hex = ChannelDispatchService.signHex("secret", body);
+        assertThat(hex).isEqualTo("88aab3ede8d3adf94d26ab90d3bafd4a2083070c3bcce9c014ee04a443847c0b");
+        assertThat(ChannelDispatchService.signatureHeader("secret", body))
+                .isEqualTo("sha256=" + hex);
+    }
+
+    @Test
+    void verifySignature_acceptsPrefixedAndRawHex_rejectsMismatchAndMissing() {
+        byte[] body = "{\"jobId\":1}".getBytes(StandardCharsets.UTF_8);
+        String hex = ChannelDispatchService.signHex(SECRET, body);
+
+        assertThat(ChannelDispatchService.verifySignature(SECRET, body, "sha256=" + hex)).isTrue();
+        assertThat(ChannelDispatchService.verifySignature(SECRET, body, hex)).isTrue();
+        assertThat(ChannelDispatchService.verifySignature(SECRET, body, "sha256=" + hex.toUpperCase())).isTrue();
+        assertThat(ChannelDispatchService.verifySignature(SECRET, body, "sha256=deadbeef")).isFalse();
+        assertThat(ChannelDispatchService.verifySignature(SECRET, body, null)).isFalse();
+        assertThat(ChannelDispatchService.verifySignature(SECRET, body, "   ")).isFalse();
+        assertThat(ChannelDispatchService.verifySignature("other-secret", body, "sha256=" + hex)).isFalse();
+        assertThat(ChannelDispatchService.verifySignature(SECRET, "tampered".getBytes(StandardCharsets.UTF_8),
+                "sha256=" + hex)).isFalse();
+    }
+
+    // ------------------------------------------------------------------ PUBLISH / OFFLINE
+
+    @Test
+    void dispatchPublish_sendsSignedPayloadAndRecordsSuccessDelivery() throws Exception {
+        Channel channel = channel(1L, "http://sink.test/hook-a");
+        when(channelRepository.listEnabled()).thenReturn(List.of(channel));
+        AtomicReference<MockClientHttpRequest> captured = new AtomicReference<>();
+        server.expect(requestTo("http://sink.test/hook-a"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(request -> captured.set((MockClientHttpRequest) request))
+                .andRespond(withSuccess("{\"ok\":true}", MediaType.APPLICATION_JSON));
+
+        service.dispatchPublish(job());
+
+        server.verify();
+        MockClientHttpRequest request = captured.get();
+        assertThat(request.getHeaders().getFirst("X-Zpy-Event")).isEqualTo("PUBLISH");
+        assertThat(request.getHeaders().getFirst("X-Zpy-Delivery")).matches(UUID_REGEX);
+        assertThat(request.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_JSON);
+        byte[] raw = request.getBodyAsBytes();
+        assertThat(request.getHeaders().getFirst("X-Zpy-Signature"))
+                .isEqualTo("sha256=" + ChannelDispatchService.signHex(SECRET, raw));
+        JsonNode payload = readBody(request);
+        assertThat(payload.path("event").asText()).isEqualTo("PUBLISH");
+        assertThat(payload.path("occurredAt").asText()).isNotBlank();
+        JsonNode jobNode = payload.path("job");
+        assertThat(jobNode.path("id").asLong()).isEqualTo(JOB_ID);
+        assertThat(jobNode.path("title").asText()).isEqualTo("Java后端开发工程师");
+        assertThat(jobNode.path("category").asText()).isEqualTo("技术");
+        assertThat(jobNode.path("city").asText()).isEqualTo("上海");
+        assertThat(jobNode.path("workType").asText()).isEqualTo("FULL_TIME");
+        assertThat(jobNode.path("salaryMin").asInt()).isEqualTo(15000);
+        assertThat(jobNode.path("salaryMax").asInt()).isEqualTo(25000);
+        assertThat(jobNode.path("salaryNegotiable").asBoolean()).isFalse();
+        assertThat(jobNode.path("experience").asText()).isEqualTo("3-5年");
+        assertThat(jobNode.path("education").asText()).isEqualTo("本科");
+        assertThat(jobNode.path("headcount").asInt()).isEqualTo(2);
+        assertThat(jobNode.path("description").asText()).isEqualTo("负责后端开发");
+        assertThat(jobNode.path("companyId").asLong()).isEqualTo(7L);
+        assertThat(jobNode.path("companyName").asText()).isEqualTo("某某科技");
+        verify(channelRepository).insertDelivery(1L, JOB_ID, "PUBLISH", "SUCCESS", 200, null);
+    }
+
+    @Test
+    void dispatchOffline_sendsOfflineEvent() throws Exception {
+        Channel channel = channel(2L, "http://sink.test/hook-b");
+        when(channelRepository.listEnabled()).thenReturn(List.of(channel));
+        AtomicReference<MockClientHttpRequest> captured = new AtomicReference<>();
+        server.expect(requestTo("http://sink.test/hook-b"))
+                .andExpect(request -> captured.set((MockClientHttpRequest) request))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+
+        service.dispatchOffline(job());
+
+        server.verify();
+        assertThat(captured.get().getHeaders().getFirst("X-Zpy-Event")).isEqualTo("OFFLINE");
+        JsonNode payload = readBody(captured.get());
+        assertThat(payload.path("event").asText()).isEqualTo("OFFLINE");
+        assertThat(payload.path("job").path("id").asLong()).isEqualTo(JOB_ID);
+        verify(channelRepository).insertDelivery(2L, JOB_ID, "OFFLINE", "SUCCESS", 200, null);
+    }
+
+    @Test
+    void dispatchPublish_sendsToAllEnabledChannels_successAndFailureRecordedPerChannel() throws Exception {
+        Channel ok = channel(1L, "http://sink.test/ok");
+        Channel bad = channel(2L, "http://sink.test/bad");
+        when(channelRepository.listEnabled()).thenReturn(List.of(ok, bad));
+        server.expect(requestTo("http://sink.test/ok"))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("http://sink.test/bad"))
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR).body("downstream boom"));
+
+        service.dispatchPublish(job());
+
+        server.verify();
+        verify(channelRepository).insertDelivery(1L, JOB_ID, "PUBLISH", "SUCCESS", 200, null);
+        verify(channelRepository).insertDelivery(eq(2L), eq(JOB_ID), eq("PUBLISH"), eq("FAILED"), eq(500),
+                org.mockito.ArgumentMatchers.argThat(error ->
+                        error != null && error.contains("HTTP 500") && error.contains("downstream boom")
+                                && error.length() <= 300));
+    }
+
+    @Test
+    void dispatchPublish_non2xxLongBody_truncatesErrorTo300Chars() throws Exception {
+        Channel bad = channel(1L, "http://sink.test/bad");
+        when(channelRepository.listEnabled()).thenReturn(List.of(bad));
+        server.expect(requestTo("http://sink.test/bad"))
+                .andRespond(withStatus(HttpStatus.BAD_GATEWAY).body("e".repeat(500)));
+
+        service.dispatchPublish(job());
+
+        verify(channelRepository).insertDelivery(eq(1L), eq(JOB_ID), eq("PUBLISH"), eq("FAILED"), eq(502),
+                org.mockito.ArgumentMatchers.argThat(error -> error != null && error.length() == 300));
+    }
+
+    @Test
+    void dispatchPublish_exception_recordsFailedWithoutHttpStatus() throws Exception {
+        Channel bad = channel(1L, "http://sink.test/timeout");
+        when(channelRepository.listEnabled()).thenReturn(List.of(bad));
+        server.expect(requestTo("http://sink.test/timeout"))
+                .andRespond(withException(new SocketTimeoutException("read timed out")));
+
+        service.dispatchPublish(job());
+
+        verify(channelRepository).insertDelivery(eq(1L), eq(JOB_ID), eq("PUBLISH"), eq("FAILED"), isNull(),
+                org.mockito.ArgumentMatchers.argThat(error -> error != null && error.length() <= 300));
+    }
+
+    @Test
+    void dispatchPublish_noEnabledChannels_skipsHttpAndDelivery() {
+        when(channelRepository.listEnabled()).thenReturn(List.of());
+
+        service.dispatchPublish(job());
+
+        server.verify();
+        verify(channelRepository, never()).insertDelivery(anyLong(), anyLong(), any(), any(), any(), any());
+    }
+
+    @Test
+    void dispatchPublish_repositoryFailure_isSwallowed() {
+        when(channelRepository.listEnabled()).thenThrow(new IllegalStateException("db down"));
+
+        assertThatCode(() -> service.dispatchPublish(job())).doesNotThrowAnyException();
+        server.verify();
+    }
+
+    @Test
+    void dispatchPublish_nullJob_isNoOp() {
+        service.dispatchPublish(null);
+        service.dispatchOffline(null);
+
+        verifyNoInteractions(channelRepository);
+        server.verify();
+    }
+
+    // ------------------------------------------------------------------ PING（测试推送）
+
+    @Test
+    void testPush_sendsPingAndRecordsDeliveryWithJobIdZero() throws Exception {
+        Channel channel = channel(3L, "http://sink.test/ping");
+        AtomicReference<MockClientHttpRequest> captured = new AtomicReference<>();
+        server.expect(requestTo("http://sink.test/ping"))
+                .andExpect(request -> captured.set((MockClientHttpRequest) request))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+
+        ChannelDispatchService.DeliveryOutcome outcome = service.testPush(channel);
+
+        server.verify();
+        assertThat(outcome.status()).isEqualTo("SUCCESS");
+        assertThat(outcome.httpStatus()).isEqualTo(200);
+        assertThat(outcome.error()).isNull();
+        MockClientHttpRequest request = captured.get();
+        assertThat(request.getHeaders().getFirst("X-Zpy-Event")).isEqualTo("PING");
+        assertThat(request.getHeaders().getFirst("X-Zpy-Delivery")).matches(UUID_REGEX);
+        byte[] raw = request.getBodyAsBytes();
+        assertThat(request.getHeaders().getFirst("X-Zpy-Signature"))
+                .isEqualTo("sha256=" + ChannelDispatchService.signHex(SECRET, raw));
+        JsonNode payload = objectMapper.readTree(raw);
+        assertThat(payload.path("event").asText()).isEqualTo("PING");
+        assertThat(payload.path("occurredAt").asText()).isNotBlank();
+        assertThat(payload.has("job")).isTrue();
+        assertThat(payload.path("job").isNull()).isTrue();
+        verify(channelRepository).insertDelivery(3L, 0L, "PING", "SUCCESS", 200, null);
+    }
+
+    @Test
+    void testPush_failureReturnsFailedOutcomeAndRecordsDelivery() {
+        Channel channel = channel(4L, "http://sink.test/fail");
+        server.expect(requestTo("http://sink.test/fail"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE).body("unavailable"));
+
+        ChannelDispatchService.DeliveryOutcome outcome = service.testPush(channel);
+
+        assertThat(outcome.status()).isEqualTo("FAILED");
+        assertThat(outcome.httpStatus()).isEqualTo(503);
+        assertThat(outcome.error()).contains("HTTP 503");
+        verify(channelRepository).insertDelivery(eq(4L), eq(0L), eq("PING"), eq("FAILED"), eq(503), any());
+    }
+
+    @Test
+    void truncate_limitsLength() {
+        assertThat(ChannelDispatchService.truncate(null, 10)).isNull();
+        assertThat(ChannelDispatchService.truncate("abc", 10)).isEqualTo("abc");
+        assertThat(ChannelDispatchService.truncate("0123456789abc", 10)).isEqualTo("0123456789");
+    }
+}

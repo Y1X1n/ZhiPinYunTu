@@ -98,4 +98,14 @@ public class JobAdminController {
         Roles.requireAdmin("review:content");
         return Result.ok(jobExpireService.expireJobs());
     }
+
+    /**
+     * 向量回填重建（M8_CONTRACTS §5.3）：对全部 PUBLISHED 职位逐个写入向量，
+     * 返回 {@code {total, embedded, failed}}。
+     */
+    @PostMapping("/vectors/reindex")
+    public Result<JobAuditService.ReindexResult> reindexVectors() {
+        Roles.requireAdmin("review:content");
+        return Result.ok(jobAuditService.reindexVectors());
+    }
 }

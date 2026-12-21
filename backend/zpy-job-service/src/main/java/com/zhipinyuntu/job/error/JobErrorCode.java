@@ -23,6 +23,8 @@ public enum JobErrorCode implements ErrorCode {
     JOB_REVIEW_NOT_FOUND(40014, "审核任务不存在"),
     /** 职位内容包含高风险敏感词，请修改后重试（M7_CONTRACTS §3.1，blockOnHigh）。 */
     JOB_SENSITIVE_BLOCKED(40015, "职位内容包含高风险敏感词，请修改后重试"),
+    /** 分发渠道不存在（M8_CONTRACTS §0 / §5.2）。 */
+    CHANNEL_NOT_FOUND(40016, "分发渠道不存在"),
     /** 举报记录不存在（M3）。 */
     REPORT_NOT_FOUND(40060, "举报记录不存在"),
     /** 该举报已处理（M3）。 */

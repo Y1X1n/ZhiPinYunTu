@@ -20,7 +20,8 @@ import java.util.stream.Collectors;
  * {@code application_svc.applications}、{@code application_svc.interview_invites}、
  * {@code application_svc.offers}、{@code hub_svc.hub_tasks}；管理端操作日志聚合读取
  * {@code company_svc.company_audits} / {@code job_svc.job_reviews} / {@code job_svc.reports} /
- * {@code user_svc.admin_operations}；本服务不写任何业务表。</p>
+ * {@code user_svc.admin_operations}（USER_STATUS + USER_WARN）/ {@code user_svc.admin_audit_events}；
+ * 本服务不写任何业务表。</p>
  *
  * <p>日期分组统一按 {@code AT TIME ZONE 'Asia/Shanghai'} 转本地日期，趋势返回 {@code YYYY-MM-DD}；
  * 起止日期由调用方按 Asia/Shanghai 计算传入（不依赖数据库会话时区）。</p>
@@ -93,6 +94,23 @@ public class AnalyticsRepository {
             WHERE company_id = ?
               AND (created_at AT TIME ZONE 'Asia/Shanghai')::date BETWEEN ? AND ?
             GROUP BY 1
+            """;
+
+    private static final String HR_JOB_TREND_SQL = """
+            SELECT to_char((created_at AT TIME ZONE 'Asia/Shanghai')::date, 'YYYY-MM-DD') AS d,
+                   count(*) AS cnt
+            FROM job_svc.jobs
+            WHERE company_id = ?
+              AND (created_at AT TIME ZONE 'Asia/Shanghai')::date BETWEEN ? AND ?
+            GROUP BY 1
+            """;
+
+    /** Offer 平均响应天数（created_at → responded_at，仅已响应 Offer；无数据返回 null）。 */
+    private static final String HR_AVG_OFFER_RESPONSE_DAYS_SQL = """
+            SELECT avg(EXTRACT(EPOCH FROM (responded_at - created_at)) / 86400.0) AS avg_days
+            FROM application_svc.offers
+            WHERE company_id = ?
+              AND responded_at IS NOT NULL
             """;
 
     // ------------------------------------------------------------------
@@ -170,12 +188,17 @@ public class AnalyticsRepository {
     public static final String LOG_TYPE_JOB_REVIEW = "JOB_REVIEW";
     /** 日志来源类型：职位举报处置（job_svc.reports where handled_at is not null）。 */
     public static final String LOG_TYPE_REPORT_HANDLE = "REPORT_HANDLE";
-    /** 日志来源类型：用户状态变更（user_svc.admin_operations）。 */
+    /** 日志来源类型：用户状态变更（user_svc.admin_operations，仅 USER_ENABLED / USER_DISABLED）。 */
     public static final String LOG_TYPE_USER_STATUS = "USER_STATUS";
+    /** 日志来源类型：用户警告（user_svc.admin_operations where action='USER_WARNED'，M8 §4.1）。 */
+    public static final String LOG_TYPE_USER_WARN = "USER_WARN";
+    /** 日志来源类型：管理端审计事件（user_svc.admin_audit_events，M8 §4.1）。 */
+    public static final String LOG_TYPE_ADMIN_OP = "ADMIN_OP";
 
     /** 全部日志来源（固定顺序；type 为空时按此顺序 UNION ALL）。 */
     public static final List<String> AUDIT_LOG_TYPES = List.of(
-            LOG_TYPE_COMPANY_AUDIT, LOG_TYPE_JOB_REVIEW, LOG_TYPE_REPORT_HANDLE, LOG_TYPE_USER_STATUS);
+            LOG_TYPE_COMPANY_AUDIT, LOG_TYPE_JOB_REVIEW, LOG_TYPE_REPORT_HANDLE, LOG_TYPE_USER_STATUS,
+            LOG_TYPE_USER_WARN, LOG_TYPE_ADMIN_OP);
 
     /**
      * 统一列（11 列）：log_type, row_id, actor_id, target_id, action, reason, risk_level, note,
@@ -213,6 +236,24 @@ public class AnalyticsRepository {
                    CAST(NULL AS text) AS note, CAST(NULL AS bigint) AS job_id,
                    CAST(NULL AS varchar) AS job_title, created_at AS created_at
             FROM user_svc.admin_operations
+            WHERE action IN ('USER_ENABLED', 'USER_DISABLED')
+            """;
+
+    private static final String AUDIT_SOURCE_USER_WARN = """
+            SELECT 'USER_WARN' AS log_type, id AS row_id, admin_id AS actor_id, target_user_id AS target_id,
+                   action AS action, detail AS reason, CAST(NULL AS varchar) AS risk_level,
+                   CAST(NULL AS text) AS note, CAST(NULL AS bigint) AS job_id,
+                   CAST(NULL AS varchar) AS job_title, created_at AS created_at
+            FROM user_svc.admin_operations
+            WHERE action = 'USER_WARNED'
+            """;
+
+    private static final String AUDIT_SOURCE_ADMIN_OP = """
+            SELECT 'ADMIN_OP' AS log_type, id AS row_id, admin_id AS actor_id, COALESCE(target_id, 0) AS target_id,
+                   action AS action, detail AS reason, CAST(NULL AS varchar) AS risk_level,
+                   CAST(NULL AS text) AS note, CAST(NULL AS bigint) AS job_id,
+                   CAST(NULL AS varchar) AS job_title, created_at AS created_at
+            FROM user_svc.admin_audit_events
             """;
 
     private static final RowMapper<AuditLogRow> AUDIT_ROW_MAPPER = (rs, rowNum) -> {
@@ -313,6 +354,23 @@ public class AnalyticsRepository {
     public List<DailyCount> hrApplicationTrend(long companyId, LocalDate from, LocalDate to) {
         return jdbcTemplate.query(HR_APPLICATION_TREND_SQL, (rs, rowNum) ->
                 new DailyCount(rs.getString("d"), rs.getLong("cnt")), companyId, from, to);
+    }
+
+    /**
+     * 本企业近 N 天新增职位趋势（job_svc.jobs 按 created_at 的 Asia/Shanghai 本地日期分组，仅返回有数据的日期）。
+     */
+    public List<DailyCount> hrJobTrend(long companyId, LocalDate from, LocalDate to) {
+        return jdbcTemplate.query(HR_JOB_TREND_SQL, (rs, rowNum) ->
+                new DailyCount(rs.getString("d"), rs.getLong("cnt")), companyId, from, to);
+    }
+
+    /**
+     * 本企业 Offer 平均响应天数：已响应 Offer（responded_at IS NOT NULL）的 responded_at - created_at 平均值；
+     * 无已响应 Offer 时返回 {@code null}。
+     */
+    public Double hrAvgOfferResponseDays(long companyId) {
+        BigDecimal avg = jdbcTemplate.queryForObject(HR_AVG_OFFER_RESPONSE_DAYS_SQL, BigDecimal.class, companyId);
+        return toDouble(avg);
     }
 
     // ------------------------------------------------------------------
@@ -434,12 +492,14 @@ public class AnalyticsRepository {
             case LOG_TYPE_JOB_REVIEW -> AUDIT_SOURCE_JOB_REVIEW;
             case LOG_TYPE_REPORT_HANDLE -> AUDIT_SOURCE_REPORT_HANDLE;
             case LOG_TYPE_USER_STATUS -> AUDIT_SOURCE_USER_STATUS;
+            case LOG_TYPE_USER_WARN -> AUDIT_SOURCE_USER_WARN;
+            case LOG_TYPE_ADMIN_OP -> AUDIT_SOURCE_ADMIN_OP;
             default -> throw new IllegalArgumentException("未知操作日志类型: " + type);
         };
     }
 
     /**
-     * 聚合 SELECT：type 为 null 时四个来源 UNION ALL；否则仅该来源。
+     * 聚合 SELECT：type 为 null 时全部来源 UNION ALL；否则仅该来源。
      */
     private static String auditUnionSql(String type) {
         if (type != null) {
@@ -512,8 +572,9 @@ public class AnalyticsRepository {
     }
 
     /**
-     * 操作日志聚合原始行（四个来源 UNION ALL 后的统一列；服务层映射为 {@code AuditLogItem}）。
-     * 说明：{@code reason} 列对 USER_STATUS 来源承载 {@code admin_operations.detail}；
+     * 操作日志聚合原始行（六个来源 UNION ALL 后的统一列；服务层映射为 {@code AuditLogItem}）。
+     * 说明：{@code reason} 列对 USER_STATUS / USER_WARN 来源承载 {@code admin_operations.detail}，
+     * 对 ADMIN_OP 来源承载 {@code admin_audit_events.detail}；
      * {@code jobId} / {@code jobTitle} 仅 REPORT_HANDLE 来源有值。
      */
     public record AuditLogRow(

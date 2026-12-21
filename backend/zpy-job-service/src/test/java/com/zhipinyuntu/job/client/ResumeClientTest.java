@@ -134,4 +134,73 @@ class ResumeClientTest {
         assertThat(client.fetchDefaultResumeIntent("  ")).isEmpty();
         server.verify();
     }
+
+    // ------------------------------------------------------------------ M8 向量字段（resumeId / profileText）
+
+    @Test
+    void fetchDefaultResumeIntent_richResume_parsesResumeIdAndProfileText() {
+        server.expect(requestTo(BASE_URL + "/api/resume/resumes/mine"))
+                .andRespond(withSuccess("""
+                        {"code":0,"message":"ok","data":[
+                          {"id":"resume-uid-1","isDefault":true,
+                           "intent":{"expectedCity":"上海","expectedCategory":"Java开发"},
+                           "skills":["Java","Spring Boot"],
+                           "selfEvaluation":"5年后端经验，热爱技术",
+                           "experiences":[
+                             {"company":"某某科技","title":"高级后端工程师","description":"负责订单系统重构"},
+                             {"company":"旧公司","title":"实习生","description":"旧经历"}
+                           ],
+                           "projects":[
+                             {"name":"云图平台","role":"后端负责人","description":"微服务架构设计"}
+                           ]}
+                        ]}
+                        """, MediaType.APPLICATION_JSON));
+
+        var result = client.fetchDefaultResumeIntent(AUTH);
+
+        assertThat(result).isPresent();
+        assertThat(result.get().resumeId()).isEqualTo("resume-uid-1");
+        assertThat(result.get().profileText())
+                .contains("Java、Spring Boot")
+                .contains("Java开发 上海")
+                .contains("5年后端经验，热爱技术")
+                .contains("高级后端工程师")
+                .contains("负责订单系统重构")
+                .contains("云图平台")
+                .contains("微服务架构设计")
+                .doesNotContain("旧公司");
+    }
+
+    @Test
+    void fetchDefaultResumeIntent_underscoreIdFallbackAndNullProfileText() {
+        server.expect(requestTo(BASE_URL + "/api/resume/resumes/mine"))
+                .andRespond(withSuccess("""
+                        {"code":0,"data":[{"_id":"mongo-id-1","isDefault":true,
+                         "intent":{"expectedCity":"北京"},"skills":[]}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        var result = client.fetchDefaultResumeIntent(AUTH);
+
+        assertThat(result).isPresent();
+        assertThat(result.get().resumeId()).isEqualTo("mongo-id-1");
+        assertThat(result.get().profileText()).isEqualTo("求职意向：北京");
+    }
+
+    @Test
+    void fetchDefaultResumeIntent_legacyMinimalResume_stillReturnsIntent() {
+        server.expect(requestTo(BASE_URL + "/api/resume/resumes/mine"))
+                .andRespond(withSuccess("""
+                        {"code":0,"data":[{"id":"r1","isDefault":true,
+                         "intent":{"expectedCity":"上海","expectedCategory":"Java开发"},"skills":["Java"]}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        var result = client.fetchDefaultResumeIntent(AUTH);
+
+        assertThat(result).isPresent();
+        assertThat(result.get().expectedCity()).isEqualTo("上海");
+        assertThat(result.get().expectedCategory()).isEqualTo("Java开发");
+        assertThat(result.get().skills()).containsExactly("Java");
+        assertThat(result.get().resumeId()).isEqualTo("r1");
+        assertThat(result.get().profileText()).contains("技能：Java").contains("求职意向：Java开发 上海");
+    }
 }

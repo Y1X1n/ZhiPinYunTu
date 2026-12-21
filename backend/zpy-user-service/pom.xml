@@ -54,7 +54,23 @@
             <groupId>org.flywaydb</groupId>
             <artifactId>flyway-database-postgresql</artifactId>
         </dependency>
-        <!-- 单测（不依赖数据库） -->
+        <!-- 邮件通道（M8 找回密码 / 注册验证码；版本由 Boot BOM 管理） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-mail</artifactId>
+        </dependency>
+        <!-- Kafka 生产者（M8 平台警告站内信通知 notify-service；版本由 Boot BOM 管理） -->
+        <dependency>
+            <groupId>org.springframework.kafka</groupId>
+            <artifactId>spring-kafka</artifactId>
+        </dependency>
+        <!-- 对象存储（M8 头像上传，S3 兼容 RustFS；MinIO SDK Apache-2.0） -->
+        <dependency>
+            <groupId>io.minio</groupId>
+            <artifactId>minio</artifactId>
+            <version>8.5.17</version>
+        </dependency>
+        <!-- 单测（不依赖数据库 / Kafka / S3 / SMTP） -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>

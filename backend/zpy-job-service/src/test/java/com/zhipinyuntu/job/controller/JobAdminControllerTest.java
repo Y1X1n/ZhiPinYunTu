@@ -99,4 +99,40 @@ class JobAdminControllerTest {
         verify(jobExpireService).expireJobs();
         verifyNoInteractions(jobAuditService);
     }
+
+    // ------------------------------------------------------------------ M8 向量回填
+
+    @Test
+    void reindexVectors_withoutLogin_throws20001() {
+        assertThatThrownBy(() -> controller.reindexVectors())
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20001));
+        verifyNoInteractions(jobAuditService);
+    }
+
+    @Test
+    void reindexVectors_adminWithoutReviewContentPermission_throws20003() {
+        UserContext.set(new AuthUser(1L, "ADMIN", java.util.List.of("system:manage")));
+        assertThatThrownBy(() -> controller.reindexVectors())
+                .isInstanceOfSatisfying(BizException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(20003);
+                    assertThat(ex.getMessage()).isEqualTo("无权限访问该功能");
+                });
+        verifyNoInteractions(jobAuditService);
+    }
+
+    @Test
+    void reindexVectors_adminWithReviewContentPermission_delegates() {
+        UserContext.set(new AuthUser(1L, "ADMIN", java.util.List.of("review:content")));
+        JobAuditService.ReindexResult expected = new JobAuditService.ReindexResult(5, 4, 1);
+        when(jobAuditService.reindexVectors()).thenReturn(expected);
+
+        Result<JobAuditService.ReindexResult> result = controller.reindexVectors();
+
+        assertThat(result.code()).isZero();
+        assertThat(result.data()).isSameAs(expected);
+        assertThat(result.data().total()).isEqualTo(5);
+        assertThat(result.data().embedded()).isEqualTo(4);
+        assertThat(result.data().failed()).isEqualTo(1);
+        verify(jobAuditService).reindexVectors();
+    }
 }

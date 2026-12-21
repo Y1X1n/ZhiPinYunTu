@@ -109,17 +109,17 @@ class SystemConfigControllerTest {
         CreateDictItemRequest createRequest = new CreateDictItemRequest("city", "武汉", null);
         DictItemResponse created = new DictItemResponse(100L, "city", "城市", "武汉", 18, true,
                 OffsetDateTime.parse("2026-12-21T10:00:00+08:00"), OffsetDateTime.parse("2026-12-21T10:00:00+08:00"));
-        when(systemConfigService.createDictItem(createRequest)).thenReturn(created);
+        when(systemConfigService.createDictItem(1L, createRequest)).thenReturn(created);
         assertThat(controller.createDictItem(createRequest).data()).isSameAs(created);
 
         UpdateDictItemRequest updateRequest = new UpdateDictItemRequest("武汉2", 3, false);
-        when(systemConfigService.updateDictItem(100L, updateRequest)).thenReturn(created);
+        when(systemConfigService.updateDictItem(1L, 100L, updateRequest)).thenReturn(created);
         assertThat(controller.updateDictItem(100L, updateRequest).data()).isSameAs(created);
 
         Result<Void> deleted = controller.deleteDictItem(100L);
         assertThat(deleted.code()).isZero();
         assertThat(deleted.data()).isNull();
-        verify(systemConfigService).deleteDictItem(100L);
+        verify(systemConfigService).deleteDictItem(1L, 100L);
     }
 
     @Test
@@ -131,7 +131,7 @@ class SystemConfigControllerTest {
         when(systemConfigService.createAnnouncement(1L, request)).thenReturn(item);
         assertThat(controller.createAnnouncement(request).data()).isSameAs(item);
 
-        when(systemConfigService.updateAnnouncement(9L, request)).thenReturn(item);
+        when(systemConfigService.updateAnnouncement(1L, 9L, request)).thenReturn(item);
         assertThat(controller.updateAnnouncement(9L, request).data()).isSameAs(item);
 
         PageResult<AnnouncementItem> page = PageResult.of(1, 1, 10, List.of(item));
@@ -140,7 +140,7 @@ class SystemConfigControllerTest {
 
         Result<Void> deleted = controller.deleteAnnouncement(9L);
         assertThat(deleted.code()).isZero();
-        verify(systemConfigService).deleteAnnouncement(9L);
+        verify(systemConfigService).deleteAnnouncement(1L, 9L);
     }
 
     @Test
@@ -152,7 +152,7 @@ class SystemConfigControllerTest {
         assertThat(controller.getRiskConfig().data()).isSameAs(config);
 
         UpdateRiskConfigRequest request = new UpdateRiskConfigRequest(true, false);
-        when(systemConfigService.updateRiskConfig(request)).thenReturn(config);
+        when(systemConfigService.updateRiskConfig(1L, request)).thenReturn(config);
         assertThat(controller.updateRiskConfig(request).data()).isSameAs(config);
     }
 
@@ -166,20 +166,20 @@ class SystemConfigControllerTest {
         assertThat(controller.listSensitiveWords("刷单", "HIGH", "true", 1, 10).data()).isSameAs(page);
 
         CreateSensitiveWordRequest createRequest = new CreateSensitiveWordRequest("刷单", null, null);
-        when(systemConfigService.createSensitiveWord(createRequest)).thenReturn(item);
+        when(systemConfigService.createSensitiveWord(1L, createRequest)).thenReturn(item);
         assertThat(controller.createSensitiveWord(createRequest).data()).isSameAs(item);
 
         BatchSensitiveWordsRequest batchRequest = new BatchSensitiveWordsRequest(List.of("a", "b"), null, null);
         BatchSensitiveWordsResponse batchResponse = new BatchSensitiveWordsResponse(2, 0);
-        when(systemConfigService.batchCreateSensitiveWords(batchRequest)).thenReturn(batchResponse);
+        when(systemConfigService.batchCreateSensitiveWords(1L, batchRequest)).thenReturn(batchResponse);
         assertThat(controller.batchCreateSensitiveWords(batchRequest).data()).isSameAs(batchResponse);
 
         UpdateSensitiveWordRequest updateRequest = new UpdateSensitiveWordRequest(null, null, "HIGH", false);
-        when(systemConfigService.updateSensitiveWord(1L, updateRequest)).thenReturn(item);
+        when(systemConfigService.updateSensitiveWord(1L, 1L, updateRequest)).thenReturn(item);
         assertThat(controller.updateSensitiveWord(1L, updateRequest).data()).isSameAs(item);
 
         Result<Void> deleted = controller.deleteSensitiveWord(1L);
         assertThat(deleted.code()).isZero();
-        verify(systemConfigService).deleteSensitiveWord(1L);
+        verify(systemConfigService).deleteSensitiveWord(1L, 1L);
     }
 }

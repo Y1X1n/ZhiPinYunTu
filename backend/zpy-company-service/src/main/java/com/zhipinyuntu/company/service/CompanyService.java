@@ -9,6 +9,7 @@ import com.zhipinyuntu.company.domain.QualFile;
 import com.zhipinyuntu.company.dto.CompanyPublicResponse;
 import com.zhipinyuntu.company.dto.CompanyResponse;
 import com.zhipinyuntu.company.dto.UpdateCompanyRequest;
+import com.zhipinyuntu.company.dto.UpdateHomepageRequest;
 import com.zhipinyuntu.company.error.CompanyErrorCode;
 import com.zhipinyuntu.company.repository.CompanyAuditRepository;
 import com.zhipinyuntu.company.repository.CompanyMemberRepository;
@@ -31,6 +32,14 @@ import java.util.List;
  */
 @Service
 public class CompanyService {
+
+    /** 企业主页展示信息字段长度上限（M8_CONTRACTS §2）。 */
+    public static final int MAX_DESCRIPTION_LENGTH = 2000;
+    public static final int MAX_ADDRESS_LENGTH = 300;
+    public static final int MAX_SCALE_LENGTH = 50;
+    public static final int MAX_INDUSTRY_LENGTH = 100;
+    public static final int MAX_CITY_LENGTH = 50;
+    public static final int MAX_LOGO_URL_LENGTH = 500;
 
     private final CompanyRepository companyRepository;
     private final CompanyAuditRepository auditRepository;
@@ -97,6 +106,60 @@ public class CompanyService {
                 trimToNull(request.city()), trimToNull(request.address()), trimToNull(request.description()),
                 logoUrl, qualFiles);
         return CompanyResponse.from(requireById(existing.id()), CompanyMemberService.ROLE_OWNER);
+    }
+
+    /**
+     * 更新企业主页展示信息（HR-ENT-04，M8_CONTRACTS §2 PUT /api/company/companies/mine/homepage）：
+     *
+     * <ul>
+     *   <li>字段长度校验（description ≤ 2000、address ≤ 300、scale ≤ 50、industry ≤ 100、city ≤ 50、
+     *       logoUrl ≤ 500）→ 超限 10002；</li>
+     *   <li>owner-only：企业成员（非 owner）→ 20003；无任何企业归属 → 30003；</li>
+     *   <li>仅 APPROVED 且未冻结可改：非 APPROVED → 30005；已冻结 → 30013；</li>
+     *   <li>全部字段可选：传非 null 即覆盖对应列（空串清空），null 保留原值；不改 name / creditCode / 资质文件。</li>
+     * </ul>
+     */
+    @Transactional
+    public CompanyResponse updateHomepage(long uid, UpdateHomepageRequest request) {
+        if (request == null) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "请求体不能为空");
+        }
+        validateMaxLength(request.description(), MAX_DESCRIPTION_LENGTH, "企业简介");
+        validateMaxLength(request.address(), MAX_ADDRESS_LENGTH, "地址");
+        validateMaxLength(request.scale(), MAX_SCALE_LENGTH, "规模");
+        validateMaxLength(request.industry(), MAX_INDUSTRY_LENGTH, "行业");
+        validateMaxLength(request.city(), MAX_CITY_LENGTH, "城市");
+        validateMaxLength(request.logoUrl(), MAX_LOGO_URL_LENGTH, "Logo URL");
+        Company existing = companyRepository.findByOwnerUserIdForUpdate(uid).orElse(null);
+        if (existing == null) {
+            if (memberRepository.existsByUserId(uid)) {
+                // 企业成员（非 owner）不可修改企业主页
+                throw new BizException(CommonErrorCode.FORBIDDEN);
+            }
+            throw new BizException(CompanyErrorCode.COMPANY_NOT_FOUND);
+        }
+        if (existing.certStatus() != CertStatus.APPROVED) {
+            // 仅认证通过后可维护主页展示信息
+            throw new BizException(CompanyErrorCode.COMPANY_AUDIT_STATE_INVALID);
+        }
+        if (existing.frozen()) {
+            throw new BizException(CompanyErrorCode.COMPANY_FROZEN);
+        }
+        String description = request.description() != null
+                ? trimToNull(request.description()) : existing.description();
+        String logoUrl = request.logoUrl() != null ? trimToNull(request.logoUrl()) : existing.logoUrl();
+        String address = request.address() != null ? trimToNull(request.address()) : existing.address();
+        String scale = request.scale() != null ? trimToNull(request.scale()) : existing.scale();
+        String industry = request.industry() != null ? trimToNull(request.industry()) : existing.industry();
+        String city = request.city() != null ? trimToNull(request.city()) : existing.city();
+        companyRepository.updateHomepage(existing.id(), description, logoUrl, address, scale, industry, city);
+        return CompanyResponse.from(requireById(existing.id()), CompanyMemberService.ROLE_OWNER);
+    }
+
+    private static void validateMaxLength(String value, int maxLength, String fieldLabel) {
+        if (value != null && value.length() > maxLength) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, fieldLabel + "过长");
+        }
     }
 
     /**

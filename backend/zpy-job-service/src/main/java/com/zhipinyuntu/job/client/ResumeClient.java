@@ -102,11 +102,88 @@ public class ResumeClient {
             if (city == null && category == null && skills.isEmpty()) {
                 return Optional.empty();
             }
-            return Optional.of(new ResumeIntent(city, category, List.copyOf(skills)));
+            String resumeId = textOrNull(chosen.get("id"));
+            if (resumeId == null) {
+                resumeId = textOrNull(chosen.get("_id"));
+            }
+            String profileText = buildProfileText(chosen, skills, city, category);
+            return Optional.of(new ResumeIntent(city, category, List.copyOf(skills), resumeId, profileText));
         } catch (Exception ex) {
             log.debug("解析 resume-service 响应失败，视为无简历: {}", ex.toString());
             return Optional.empty();
         }
+    }
+
+    /**
+     * 推荐向量查询文本（M8_CONTRACTS §5.3）：技能 + 求职意向 + 自我评价 + 最近一段经历 / 项目摘要（总长 ≤1500）。
+     */
+    static String buildProfileText(JsonNode resume, List<String> skills, String city, String category) {
+        List<String> parts = new ArrayList<>();
+        if (skills != null && !skills.isEmpty()) {
+            parts.add("技能：" + String.join("、", skills));
+        }
+        StringBuilder intentPart = new StringBuilder();
+        if (category != null) {
+            intentPart.append(category);
+        }
+        if (city != null) {
+            if (intentPart.length() > 0) {
+                intentPart.append(' ');
+            }
+            intentPart.append(city);
+        }
+        if (intentPart.length() > 0) {
+            parts.add("求职意向：" + intentPart);
+        }
+        String selfEvaluation = textOrNull(resume.get("selfEvaluation"));
+        if (selfEvaluation != null) {
+            parts.add("自我评价：" + truncate(selfEvaluation, 500));
+        }
+        JsonNode experiences = resume.path("experiences");
+        if (experiences.isArray() && !experiences.isEmpty()) {
+            JsonNode experience = experiences.get(0);
+            String text = joinNonBlank(" ", textOrNull(experience.get("company")),
+                    textOrNull(experience.get("title")),
+                    truncate(textOrNull(experience.get("description")), 300));
+            if (text != null) {
+                parts.add("工作经历：" + text);
+            }
+        }
+        JsonNode projects = resume.path("projects");
+        if (projects.isArray() && !projects.isEmpty()) {
+            JsonNode project = projects.get(0);
+            String text = joinNonBlank(" ", textOrNull(project.get("name")),
+                    textOrNull(project.get("role")),
+                    truncate(textOrNull(project.get("description")), 300));
+            if (text != null) {
+                parts.add("项目经历：" + text);
+            }
+        }
+        if (parts.isEmpty()) {
+            return null;
+        }
+        return truncate(String.join("\n", parts), 1500);
+    }
+
+    private static String joinNonBlank(String separator, String... values) {
+        StringBuilder sb = new StringBuilder();
+        for (String value : values) {
+            if (value == null || value.isBlank()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append(separator);
+            }
+            sb.append(value.trim());
+        }
+        return sb.length() == 0 ? null : sb.toString();
+    }
+
+    private static String truncate(String value, int maxLength) {
+        if (value == null) {
+            return null;
+        }
+        return value.length() <= maxLength ? value : value.substring(0, maxLength);
     }
 
     private static String textOrNull(JsonNode node) {
@@ -123,7 +200,17 @@ public class ResumeClient {
      * @param expectedCity     意向城市
      * @param expectedCategory 意向职位
      * @param skills           技能标签
+     * @param resumeId         简历 id（向量召回 queryId，M8_CONTRACTS §5.3；旧调用可缺省为 null）
+     * @param profileText      推荐向量查询文本（skills + intent + selfEvaluation + 最近一段经历 / 项目摘要；可缺省为 null）
      */
-    public record ResumeIntent(String expectedCity, String expectedCategory, List<String> skills) {
+    public record ResumeIntent(String expectedCity, String expectedCategory, List<String> skills,
+                               String resumeId, String profileText) {
+
+        /**
+         * 兼容旧构造（无向量字段）。
+         */
+        public ResumeIntent(String expectedCity, String expectedCategory, List<String> skills) {
+            this(expectedCity, expectedCategory, skills, null, null);
+        }
     }
 }

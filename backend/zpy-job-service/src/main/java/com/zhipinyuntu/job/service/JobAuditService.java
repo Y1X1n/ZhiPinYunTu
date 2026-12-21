@@ -5,6 +5,7 @@ import com.zhipinyuntu.common.error.CommonErrorCode;
 import com.zhipinyuntu.common.mq.EventPublisher;
 import com.zhipinyuntu.common.result.PageResult;
 import com.zhipinyuntu.job.cache.JobCache;
+import com.zhipinyuntu.job.client.AiVectorClient;
 import com.zhipinyuntu.job.domain.Job;
 import com.zhipinyuntu.job.domain.JobReview;
 import com.zhipinyuntu.job.domain.JobStatus;
@@ -28,6 +29,9 @@ import java.util.List;
  * 驳回 → REJECTED（写 rejectReason + 通知 HR）；违规下架 PUBLISHED/PAUSED → OFFLINE
  * （删除 ES 文档 + 清缓存 + 通知 HR）。外部副作用与站内信均在事务提交后执行。</p>
  *
+ * <p>M8_CONTRACTS §5.2 / §5.3：审核通过（进入 PUBLISHED）提交后向启用渠道推送 PUBLISH 并写入职位向量；
+ * 平台违规下架（离开 PUBLISHED）提交后推送 OFFLINE 并删除职位向量；两动作均为 best-effort，不影响主流程。</p>
+ *
  * @author zhipinyuntu
  */
 @Service
@@ -41,14 +45,19 @@ public class JobAuditService {
     private final JobSearchService jobSearchService;
     private final JobCache jobCache;
     private final EventPublisher eventPublisher;
+    private final ChannelDispatchService channelDispatchService;
+    private final AiVectorClient aiVectorClient;
 
     public JobAuditService(JobRepository jobRepository, JobReviewRepository reviewRepository,
-                           JobSearchService jobSearchService, JobCache jobCache, EventPublisher eventPublisher) {
+                           JobSearchService jobSearchService, JobCache jobCache, EventPublisher eventPublisher,
+                           ChannelDispatchService channelDispatchService, AiVectorClient aiVectorClient) {
         this.jobRepository = jobRepository;
         this.reviewRepository = reviewRepository;
         this.jobSearchService = jobSearchService;
         this.jobCache = jobCache;
         this.eventPublisher = eventPublisher;
+        this.channelDispatchService = channelDispatchService;
+        this.aiVectorClient = aiVectorClient;
     }
 
     /**
@@ -97,6 +106,8 @@ public class JobAuditService {
         runAfterCommit(() -> {
             jobCache.evict(jobId);
             jobSearchService.index(updated);
+            channelDispatchService.dispatchPublish(updated);
+            aiVectorClient.embedJob(updated);
             notifyHr(updated, "职位审核通过", "《" + updated.title() + "》已通过审核并上线");
         });
         return JobDetailResponse.from(updated, decided);
@@ -149,11 +160,46 @@ public class JobAuditService {
         runAfterCommit(() -> {
             jobCache.evict(jobId);
             jobSearchService.delete(jobId);
+            channelDispatchService.dispatchOffline(updated);
+            aiVectorClient.removeJob(jobId);
             String content = "《" + updated.title() + "》已被平台下架"
                     + (offlineReason != null ? "，原因：" + offlineReason : "");
             notifyHr(updated, "职位已被平台下架", content);
         });
         return JobDetailResponse.from(updated, reviewRepository.findLatestByJobId(jobId).orElse(null));
+    }
+
+    /**
+     * 向量回填重建（M8_CONTRACTS §5.3）：对全部 PUBLISHED 职位逐个写入向量，
+     * 返回 {@code {total, embedded, failed}}（单条失败不中断，计入 failed）。
+     */
+    public ReindexResult reindexVectors() {
+        List<Job> published = jobRepository.listPublished();
+        if (published == null || published.isEmpty()) {
+            return new ReindexResult(0, 0, 0);
+        }
+        int embedded = 0;
+        int failed = 0;
+        for (Job job : published) {
+            boolean ok;
+            try {
+                ok = aiVectorClient.embedJob(job);
+            } catch (Exception ex) {
+                ok = false;
+            }
+            if (ok) {
+                embedded++;
+            } else {
+                failed++;
+            }
+        }
+        return new ReindexResult(published.size(), embedded, failed);
+    }
+
+    /**
+     * 向量回填结果（M8_CONTRACTS §5.3）：{@code {total, embedded, failed}}。
+     */
+    public record ReindexResult(int total, int embedded, int failed) {
     }
 
     // ------------------------------------------------------------------ 内部工具

@@ -56,12 +56,14 @@ class AdminAccountServiceTest {
     private AdminRoleRepository adminRoleRepository;
     @Mock
     private PasswordHasher passwordHasher;
+    @Mock
+    private AdminAuditService adminAuditService;
 
     private AdminAccountService service;
 
     @BeforeEach
     void setUp() {
-        service = new AdminAccountService(userRepository, adminRoleRepository, passwordHasher);
+        service = new AdminAccountService(userRepository, adminRoleRepository, passwordHasher, adminAuditService);
     }
 
     private static AdminRole role(long id, String code, String name, List<String> permissions, boolean builtin) {
@@ -70,11 +72,12 @@ class AdminAccountServiceTest {
 
     private static User admin(long id, String phone, Long roleId, String status) {
         return new User(id, phone, "$2a$10$hash", "管理员" + id, null, "ADMIN", status, roleId,
-                T0, T0.plusSeconds(60));
+                null, null, T0, T0.plusSeconds(60));
     }
 
     private static User seeker(long id) {
-        return new User(id, "13900001111", "$2a$10$hash", "求职者", null, "SEEKER", "ACTIVE", null, T0, T0);
+        return new User(id, "13900001111", "$2a$10$hash", "求职者", null, "SEEKER", "ACTIVE", null,
+                null, null, T0, T0);
     }
 
     // ------------------------------------------------------------------ /me
@@ -174,7 +177,7 @@ class AdminAccountServiceTest {
         when(adminRoleRepository.insert("CUSTOM_ROLE", "自定义角色", "描述",
                 List.of("user:manage", "log:view"))).thenReturn(created);
 
-        AdminRoleItem item = service.createRole(request);
+        AdminRoleItem item = service.createRole(OPERATOR_ID, request);
 
         assertThat(item.id()).isEqualTo(5L);
         assertThat(item.code()).isEqualTo("CUSTOM_ROLE");
@@ -190,7 +193,7 @@ class AdminAccountServiceTest {
         when(adminRoleRepository.insert("CUSTOM", "自定义", null, List.of("log:view")))
                 .thenReturn(new AdminRole(5L, "CUSTOM", "自定义", null, List.of("log:view"), false, T0, T0));
 
-        AdminRoleItem item = service.createRole(
+        AdminRoleItem item = service.createRole(OPERATOR_ID, 
                 new CreateAdminRoleRequest("CUSTOM", "自定义", "   ", List.of("log:view")));
 
         assertThat(item.description()).isNull();
@@ -199,7 +202,7 @@ class AdminAccountServiceTest {
     @Test
     void createRole_invalidCode_throws10002() {
         for (String code : new String[]{null, "", "lower", "A", "1ABC", "A-B", "A B", "A".repeat(31)}) {
-            assertThatThrownBy(() -> service.createRole(
+            assertThatThrownBy(() -> service.createRole(OPERATOR_ID, 
                     new CreateAdminRoleRequest(code, "名称", null, List.of("log:view"))))
                     .as("code %s", code)
                     .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
@@ -210,12 +213,12 @@ class AdminAccountServiceTest {
     @Test
     void createRole_invalidNameOrDescription_throws10002() {
         for (String name : new String[]{null, "", "   ", "名".repeat(51)}) {
-            assertThatThrownBy(() -> service.createRole(
+            assertThatThrownBy(() -> service.createRole(OPERATOR_ID, 
                     new CreateAdminRoleRequest("CUSTOM", name, null, List.of("log:view"))))
                     .as("name %s", name)
                     .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
         }
-        assertThatThrownBy(() -> service.createRole(
+        assertThatThrownBy(() -> service.createRole(OPERATOR_ID, 
                 new CreateAdminRoleRequest("CUSTOM", "名称", "描".repeat(201), List.of("log:view"))))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
         verifyNoInteractions(adminRoleRepository);
@@ -230,12 +233,12 @@ class AdminAccountServiceTest {
                 List.of("user:manage", "*"),
                 List.of("user:manage", "bad code"));
         for (List<String> permissions : invalid) {
-            assertThatThrownBy(() -> service.createRole(
+            assertThatThrownBy(() -> service.createRole(OPERATOR_ID, 
                     new CreateAdminRoleRequest("CUSTOM", "名称", null, permissions)))
                     .as("permissions %s", permissions)
                     .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
         }
-        assertThatThrownBy(() -> service.createRole(new CreateAdminRoleRequest("CUSTOM", "名称", null, null)))
+        assertThatThrownBy(() -> service.createRole(OPERATOR_ID, new CreateAdminRoleRequest("CUSTOM", "名称", null, null)))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
         verifyNoInteractions(adminRoleRepository);
     }
@@ -244,7 +247,7 @@ class AdminAccountServiceTest {
     void createRole_duplicateCode_throws21003() {
         when(adminRoleRepository.findByCode("CUSTOM")).thenReturn(Optional.of(role(5L, "CUSTOM", "已有", List.of("log:view"), false)));
 
-        assertThatThrownBy(() -> service.createRole(
+        assertThatThrownBy(() -> service.createRole(OPERATOR_ID, 
                 new CreateAdminRoleRequest("CUSTOM", "名称", null, List.of("log:view"))))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(21003));
         verify(adminRoleRepository, never()).insert(anyString(), anyString(), any(), any());
@@ -260,7 +263,7 @@ class AdminAccountServiceTest {
         when(adminRoleRepository.update(4L, "新名称", "旧描述", List.of("log:view"))).thenReturn(Optional.of(updated));
         when(userRepository.countByRole(4L)).thenReturn(2L);
 
-        AdminRoleItem item = service.updateRole(4L, new UpdateAdminRoleRequest(" 新名称 ", null, null));
+        AdminRoleItem item = service.updateRole(OPERATOR_ID, 4L, new UpdateAdminRoleRequest(" 新名称 ", null, null));
 
         assertThat(item.name()).isEqualTo("新名称");
         assertThat(item.description()).isEqualTo("旧描述");
@@ -276,7 +279,7 @@ class AdminAccountServiceTest {
                 .thenReturn(Optional.of(new AdminRole(4L, "OPS", "运营", null, List.of("log:view"), false, T0, T0)));
         when(userRepository.countByRole(4L)).thenReturn(0L);
 
-        AdminRoleItem item = service.updateRole(4L, new UpdateAdminRoleRequest(null, "  ", null));
+        AdminRoleItem item = service.updateRole(OPERATOR_ID, 4L, new UpdateAdminRoleRequest(null, "  ", null));
 
         assertThat(item.description()).isNull();
     }
@@ -286,7 +289,7 @@ class AdminAccountServiceTest {
         when(adminRoleRepository.findById(1L))
                 .thenReturn(Optional.of(role(1L, "SUPER_ADMIN", "超级管理员", List.of("*"), true)));
 
-        assertThatThrownBy(() -> service.updateRole(1L, new UpdateAdminRoleRequest("改名", null, null)))
+        assertThatThrownBy(() -> service.updateRole(OPERATOR_ID, 1L, new UpdateAdminRoleRequest("改名", null, null)))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(21004));
         verify(adminRoleRepository, never()).update(anyLong(), anyString(), any(), any());
     }
@@ -295,7 +298,7 @@ class AdminAccountServiceTest {
     void updateRole_notFound_throws21002() {
         when(adminRoleRepository.findById(99L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.updateRole(99L, new UpdateAdminRoleRequest("名称", null, null)))
+        assertThatThrownBy(() -> service.updateRole(OPERATOR_ID, 99L, new UpdateAdminRoleRequest("名称", null, null)))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(21002));
     }
 
@@ -304,9 +307,9 @@ class AdminAccountServiceTest {
         when(adminRoleRepository.findById(4L))
                 .thenReturn(Optional.of(role(4L, "OPS", "运营", List.of("log:view"), false)));
 
-        assertThatThrownBy(() -> service.updateRole(4L, new UpdateAdminRoleRequest(null, null, List.of("*"))))
+        assertThatThrownBy(() -> service.updateRole(OPERATOR_ID, 4L, new UpdateAdminRoleRequest(null, null, List.of("*"))))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
-        assertThatThrownBy(() -> service.updateRole(4L, new UpdateAdminRoleRequest(null, null, List.of())))
+        assertThatThrownBy(() -> service.updateRole(OPERATOR_ID, 4L, new UpdateAdminRoleRequest(null, null, List.of())))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
         verify(adminRoleRepository, never()).update(anyLong(), anyString(), any(), any());
     }
@@ -316,7 +319,7 @@ class AdminAccountServiceTest {
         when(adminRoleRepository.findById(2L))
                 .thenReturn(Optional.of(role(2L, "AUDITOR", "审核员", List.of("dashboard:view"), true)));
 
-        assertThatThrownBy(() -> service.deleteRole(2L))
+        assertThatThrownBy(() -> service.deleteRole(OPERATOR_ID, 2L))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(21004));
         verify(adminRoleRepository, never()).delete(anyLong());
     }
@@ -327,7 +330,7 @@ class AdminAccountServiceTest {
                 .thenReturn(Optional.of(role(4L, "OPS", "运营", List.of("log:view"), false)));
         when(userRepository.countByRole(4L)).thenReturn(1L);
 
-        assertThatThrownBy(() -> service.deleteRole(4L))
+        assertThatThrownBy(() -> service.deleteRole(OPERATOR_ID, 4L))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(21005));
         verify(adminRoleRepository, never()).delete(anyLong());
     }
@@ -336,7 +339,7 @@ class AdminAccountServiceTest {
     void deleteRole_notFound_throws21002() {
         when(adminRoleRepository.findById(99L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.deleteRole(99L))
+        assertThatThrownBy(() -> service.deleteRole(OPERATOR_ID, 99L))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(21002));
     }
 
@@ -346,7 +349,7 @@ class AdminAccountServiceTest {
                 .thenReturn(Optional.of(role(4L, "OPS", "运营", List.of("log:view"), false)));
         when(userRepository.countByRole(4L)).thenReturn(0L);
 
-        service.deleteRole(4L);
+        service.deleteRole(OPERATOR_ID, 4L);
 
         verify(adminRoleRepository).delete(4L);
     }
@@ -413,7 +416,7 @@ class AdminAccountServiceTest {
                 .thenReturn(20L);
         when(userRepository.findById(20L)).thenReturn(Optional.of(admin(20L, "13800001111", 2L, "ACTIVE")));
 
-        AdminAccountItem item = service.createAdmin(request);
+        AdminAccountItem item = service.createAdmin(OPERATOR_ID, request);
 
         assertThat(item.id()).isEqualTo(20L);
         assertThat(item.phone()).isEqualTo("13800001111");
@@ -428,17 +431,17 @@ class AdminAccountServiceTest {
 
     @Test
     void createAdmin_invalidFields_throw10002() {
-        assertThatThrownBy(() -> service.createAdmin(new CreateAdminRequest("12345", "小王", "Passw0rd!", 2L)))
+        assertThatThrownBy(() -> service.createAdmin(OPERATOR_ID, new CreateAdminRequest("12345", "小王", "Passw0rd!", 2L)))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
-        assertThatThrownBy(() -> service.createAdmin(new CreateAdminRequest(null, "小王", "Passw0rd!", 2L)))
+        assertThatThrownBy(() -> service.createAdmin(OPERATOR_ID, new CreateAdminRequest(null, "小王", "Passw0rd!", 2L)))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
-        assertThatThrownBy(() -> service.createAdmin(new CreateAdminRequest("13800001111", "小王", "short", 2L)))
+        assertThatThrownBy(() -> service.createAdmin(OPERATOR_ID, new CreateAdminRequest("13800001111", "小王", "short", 2L)))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
-        assertThatThrownBy(() -> service.createAdmin(new CreateAdminRequest("13800001111", "小王", "p".repeat(65), 2L)))
+        assertThatThrownBy(() -> service.createAdmin(OPERATOR_ID, new CreateAdminRequest("13800001111", "小王", "p".repeat(65), 2L)))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
-        assertThatThrownBy(() -> service.createAdmin(new CreateAdminRequest("13800001111", "名".repeat(65), "Passw0rd!", 2L)))
+        assertThatThrownBy(() -> service.createAdmin(OPERATOR_ID, new CreateAdminRequest("13800001111", "名".repeat(65), "Passw0rd!", 2L)))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
-        assertThatThrownBy(() -> service.createAdmin(new CreateAdminRequest("13800001111", "小王", "Passw0rd!", null)))
+        assertThatThrownBy(() -> service.createAdmin(OPERATOR_ID, new CreateAdminRequest("13800001111", "小王", "Passw0rd!", null)))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
         verifyNoInteractions(userRepository, adminRoleRepository, passwordHasher);
     }
@@ -447,7 +450,7 @@ class AdminAccountServiceTest {
     void createAdmin_roleMissing_throws21002() {
         when(adminRoleRepository.findById(9L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.createAdmin(new CreateAdminRequest("13800001111", null, "Passw0rd!", 9L)))
+        assertThatThrownBy(() -> service.createAdmin(OPERATOR_ID, new CreateAdminRequest("13800001111", null, "Passw0rd!", 9L)))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(21002));
         verify(userRepository, never()).insert(anyString(), anyString(), any(), any(), anyString(), anyString(), any());
     }
@@ -457,7 +460,7 @@ class AdminAccountServiceTest {
         when(adminRoleRepository.findById(2L)).thenReturn(Optional.of(role(2L, "AUDITOR", "审核员", List.of("log:view"), true)));
         when(userRepository.existsByPhone("13800001111")).thenReturn(true);
 
-        assertThatThrownBy(() -> service.createAdmin(new CreateAdminRequest("13800001111", null, "Passw0rd!", 2L)))
+        assertThatThrownBy(() -> service.createAdmin(OPERATOR_ID, new CreateAdminRequest("13800001111", null, "Passw0rd!", 2L)))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20006));
         verify(userRepository, never()).insert(anyString(), anyString(), any(), any(), anyString(), anyString(), any());
     }
@@ -675,5 +678,128 @@ class AdminAccountServiceTest {
 
         verify(userRepository).updatePasswordHash(2L, "$2a$10$new-hash");
         verifyNoInteractions(adminRoleRepository);
+    }
+
+    // ------------------------------------------------------------------ 管理审计（M8 M8-4）
+
+    @Test
+    void audit_createRole_recordsRoleCreated() {
+        when(adminRoleRepository.findByCode("CUSTOM_ROLE")).thenReturn(Optional.empty());
+        AdminRole created = new AdminRole(5L, "CUSTOM_ROLE", "自定义角色", "描述",
+                List.of("user:manage", "log:view"), false, T0, T0);
+        when(adminRoleRepository.insert("CUSTOM_ROLE", "自定义角色", "描述",
+                List.of("user:manage", "log:view"))).thenReturn(created);
+
+        service.createRole(OPERATOR_ID, new CreateAdminRoleRequest(
+                "CUSTOM_ROLE", "自定义角色", "描述", List.of("user:manage", "log:view")));
+
+        verify(adminAuditService).record(OPERATOR_ID, AdminAuditService.ACTION_ROLE_CREATED, 5L,
+                "code=CUSTOM_ROLE, name=自定义角色");
+    }
+
+    @Test
+    void audit_updateRole_recordsRoleUpdated() {
+        AdminRole existing = new AdminRole(4L, "OPS", "旧名称", "旧描述", List.of("log:view"), false, T0, T0);
+        AdminRole updated = new AdminRole(4L, "OPS", "新名称", "旧描述", List.of("log:view"), false, T0, T0);
+        when(adminRoleRepository.findById(4L)).thenReturn(Optional.of(existing));
+        when(adminRoleRepository.update(4L, "新名称", "旧描述", List.of("log:view"))).thenReturn(Optional.of(updated));
+        when(userRepository.countByRole(4L)).thenReturn(2L);
+
+        service.updateRole(OPERATOR_ID, 4L, new UpdateAdminRoleRequest("新名称", null, null));
+
+        verify(adminAuditService).record(OPERATOR_ID, AdminAuditService.ACTION_ROLE_UPDATED, 4L,
+                "code=OPS, name=新名称");
+    }
+
+    @Test
+    void audit_deleteRole_recordsRoleDeleted() {
+        when(adminRoleRepository.findById(4L))
+                .thenReturn(Optional.of(role(4L, "OPS", "运营", List.of("log:view"), false)));
+        when(userRepository.countByRole(4L)).thenReturn(0L);
+
+        service.deleteRole(OPERATOR_ID, 4L);
+
+        verify(adminAuditService).record(OPERATOR_ID, AdminAuditService.ACTION_ROLE_DELETED, 4L,
+                "code=OPS, name=运营");
+    }
+
+    @Test
+    void audit_createAdmin_recordsAdminCreatedWithPhoneAndRoleCode() {
+        AdminRole role = role(2L, "AUDITOR", "审核员", List.of("dashboard:view"), true);
+        when(adminRoleRepository.findById(2L)).thenReturn(Optional.of(role));
+        when(userRepository.existsByPhone("13800001111")).thenReturn(false);
+        when(passwordHasher.hash("Passw0rd!")).thenReturn("$2a$10$new-hash");
+        when(userRepository.insert("13800001111", "$2a$10$new-hash", "小王", null, "ADMIN", "ACTIVE", 2L))
+                .thenReturn(20L);
+        when(userRepository.findById(20L)).thenReturn(Optional.of(admin(20L, "13800001111", 2L, "ACTIVE")));
+
+        service.createAdmin(OPERATOR_ID, new CreateAdminRequest("13800001111", "小王", "Passw0rd!", 2L));
+
+        verify(adminAuditService).record(OPERATOR_ID, AdminAuditService.ACTION_ADMIN_CREATED, 20L,
+                "phone=13800001111, role=AUDITOR");
+    }
+
+    @Test
+    void audit_updateAdminStatus_recordsStatusTransition() {
+        AdminRole auditor = role(2L, "AUDITOR", "审核员", List.of("dashboard:view"), true);
+        when(userRepository.findById(5L))
+                .thenReturn(Optional.of(admin(5L, "13800000005", 2L, "ACTIVE")))
+                .thenReturn(Optional.of(admin(5L, "13800000005", 2L, "DISABLED")));
+        when(adminRoleRepository.findById(2L)).thenReturn(Optional.of(auditor));
+
+        service.updateAdminStatus(OPERATOR_ID, 5L, "DISABLED");
+
+        verify(adminAuditService).record(OPERATOR_ID, AdminAuditService.ACTION_ADMIN_STATUS, 5L,
+                "status: ACTIVE → DISABLED");
+    }
+
+    @Test
+    void audit_updateAdminStatus_idempotent_doesNotRecord() {
+        AdminRole auditor = role(2L, "AUDITOR", "审核员", List.of("dashboard:view"), true);
+        when(userRepository.findById(5L)).thenReturn(Optional.of(admin(5L, "13800000005", 2L, "ACTIVE")));
+        when(adminRoleRepository.findById(2L)).thenReturn(Optional.of(auditor));
+
+        service.updateAdminStatus(OPERATOR_ID, 5L, "ACTIVE");
+
+        verifyNoInteractions(adminAuditService);
+    }
+
+    @Test
+    void audit_updateAdminRole_recordsOldAndNewRoleCode() {
+        AdminRole auditor = role(2L, "AUDITOR", "审核员", List.of("dashboard:view"), true);
+        AdminRole custom = role(3L, "CUSTOM", "自定义", List.of("log:view"), false);
+        when(userRepository.findById(5L))
+                .thenReturn(Optional.of(admin(5L, "13800000005", 2L, "ACTIVE")))
+                .thenReturn(Optional.of(admin(5L, "13800000005", 3L, "ACTIVE")));
+        when(adminRoleRepository.findById(3L)).thenReturn(Optional.of(custom));
+        when(adminRoleRepository.findById(2L)).thenReturn(Optional.of(auditor));
+
+        service.updateAdminRole(OPERATOR_ID, 5L, new UpdateAdminAccountRoleRequest(3L));
+
+        verify(adminAuditService).record(OPERATOR_ID, AdminAuditService.ACTION_ADMIN_ROLE_CHANGED, 5L,
+                "role: AUDITOR → CUSTOM");
+    }
+
+    @Test
+    void audit_updateAdminRole_sameRole_doesNotRecord() {
+        AdminRole auditor = role(2L, "AUDITOR", "审核员", List.of("dashboard:view"), true);
+        when(userRepository.findById(5L)).thenReturn(Optional.of(admin(5L, "13800000005", 2L, "ACTIVE")));
+        when(adminRoleRepository.findById(2L)).thenReturn(Optional.of(auditor));
+
+        service.updateAdminRole(OPERATOR_ID, 5L, new UpdateAdminAccountRoleRequest(2L));
+
+        verifyNoInteractions(adminAuditService);
+    }
+
+    @Test
+    void audit_resetPassword_recordsAdminPasswordReset() {
+        when(userRepository.findById(5L)).thenReturn(Optional.of(admin(5L, "13800000005", 2L, "ACTIVE")));
+        when(adminRoleRepository.findById(2L))
+                .thenReturn(Optional.of(role(2L, "AUDITOR", "审核员", List.of("dashboard:view"), true)));
+        when(passwordHasher.hash("NewPass123")).thenReturn("$2a$10$new-hash");
+
+        service.resetPassword(OPERATOR_ID, 5L, new ResetAdminPasswordRequest("NewPass123"));
+
+        verify(adminAuditService).record(OPERATOR_ID, AdminAuditService.ACTION_ADMIN_PASSWORD_RESET, 5L, null);
     }
 }

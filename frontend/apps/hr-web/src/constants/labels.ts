@@ -385,3 +385,65 @@ export function memberRoleTag(value?: string | null): TagType {
   }
   return MEMBER_ROLE_TAG[value as CompanyMemberRole] ?? 'info';
 }
+
+/* --------------------------- AI 趋势预测（M8） --------------------------- */
+
+/** 需求趋势等级中文（RISING 上升 / STABLE 平稳 / FALLING 下降） */
+export const FORECAST_TREND_LABEL: Record<string, string> = {
+  RISING: '上升',
+  STABLE: '平稳',
+  FALLING: '下降',
+};
+
+export const FORECAST_TREND_TAG: Record<string, TagType> = {
+  RISING: 'primary',
+  STABLE: 'info',
+  FALLING: 'warning',
+};
+
+/** 招聘难度等级中文（LOW 低 / MEDIUM 中 / HIGH 高） */
+export const FORECAST_DIFFICULTY_LABEL: Record<string, string> = {
+  LOW: '低',
+  MEDIUM: '中',
+  HIGH: '高',
+};
+
+export const FORECAST_DIFFICULTY_TAG: Record<string, TagType> = {
+  LOW: 'success',
+  MEDIUM: 'warning',
+  HIGH: 'danger',
+};
+
+/** 需求趋势等级中文展示（未知值原样返回） */
+export function forecastTrendLabel(value?: string | null): string {
+  if (!value) {
+    return '-';
+  }
+  const key = value.toUpperCase();
+  return FORECAST_TREND_LABEL[key] ?? value;
+}
+
+/** 需求趋势等级标签类型（未知值回退 info） */
+export function forecastTrendTag(value?: string | null): TagType {
+  if (!value) {
+    return 'info';
+  }
+  return FORECAST_TREND_TAG[value.toUpperCase()] ?? 'info';
+}
+
+/** 招聘难度等级中文展示（未知值原样返回） */
+export function forecastDifficultyLabel(value?: string | null): string {
+  if (!value) {
+    return '-';
+  }
+  const key = value.toUpperCase();
+  return FORECAST_DIFFICULTY_LABEL[key] ?? value;
+}
+
+/** 招聘难度等级标签类型（未知值回退 info） */
+export function forecastDifficultyTag(value?: string | null): TagType {
+  if (!value) {
+    return 'info';
+  }
+  return FORECAST_DIFFICULTY_TAG[value.toUpperCase()] ?? 'info';
+}

@@ -3,6 +3,7 @@ package com.zhipinyuntu.analytics.service;
 import com.zhipinyuntu.analytics.client.AiInsightClient;
 import com.zhipinyuntu.analytics.client.CompanyClient;
 import com.zhipinyuntu.analytics.dto.AdminDashboardResponse;
+import com.zhipinyuntu.analytics.dto.ForecastResponse;
 import com.zhipinyuntu.analytics.dto.HrDashboardResponse;
 import com.zhipinyuntu.analytics.dto.InsightResponse;
 import com.zhipinyuntu.analytics.dto.JobStats;
@@ -44,6 +45,8 @@ class AnalyticsServiceTest {
     private static final String AUTH = "Bearer hr-token";
     private static final LocalDate TODAY = LocalDate.of(2026, 12, 21);
     private static final LocalDate FROM = LocalDate.of(2026, 12, 15);
+    /** 预测统计窗口起点：TODAY - 29 天。 */
+    private static final LocalDate FROM_30 = LocalDate.of(2026, 11, 22);
 
     private final Clock fixedClock = Clock.fixed(Instant.parse("2026-12-21T02:00:00Z"), ZoneId.of("Asia/Shanghai"));
 
@@ -371,6 +374,178 @@ class AnalyticsServiceTest {
                 .thenThrow(new BizException(CommonErrorCode.SERVICE_UNAVAILABLE));
 
         assertThatThrownBy(() -> service.adminInsight())
+                .isInstanceOfSatisfying(BizException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo(60003));
+    }
+
+    // ------------------------------------------------------------------
+    // AI 趋势预测（M8 §4.2）
+    // ------------------------------------------------------------------
+
+    private static ForecastResponse forecastResponse() {
+        return new ForecastResponse(
+                "未来 30 天需求稳中有升",
+                new ForecastResponse.Signal("RISING", 72, List.of("近30天投递上升", "职位发布活跃")),
+                new ForecastResponse.Signal("MEDIUM", 55, List.of("面试转化率一般", "平均响应 2.4 天")),
+                new ForecastResponse.TimeToHire(20, 14, 30, "基于历史面试与 Offer 周期"),
+                new ForecastResponse.SupplyGap(1.2, "供需基本平衡"),
+                List.of("高端岗位竞争加剧", "响应时长偏长"),
+                List.of("加快初筛反馈", "优化职位描述"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> captureStats(Object captured) {
+        assertThat(captured).isInstanceOf(Map.class);
+        return (Map<String, Object>) captured;
+    }
+
+    @Test
+    void hrForecast_assemblesDashboardStatsWith30DayTrendAndOfferResponseDays() {
+        when(companyClient.getCompanyId(AUTH)).thenReturn(COMPANY_ID);
+        when(repository.hrJobs(COMPANY_ID)).thenReturn(new AnalyticsRepository.JobStats(3, 2, 0, 1, 0));
+        when(repository.hrApplications(COMPANY_ID)).thenReturn(new AnalyticsRepository.ApplicationAggregate(
+                2, 1, 80.0, Map.of("SUBMITTED", 2L)));
+        when(repository.hrInterviews(COMPANY_ID)).thenReturn(new AnalyticsRepository.InterviewStats(1, 0, 0));
+        when(repository.hrOffers(COMPANY_ID)).thenReturn(new AnalyticsRepository.OfferStats(1, 1, 0, 0, 0));
+        when(repository.hrInvitedApplications(COMPANY_ID)).thenReturn(1L);
+        when(repository.hrApplicationTrend(COMPANY_ID, FROM, TODAY)).thenReturn(List.of());
+        when(repository.hrApplicationTrend(COMPANY_ID, FROM_30, TODAY)).thenReturn(List.of(
+                new AnalyticsRepository.DailyCount("2026-12-20", 3),
+                new AnalyticsRepository.DailyCount("2026-11-22", 1)));
+        when(repository.hrJobTrend(COMPANY_ID, FROM_30, TODAY)).thenReturn(List.of(
+                new AnalyticsRepository.DailyCount("2026-12-21", 2)));
+        when(repository.hrAvgOfferResponseDays(COMPANY_ID)).thenReturn(2.456);
+        ForecastResponse aiResponse = forecastResponse();
+        when(aiInsightClient.forecast(eq("HR"), any())).thenReturn(aiResponse);
+
+        ForecastResponse res = service.hrForecast(AUTH);
+
+        assertThat(res).isSameAs(aiResponse);
+        ArgumentCaptor<Object> statsCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(aiInsightClient).forecast(eq("HR"), statsCaptor.capture());
+        Map<String, Object> stats = captureStats(statsCaptor.getValue());
+
+        assertThat(stats.get("jobs")).isEqualTo(new JobStats(3, 2, 0, 1, 0));
+        assertThat(stats.get("interviews")).isEqualTo(new HrDashboardResponse.InterviewStats(1, 0, 0));
+        assertThat(stats.get("offers")).isEqualTo(new OfferStats(1, 1, 0, 0, 0));
+        assertThat(stats.get("conversion")).isEqualTo(new HrDashboardResponse.Conversion(50.0, 100.0));
+        assertThat((List<?>) stats.get("trend")).hasSize(7);
+        // 近 30 天逐日序列：11-22 ~ 12-21 共 30 天，缺失日补 0
+        List<Map<String, Object>> recentApplications = (List<Map<String, Object>>) stats.get("recentApplications");
+        assertThat(recentApplications).hasSize(30);
+        assertThat(recentApplications.get(0)).containsEntry("date", "2026-11-22").containsEntry("applications", 1L);
+        assertThat(recentApplications.get(29)).containsEntry("date", "2026-12-21").containsEntry("applications", 0L);
+        assertThat(recentApplications.get(28)).containsEntry("date", "2026-12-20").containsEntry("applications", 3L);
+        List<Map<String, Object>> recentJobs = (List<Map<String, Object>>) stats.get("recentJobs");
+        assertThat(recentJobs).hasSize(30);
+        assertThat(recentJobs.get(29)).containsEntry("date", "2026-12-21").containsEntry("jobs", 2L);
+        assertThat(recentJobs.get(0)).containsEntry("date", "2026-11-22").containsEntry("jobs", 0L);
+        // 2.456 保留 1 位小数 → 2.5
+        assertThat(stats.get("avgOfferResponseDays")).isEqualTo(2.5);
+    }
+
+    @Test
+    void hrForecast_noCompany_forwardsZeroStatsWithoutRepositoryInteractions() {
+        when(companyClient.getCompanyId(AUTH)).thenReturn(null);
+        ForecastResponse aiResponse = forecastResponse();
+        when(aiInsightClient.forecast(eq("HR"), any())).thenReturn(aiResponse);
+
+        ForecastResponse res = service.hrForecast(AUTH);
+
+        assertThat(res).isSameAs(aiResponse);
+        ArgumentCaptor<Object> statsCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(aiInsightClient).forecast(eq("HR"), statsCaptor.capture());
+        Map<String, Object> stats = captureStats(statsCaptor.getValue());
+        assertThat(stats.get("jobs")).isEqualTo(new JobStats(0, 0, 0, 0, 0));
+        assertThat((List<?>) stats.get("recentApplications")).hasSize(30);
+        assertThat((List<?>) stats.get("recentJobs")).hasSize(30);
+        assertThat(stats).containsKey("avgOfferResponseDays");
+        assertThat(stats.get("avgOfferResponseDays")).isNull();
+        verifyNoInteractions(repository);
+    }
+
+    @Test
+    void hrForecast_sectionFailuresDegradeInStats() {
+        when(companyClient.getCompanyId(AUTH)).thenReturn(COMPANY_ID);
+        when(repository.hrJobs(COMPANY_ID)).thenThrow(new DataAccessResourceFailureException("jobs down"));
+        when(repository.hrApplications(COMPANY_ID)).thenReturn(AnalyticsRepository.ApplicationAggregate.EMPTY);
+        when(repository.hrInterviews(COMPANY_ID)).thenReturn(AnalyticsRepository.InterviewStats.EMPTY);
+        when(repository.hrOffers(COMPANY_ID)).thenReturn(AnalyticsRepository.OfferStats.EMPTY);
+        when(repository.hrInvitedApplications(COMPANY_ID)).thenReturn(0L);
+        when(repository.hrApplicationTrend(COMPANY_ID, FROM, TODAY)).thenReturn(List.of());
+        when(repository.hrApplicationTrend(COMPANY_ID, FROM_30, TODAY))
+                .thenThrow(new DataAccessResourceFailureException("trend down"));
+        when(repository.hrJobTrend(COMPANY_ID, FROM_30, TODAY)).thenReturn(List.of());
+        when(repository.hrAvgOfferResponseDays(COMPANY_ID))
+                .thenThrow(new DataAccessResourceFailureException("offers down"));
+        when(aiInsightClient.forecast(eq("HR"), any())).thenReturn(forecastResponse());
+
+        service.hrForecast(AUTH);
+
+        ArgumentCaptor<Object> statsCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(aiInsightClient).forecast(eq("HR"), statsCaptor.capture());
+        Map<String, Object> stats = captureStats(statsCaptor.getValue());
+        assertThat(stats.get("jobs")).isEqualTo(new JobStats(0, 0, 0, 0, 0));
+        List<Map<String, Object>> recentApplications = (List<Map<String, Object>>) stats.get("recentApplications");
+        assertThat(recentApplications).hasSize(30);
+        assertThat(recentApplications).allMatch(p -> Long.valueOf(0L).equals(p.get("applications")));
+        assertThat(stats.get("avgOfferResponseDays")).isNull();
+    }
+
+    @Test
+    void hrForecast_aiFailurePropagates60003And50001() {
+        when(companyClient.getCompanyId(AUTH)).thenReturn(null);
+        when(aiInsightClient.forecast(eq("HR"), any()))
+                .thenThrow(new BizException(CommonErrorCode.SERVICE_UNAVAILABLE));
+
+        assertThatThrownBy(() -> service.hrForecast(AUTH))
+                .isInstanceOfSatisfying(BizException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo(60003));
+
+        when(aiInsightClient.forecast(eq("HR"), any()))
+                .thenThrow(new BizException(CommonErrorCode.AI_TIMEOUT));
+        assertThatThrownBy(() -> service.hrForecast(AUTH))
+                .isInstanceOfSatisfying(BizException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo(50001));
+    }
+
+    @Test
+    void adminForecast_forwardsPlatformStatsWithDashboardAnd30DayTrend() {
+        when(repository.userRoleCounts()).thenReturn(Map.of("SEEKER", 5L, "HR", 2L, "ADMIN", 1L));
+        when(repository.hubStatusCounts()).thenReturn(Map.of("DONE", 4L, "FAILED", 1L));
+        when(repository.applicationTrend(FROM, TODAY)).thenReturn(List.of(
+                new AnalyticsRepository.DailyCount("2026-12-21", 2)));
+        when(repository.jobTrend(FROM, TODAY)).thenReturn(List.of());
+        when(repository.applicationTrend(FROM_30, TODAY)).thenReturn(List.of(
+                new AnalyticsRepository.DailyCount("2026-12-21", 2)));
+        when(repository.jobTrend(FROM_30, TODAY)).thenReturn(List.of(
+                new AnalyticsRepository.DailyCount("2026-11-22", 1)));
+        ForecastResponse aiResponse = forecastResponse();
+        when(aiInsightClient.forecast(eq("PLATFORM"), any())).thenReturn(aiResponse);
+
+        ForecastResponse res = service.adminForecast();
+
+        assertThat(res).isSameAs(aiResponse);
+        ArgumentCaptor<Object> statsCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(aiInsightClient).forecast(eq("PLATFORM"), statsCaptor.capture());
+        Map<String, Object> stats = captureStats(statsCaptor.getValue());
+        assertThat(stats.get("users")).isEqualTo(new AdminDashboardResponse.Users(5, 2, 1));
+        assertThat(stats.get("hub")).isEqualTo(new AdminDashboardResponse.Hub(4, 1, 0, 0, 20.0));
+        assertThat((List<?>) stats.get("trend")).hasSize(7);
+        List<Map<String, Object>> recentApplications = (List<Map<String, Object>>) stats.get("recentApplications");
+        assertThat(recentApplications).hasSize(30);
+        assertThat(recentApplications.get(29)).containsEntry("date", "2026-12-21").containsEntry("applications", 2L);
+        List<Map<String, Object>> recentJobs = (List<Map<String, Object>>) stats.get("recentJobs");
+        assertThat(recentJobs).hasSize(30);
+        assertThat(recentJobs.get(0)).containsEntry("date", "2026-11-22").containsEntry("jobs", 1L);
+    }
+
+    @Test
+    void adminForecast_aiFailurePropagates60003() {
+        when(aiInsightClient.forecast(eq("PLATFORM"), any()))
+                .thenThrow(new BizException(CommonErrorCode.SERVICE_UNAVAILABLE));
+
+        assertThatThrownBy(() -> service.adminForecast())
                 .isInstanceOfSatisfying(BizException.class,
                         ex -> assertThat(ex.getCode()).isEqualTo(60003));
     }

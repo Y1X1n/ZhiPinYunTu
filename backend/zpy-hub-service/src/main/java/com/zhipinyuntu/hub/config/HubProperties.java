@@ -19,6 +19,15 @@ public class HubProperties {
     /** 内部接口 Token（X-Internal-Token）。 */
     private String internalToken = "zpy-internal-dev-token";
 
+    /** 全局 AI 调用并发上限（HUB_AI_MAX_CONCURRENCY，默认 3；M8_CONTRACTS §8）。 */
+    private int aiMaxConcurrency = 3;
+
+    /** 批量匹配（MATCH_EVALUATE，低优先级）AI 并发上限（HUB_BATCH_MAX_CONCURRENCY，默认 1）。 */
+    private int batchMaxConcurrency = 1;
+
+    /** 获取 AI 并发配额的最长等待毫秒数（HUB_AI_ACQUIRE_TIMEOUT_MS，默认 120000）。 */
+    private long aiAcquireTimeoutMs = 120_000L;
+
     public String getApplicationServiceUrl() {
         return applicationServiceUrl;
     }
@@ -41,5 +50,29 @@ public class HubProperties {
 
     public void setInternalToken(String internalToken) {
         this.internalToken = internalToken;
+    }
+
+    public int getAiMaxConcurrency() {
+        return aiMaxConcurrency;
+    }
+
+    public void setAiMaxConcurrency(int aiMaxConcurrency) {
+        this.aiMaxConcurrency = aiMaxConcurrency;
+    }
+
+    public int getBatchMaxConcurrency() {
+        return batchMaxConcurrency;
+    }
+
+    public void setBatchMaxConcurrency(int batchMaxConcurrency) {
+        this.batchMaxConcurrency = batchMaxConcurrency;
+    }
+
+    public long getAiAcquireTimeoutMs() {
+        return aiAcquireTimeoutMs;
+    }
+
+    public void setAiAcquireTimeoutMs(long aiAcquireTimeoutMs) {
+        this.aiAcquireTimeoutMs = aiAcquireTimeoutMs;
     }
 }

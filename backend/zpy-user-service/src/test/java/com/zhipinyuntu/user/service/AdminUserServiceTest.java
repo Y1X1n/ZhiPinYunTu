@@ -1,6 +1,7 @@
 package com.zhipinyuntu.user.service;
 
 import com.zhipinyuntu.common.error.BizException;
+import com.zhipinyuntu.common.mq.EventPublisher;
 import com.zhipinyuntu.common.result.PageResult;
 import com.zhipinyuntu.user.domain.User;
 import com.zhipinyuntu.user.dto.AdminUserItem;
@@ -19,11 +20,14 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -46,17 +50,19 @@ class AdminUserServiceTest {
     private UserRepository userRepository;
     @Mock
     private AdminOperationRepository adminOperationRepository;
+    @Mock
+    private EventPublisher eventPublisher;
 
     private AdminUserService service;
 
     @BeforeEach
     void setUp() {
-        service = new AdminUserService(userRepository, adminOperationRepository);
+        service = new AdminUserService(userRepository, adminOperationRepository, eventPublisher);
     }
 
     private static User user(long id, String phone, String nickname, String role, String status) {
         return new User(id, phone, "$2a$10$secret-bcrypt-hash", nickname, null, role, status, null,
-                CREATED_AT, CREATED_AT.plusSeconds(60));
+                null, null, CREATED_AT, CREATED_AT.plusSeconds(60));
     }
 
     // ------------------------------------------------------------------ listUsers
@@ -227,5 +233,68 @@ class AdminUserServiceTest {
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
 
         verifyNoInteractions(userRepository, adminOperationRepository);
+    }
+
+    // ------------------------------------------------------------------ warnUser (M8)
+
+    @Test
+    void warnUser_seeker_writesOperationLogAndPublishesPlatformWarning() {
+        User target = user(USER_ID, "13812345678", "小明", "SEEKER", "ACTIVE");
+        when(userRepository.findById(USER_ID)).thenReturn(Optional.of(target));
+
+        service.warnUser(ADMIN_ID, USER_ID, "  发布虚假招聘信息  ");
+
+        verify(adminOperationRepository).insert(ADMIN_ID, USER_ID,
+                AdminOperationRepository.ACTION_USER_WARNED, "发布虚假招聘信息");
+        verify(eventPublisher).notifyUser(USER_ID, "PLATFORM_WARNING", "平台违规警告",
+                "您的账号因违规收到平台警告：发布虚假招聘信息。请遵守平台规则，多次违规将面临账号禁用等处置。");
+    }
+
+    @Test
+    void warnUser_adminTarget_throws20003WithMessageAndDoesNotWriteLogOrNotify() {
+        User admin = user(ADMIN_ID, "13800000000", "平台管理员", "ADMIN", "ACTIVE");
+        when(userRepository.findById(ADMIN_ID)).thenReturn(Optional.of(admin));
+
+        assertThatThrownBy(() -> service.warnUser(ADMIN_ID, ADMIN_ID, "违规"))
+                .isInstanceOfSatisfying(BizException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(20003);
+                    assertThat(ex.getMessage()).isEqualTo("不可操作管理员账号");
+                });
+
+        verifyNoInteractions(adminOperationRepository, eventPublisher);
+    }
+
+    @Test
+    void warnUser_notFound_throws21001() {
+        when(userRepository.findById(99999L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.warnUser(ADMIN_ID, 99999L, "违规"))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(21001));
+
+        verifyNoInteractions(adminOperationRepository, eventPublisher);
+    }
+
+    @Test
+    void warnUser_invalidReason_throws10002WithoutQuerying() {
+        for (String reason : new String[]{null, "", "   ", "原".repeat(201)}) {
+            assertThatThrownBy(() -> service.warnUser(ADMIN_ID, USER_ID, reason))
+                    .as("reason %s", reason)
+                    .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
+        }
+        verifyNoInteractions(userRepository, adminOperationRepository, eventPublisher);
+    }
+
+    @Test
+    void warnUser_notificationFailure_stillSucceedsAndLogsOperation() {
+        User target = user(USER_ID, "13812345678", "小明", "HR", "ACTIVE");
+        when(userRepository.findById(USER_ID)).thenReturn(Optional.of(target));
+        doThrow(new IllegalStateException("kafka down"))
+                .when(eventPublisher).notifyUser(anyLong(), eq("PLATFORM_WARNING"), anyString(), anyString());
+
+        assertThatCode(() -> service.warnUser(ADMIN_ID, USER_ID, "违规内容"))
+                .doesNotThrowAnyException();
+
+        verify(adminOperationRepository).insert(ADMIN_ID, USER_ID,
+                AdminOperationRepository.ACTION_USER_WARNED, "违规内容");
     }
 }

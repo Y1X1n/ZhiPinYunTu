@@ -68,9 +68,11 @@ public class SystemConfigService {
     private static final Map<String, String> DICT_TYPES = AdminPermissionCatalog.DICT_TYPES;
 
     private final SystemConfigRepository repository;
+    private final AdminAuditService adminAuditService;
 
-    public SystemConfigService(SystemConfigRepository repository) {
+    public SystemConfigService(SystemConfigRepository repository, AdminAuditService adminAuditService) {
         this.repository = repository;
+        this.adminAuditService = adminAuditService;
     }
 
     // ------------------------------------------------------------------ 数据字典
@@ -100,7 +102,7 @@ public class SystemConfigService {
      * sortOrder 缺省取当前类型最大值 + 1；enabled=true。
      */
     @Transactional
-    public DictItemResponse createDictItem(CreateDictItemRequest request) {
+    public DictItemResponse createDictItem(long operatorUid, CreateDictItemRequest request) {
         String type = normalizeDictTypeOrNull(request.type());
         if (type == null) {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "字典类型不能为空");
@@ -118,6 +120,8 @@ public class SystemConfigService {
         } catch (DuplicateKeyException ex) {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "该字典项已存在");
         }
+        adminAuditService.record(operatorUid, AdminAuditService.ACTION_DICT_CREATED, created.id(),
+                created.dictType() + ": " + created.label());
         return toDictItemResponse(created);
     }
 
@@ -125,7 +129,7 @@ public class SystemConfigService {
      * 修改字典项（部分更新）：不存在 21007；label 重复（排除自身）10002。
      */
     @Transactional
-    public DictItemResponse updateDictItem(long id, UpdateDictItemRequest request) {
+    public DictItemResponse updateDictItem(long operatorUid, long id, UpdateDictItemRequest request) {
         DictItem existing = repository.findDictItemById(id)
                 .orElseThrow(() -> new BizException(UserErrorCode.CONFIG_NOT_FOUND));
         String label = existing.label();
@@ -145,6 +149,8 @@ public class SystemConfigService {
         } catch (DuplicateKeyException ex) {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "该字典项已存在");
         }
+        adminAuditService.record(operatorUid, AdminAuditService.ACTION_DICT_UPDATED, id,
+                updated.dictType() + ": " + updated.label());
         return toDictItemResponse(updated);
     }
 
@@ -152,10 +158,12 @@ public class SystemConfigService {
      * 删除字典项：不存在 21007。
      */
     @Transactional
-    public void deleteDictItem(long id) {
-        repository.findDictItemById(id)
+    public void deleteDictItem(long operatorUid, long id) {
+        DictItem existing = repository.findDictItemById(id)
                 .orElseThrow(() -> new BizException(UserErrorCode.CONFIG_NOT_FOUND));
         repository.deleteDictItem(id);
+        adminAuditService.record(operatorUid, AdminAuditService.ACTION_DICT_DELETED, id,
+                existing.dictType() + ": " + existing.label());
     }
 
     /**
@@ -231,6 +239,8 @@ public class SystemConfigService {
         validateTimeRange(startAt, endAt);
         Announcement created = repository.insertAnnouncement(title, content, type, linkUrl, enabled, sortOrder,
                 startAt, endAt, adminUid);
+        adminAuditService.record(adminUid, AdminAuditService.ACTION_ANNOUNCEMENT_CREATED, created.id(),
+                created.title());
         return AnnouncementItem.from(created);
     }
 
@@ -239,7 +249,7 @@ public class SystemConfigService {
      * enabled / sortOrder 缺省沿用原值；不存在 21007；校验同新建。
      */
     @Transactional
-    public AnnouncementItem updateAnnouncement(long id, AnnouncementRequest request) {
+    public AnnouncementItem updateAnnouncement(long adminUid, long id, AnnouncementRequest request) {
         Announcement existing = repository.findAnnouncementById(id)
                 .orElseThrow(() -> new BizException(UserErrorCode.CONFIG_NOT_FOUND));
         String title = requireAnnouncementTitle(request.title());
@@ -254,6 +264,7 @@ public class SystemConfigService {
         Announcement updated = repository.updateAnnouncement(id, title, content, type, linkUrl, enabled, sortOrder,
                         startAt, endAt)
                 .orElseThrow(() -> new BizException(UserErrorCode.CONFIG_NOT_FOUND));
+        adminAuditService.record(adminUid, AdminAuditService.ACTION_ANNOUNCEMENT_UPDATED, id, updated.title());
         return AnnouncementItem.from(updated);
     }
 
@@ -261,10 +272,11 @@ public class SystemConfigService {
      * 删除公告：不存在 21007。
      */
     @Transactional
-    public void deleteAnnouncement(long id) {
-        repository.findAnnouncementById(id)
+    public void deleteAnnouncement(long adminUid, long id) {
+        Announcement existing = repository.findAnnouncementById(id)
                 .orElseThrow(() -> new BizException(UserErrorCode.CONFIG_NOT_FOUND));
         repository.deleteAnnouncement(id);
+        adminAuditService.record(adminUid, AdminAuditService.ACTION_ANNOUNCEMENT_DELETED, id, existing.title());
     }
 
     /**
@@ -299,7 +311,7 @@ public class SystemConfigService {
      * 更新风控规则配置（PUT /api/user/admin/system/risk-config）：两字段均必填（10002）。
      */
     @Transactional
-    public RiskConfigResponse updateRiskConfig(UpdateRiskConfigRequest request) {
+    public RiskConfigResponse updateRiskConfig(long operatorUid, UpdateRiskConfigRequest request) {
         if (request.sensitiveEnabled() == null || request.blockOnHigh() == null) {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "sensitiveEnabled 与 blockOnHigh 均为必填");
         }
@@ -307,6 +319,8 @@ public class SystemConfigService {
                 Boolean.toString(request.sensitiveEnabled()));
         repository.upsertRiskConfig(RiskConfigEntry.KEY_BLOCK_ON_HIGH,
                 Boolean.toString(request.blockOnHigh()));
+        adminAuditService.record(operatorUid, AdminAuditService.ACTION_RISK_CONFIG_UPDATED, null,
+                "sensitiveEnabled=" + request.sensitiveEnabled() + ", blockOnHigh=" + request.blockOnHigh());
         return getRiskConfig();
     }
 
@@ -341,7 +355,7 @@ public class SystemConfigService {
      * word 重复（大小写不敏感）→ 10002「敏感词已存在」。
      */
     @Transactional
-    public SensitiveWordItem createSensitiveWord(CreateSensitiveWordRequest request) {
+    public SensitiveWordItem createSensitiveWord(long operatorUid, CreateSensitiveWordRequest request) {
         String word = requireWord(request.word());
         String category = normalizeCategory(request.category(), true);
         String level = normalizeLevel(request.level(), true);
@@ -354,6 +368,8 @@ public class SystemConfigService {
         } catch (DuplicateKeyException ex) {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "敏感词已存在");
         }
+        adminAuditService.record(operatorUid, AdminAuditService.ACTION_SENSITIVE_WORD_CREATED, created.id(),
+                created.word());
         return SensitiveWordItem.from(created);
     }
 
@@ -361,7 +377,7 @@ public class SystemConfigService {
      * 修改敏感词（部分更新）：不存在 21007；改名重复（排除自身、大小写不敏感）→ 10002「敏感词已存在」。
      */
     @Transactional
-    public SensitiveWordItem updateSensitiveWord(long id, UpdateSensitiveWordRequest request) {
+    public SensitiveWordItem updateSensitiveWord(long operatorUid, long id, UpdateSensitiveWordRequest request) {
         SensitiveWord existing = repository.findSensitiveWordById(id)
                 .orElseThrow(() -> new BizException(UserErrorCode.CONFIG_NOT_FOUND));
         String word = existing.word();
@@ -388,6 +404,7 @@ public class SystemConfigService {
         } catch (DuplicateKeyException ex) {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "敏感词已存在");
         }
+        adminAuditService.record(operatorUid, AdminAuditService.ACTION_SENSITIVE_WORD_UPDATED, id, updated.word());
         return SensitiveWordItem.from(updated);
     }
 
@@ -395,10 +412,11 @@ public class SystemConfigService {
      * 删除敏感词：不存在 21007。
      */
     @Transactional
-    public void deleteSensitiveWord(long id) {
-        repository.findSensitiveWordById(id)
+    public void deleteSensitiveWord(long operatorUid, long id) {
+        SensitiveWord existing = repository.findSensitiveWordById(id)
                 .orElseThrow(() -> new BizException(UserErrorCode.CONFIG_NOT_FOUND));
         repository.deleteSensitiveWord(id);
+        adminAuditService.record(operatorUid, AdminAuditService.ACTION_SENSITIVE_WORD_DELETED, id, existing.word());
     }
 
     /**
@@ -406,7 +424,8 @@ public class SystemConfigService {
      * 请求内去重 + 跳过库中已存在（大小写不敏感）；返回 {@code {created, skipped}}。
      */
     @Transactional
-    public BatchSensitiveWordsResponse batchCreateSensitiveWords(BatchSensitiveWordsRequest request) {
+    public BatchSensitiveWordsResponse batchCreateSensitiveWords(long operatorUid,
+                                                                 BatchSensitiveWordsRequest request) {
         List<String> rawWords = request.words();
         if (rawWords == null || rawWords.size() < BATCH_MIN || rawWords.size() > BATCH_MAX) {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "敏感词列表需为 1-200 项");
@@ -449,6 +468,8 @@ public class SystemConfigService {
                 skipped++;
             }
         }
+        adminAuditService.record(operatorUid, AdminAuditService.ACTION_SENSITIVE_WORDS_BATCH, null,
+                "created=" + created + ", skipped=" + skipped);
         return new BatchSensitiveWordsResponse(created, skipped);
     }
 

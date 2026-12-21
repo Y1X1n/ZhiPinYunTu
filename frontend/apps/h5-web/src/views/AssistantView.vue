@@ -2,8 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { showToast } from 'vant';
-import { chatWithAssistant } from '../api';
-import type { QaChatMessage, QaRole } from '../api';
+import { chatWithAssistant, streamQaChat } from '../api';
+import type { QaChatMessage, QaChatRequest, QaRole } from '../api';
 import {
   QA_DEFAULT_SUGGESTIONS,
   QA_ERROR_REPLY,
@@ -16,15 +16,19 @@ import {
 import { goBackOr } from '../utils/navigation';
 
 /**
- * 求职助手（`/h5/assistant`，M3_CONTRACTS §5 AI-QA-01/02、§6.1）：
+ * 求职助手（`/h5/assistant`，M3_CONTRACTS §5 AI-QA-01/02、M8_CONTRACTS §10.1 / §12.3）：
  * - 顶部 van-nav-bar：标题「求职助手」+ 右侧「清空」（清空消息、重置欢迎语与快捷问题、清 localStorage）；
  * - 消息气泡：user 右侧主色 / assistant 左侧白底；无历史时展示欢迎语，快捷问题 chips 显示在最新回复下方，
- *   接口返回 `suggestions` 时替换 chips；
- * - 发送：把 user 消息追加到列表 → POST /api/ai/qa/chat {messages: 最近 20 条历史（含本条）,
- *   context: {page:'assistant'}} → 追加 `reply` 为 assistant 消息；发送中展示「正在思考…」占位气泡；
- *   失败追加 assistant 错误提示「网络开小差了，请稍后重试」并保留输入可重试（不丢用户消息）；
+ *   非流式接口返回 `suggestions` 时替换 chips（流式无 suggestions，成功后清空隐藏）；
+ * - 发送（流式）：追加 user 消息 → 追加空 assistant 气泡显示「正在回答…」→
+ *   POST /api/ai/qa/chat/stream（SSE，messages 最近 20 条历史含本条、context:{page:'assistant'}）→
+ *   收到 delta 实时追加内容；流式成功清空 suggestions 并持久化；
+ *   流式失败且尚未收到任何 delta → 自动回退非流式 chatWithAssistant（同一气泡填充结果 + suggestions）；
+ *   已有部分内容后失败 → 保留已得内容并 toast「回答中断，请重试」；
+ *   两者均失败 → 气泡改为错误提示「网络开小差了，请稍后重试」并保留输入可重试（不丢用户消息）；
+ * - 发送期间禁用输入 / 按钮；清空会话或卸载页面时 abort 在途流式请求；
  * - 持久化：消息列表（仅 role/content，最多最近 40 条）存 localStorage `zpy_qa_messages_v1`，
- *   进入页面恢复历史；错误提示气泡不持久化、不作为历史发送给接口。
+ *   进入页面恢复历史；错误提示气泡与回答中的占位气泡不持久化、不作为历史发送给接口。
  */
 interface AssistantMessage {
   id: number;
@@ -32,6 +36,8 @@ interface AssistantMessage {
   content: string;
   /** 本地错误提示气泡：不持久化、不作为历史发送给接口 */
   error?: boolean;
+  /** 流式回答中的占位气泡（等待首个 delta）：不持久化、不作为历史发送给接口 */
+  pending?: boolean;
 }
 
 const router = useRouter();
@@ -46,8 +52,22 @@ let nextId = 1;
 /** 会话序号：清空会话后丢弃仍在途请求的响应 */
 let sessionSeq = 0;
 let disposed = false;
+/** 在途流式请求的取消控制器（清空会话 / 卸载页面时 abort） */
+let activeController: AbortController | null = null;
 
 const canSend = computed(() => !sending.value && draft.value.trim().length > 0);
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'AbortError';
+}
+
+function cancelActiveStream(): void {
+  if (activeController) {
+    const controller = activeController;
+    activeController = null;
+    controller.abort();
+  }
+}
 
 function newMessage(role: QaRole, content: string, error = false): AssistantMessage {
   const message: AssistantMessage = { id: nextId++, role, content };
@@ -111,7 +131,7 @@ function loadStoredMessages(): QaChatMessage[] {
   }
 }
 
-/** 仅保存 role/content 数组（排除本地错误提示气泡），最多最近 40 条 */
+/** 仅保存 role/content 数组（排除本地错误提示气泡与回答中占位气泡），最多最近 40 条 */
 function persistMessages(): void {
   const storage = getStorage();
   if (!storage) {
@@ -119,7 +139,7 @@ function persistMessages(): void {
   }
   try {
     const payload: QaChatMessage[] = messages.value
-      .filter((message) => !message.error)
+      .filter((message) => !message.error && !message.pending && message.content.trim().length > 0)
       .map((message) => ({ role: message.role, content: message.content }))
       .slice(-QA_MAX_STORED_MESSAGES);
     storage.setItem(QA_STORAGE_KEY, JSON.stringify(payload));
@@ -156,7 +176,7 @@ async function scrollToBottom(): Promise<void> {
  */
 function buildRequestMessages(): QaChatMessage[] {
   const history: QaChatMessage[] = messages.value
-    .filter((message) => !message.error)
+    .filter((message) => !message.error && !message.pending && message.content.trim().length > 0)
     .map((message) => ({ role: message.role, content: message.content }))
     .slice(-QA_MAX_REQUEST_MESSAGES);
   while (history.length > 1 && history[0]?.role !== 'user') {
@@ -188,31 +208,116 @@ async function sendQuestion(rawText: string): Promise<void> {
   messages.value.push(newMessage('user', content));
   persistMessages();
   void scrollToBottom();
-  try {
-    const result = await chatWithAssistant({
-      messages: buildRequestMessages(),
-      context: { page: 'assistant' },
-    });
-    if (disposed || seq !== sessionSeq) {
+
+  // 请求体在追加占位气泡之前组装：历史只包含本条 user 消息及之前消息
+  const payload: QaChatRequest = {
+    messages: buildRequestMessages(),
+    context: { page: 'assistant' },
+  };
+
+  // 追加空 assistant 气泡显示「正在回答…」，收到首个 delta 后实时更新内容
+  const assistant = newMessage('assistant', '');
+  assistant.pending = true;
+  messages.value.push(assistant);
+  const assistantId = assistant.id;
+  void scrollToBottom();
+
+  const controller = new AbortController();
+  activeController = controller;
+  let streamed = '';
+
+  const isStale = (): boolean => disposed || seq !== sessionSeq || controller.signal.aborted;
+
+  const updateAssistant = (patch: { content?: string; pending?: boolean; error?: boolean }): void => {
+    const target = messages.value.find((message) => message.id === assistantId);
+    if (!target) {
+      return;
+    }
+    if (patch.content !== undefined) {
+      target.content = patch.content;
+    }
+    if (patch.pending !== undefined) {
+      target.pending = patch.pending;
+    }
+    if (patch.error !== undefined) {
+      target.error = patch.error;
+    }
+  };
+
+  /** 非流式回退（真实调用既有 chatWithAssistant）；失败时抛出由外层处理 */
+  const fallbackToNonStream = async (): Promise<void> => {
+    const result = await chatWithAssistant(payload);
+    if (isStale()) {
       return;
     }
     const reply = typeof result?.reply === 'string' ? result.reply.trim() : '';
     if (!reply) {
       throw new Error('empty reply');
     }
-    messages.value.push(newMessage('assistant', reply));
+    updateAssistant({ content: reply, pending: false, error: false });
     applySuggestions(result.suggestions);
     persistMessages();
-  } catch {
-    if (disposed || seq !== sessionSeq) {
-      return;
+  };
+
+  try {
+    let streamFailed = false;
+    try {
+      const result = await streamQaChat(payload, {
+        signal: controller.signal,
+        onDelta: (delta) => {
+          if (isStale()) {
+            return;
+          }
+          streamed += delta;
+          updateAssistant({ content: streamed, pending: false, error: false });
+          void scrollToBottom();
+        },
+      });
+      if (isStale()) {
+        return;
+      }
+      const reply = (typeof result?.reply === 'string' ? result.reply : streamed).trim();
+      if (!reply) {
+        throw new Error('empty reply');
+      }
+      streamed = reply;
+      updateAssistant({ content: reply, pending: false, error: false });
+      // 流式响应不含 suggestions：成功后清空并隐藏快捷问题区域
+      suggestions.value = [];
+      persistMessages();
+    } catch (streamErr) {
+      if (isStale() || isAbortError(streamErr)) {
+        return;
+      }
+      if (streamed.trim().length > 0) {
+        // 已收到部分内容后中断：保留已得内容并提示重试
+        updateAssistant({ content: streamed, pending: false, error: false });
+        persistMessages();
+        showToast('回答中断，请重试');
+        return;
+      }
+      // 尚未收到任何 delta：回退非流式接口
+      streamFailed = true;
     }
-    // 错误提示气泡仅本地展示；用户消息保留在列表中，输入框内容保留以便重试
-    messages.value.push(newMessage('assistant', QA_ERROR_REPLY, true));
-    if (!draft.value.trim()) {
-      draft.value = content;
+
+    if (streamFailed) {
+      try {
+        await fallbackToNonStream();
+      } catch (fallbackErr) {
+        if (isStale() || isAbortError(fallbackErr)) {
+          return;
+        }
+        // 流式与非流式均失败：占位气泡替换为错误提示（仅本地展示），输入框保留内容以便重试
+        updateAssistant({ content: QA_ERROR_REPLY, pending: false, error: true });
+        if (!draft.value.trim()) {
+          draft.value = content;
+        }
+      }
     }
   } finally {
+    if (activeController === controller) {
+      activeController = null;
+    }
     if (!disposed && seq === sessionSeq) {
       sending.value = false;
       void scrollToBottom();
@@ -240,6 +345,7 @@ function onSuggestionClick(text: string): void {
 }
 
 function onClear(): void {
+  cancelActiveStream();
   sessionSeq += 1;
   sending.value = false;
   messages.value = [createWelcome()];
@@ -266,6 +372,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   disposed = true;
+  cancelActiveStream();
 });
 </script>
 
@@ -288,13 +395,15 @@ onBeforeUnmount(() => {
           class="qa-row"
           :class="message.role === 'user' ? 'qa-row-user' : 'qa-row-assistant'"
         >
-          <div class="qa-bubble" :class="{ 'qa-bubble-error': message.error }">
-            {{ message.content }}
+          <div
+            class="qa-bubble"
+            :class="{
+              'qa-bubble-error': message.error,
+              'qa-bubble-thinking': message.pending && !message.content,
+            }"
+          >
+            {{ message.pending && !message.content ? '正在回答…' : message.content }}
           </div>
-        </div>
-
-        <div v-if="sending" class="qa-row qa-row-assistant">
-          <div class="qa-bubble qa-bubble-thinking">正在思考…</div>
         </div>
 
         <div v-if="!sending && suggestions.length > 0" class="qa-suggestions">
@@ -319,6 +428,7 @@ onBeforeUnmount(() => {
         placeholder="输入你的问题…"
         :maxlength="QA_MAX_MESSAGE_LENGTH"
         :border="false"
+        :disabled="sending"
         clearable
         @keyup.enter="onSend"
       />

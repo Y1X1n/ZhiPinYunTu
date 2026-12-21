@@ -2,10 +2,12 @@ package com.zhipinyuntu.analytics.controller;
 
 import com.zhipinyuntu.analytics.dto.AdminDashboardResponse;
 import com.zhipinyuntu.analytics.dto.AuditLogItem;
+import com.zhipinyuntu.analytics.dto.ForecastResponse;
 import com.zhipinyuntu.analytics.dto.HrDashboardResponse;
 import com.zhipinyuntu.analytics.dto.InsightResponse;
 import com.zhipinyuntu.analytics.dto.JobStats;
 import com.zhipinyuntu.analytics.dto.OfferStats;
+import com.zhipinyuntu.analytics.service.AnalyticsExportService;
 import com.zhipinyuntu.analytics.service.AnalyticsService;
 import com.zhipinyuntu.analytics.service.AuditLogService;
 import com.zhipinyuntu.common.auth.AuthUser;
@@ -19,7 +21,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 
+import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -42,12 +48,14 @@ class AnalyticsControllerTest {
     private AnalyticsService analyticsService;
     @Mock
     private AuditLogService auditLogService;
+    @Mock
+    private AnalyticsExportService exportService;
 
     private AnalyticsController controller;
 
     @BeforeEach
     void setUp() {
-        controller = new AnalyticsController(analyticsService, auditLogService);
+        controller = new AnalyticsController(analyticsService, auditLogService, exportService);
     }
 
     @AfterEach
@@ -285,5 +293,161 @@ class AnalyticsControllerTest {
 
         assertThat(result.code()).isZero();
         assertThat(result.data()).isSameAs(expected);
+    }
+
+    // ------------------------------------------------------------------ 趋势预测（M8 §4.2）
+
+    private static ForecastResponse forecast() {
+        return new ForecastResponse(
+                "未来 30 天需求稳中有升",
+                new ForecastResponse.Signal("RISING", 72, List.of("r1", "r2")),
+                new ForecastResponse.Signal("MEDIUM", 55, List.of("r1", "r2")),
+                new ForecastResponse.TimeToHire(20, 14, 30, "basis"),
+                new ForecastResponse.SupplyGap(1.2, "conclusion"),
+                List.of("risk1", "risk2"),
+                List.of("action1", "action2"));
+    }
+
+    @Test
+    void hrForecast_hrRole_returnsForecast() {
+        UserContext.set(new AuthUser(3, "HR"));
+        ForecastResponse expected = forecast();
+        when(analyticsService.hrForecast(AUTH)).thenReturn(expected);
+
+        Result<ForecastResponse> result = controller.hrForecast(AUTH);
+
+        assertThat(result.code()).isZero();
+        assertThat(result.data()).isSameAs(expected);
+    }
+
+    @Test
+    void hrForecast_nonHrRole_forbidden20003() {
+        UserContext.set(new AuthUser(1, "ADMIN"));
+        assertBizCode(() -> controller.hrForecast(AUTH), 20003);
+
+        UserContext.set(new AuthUser(2, "SEEKER"));
+        assertBizCode(() -> controller.hrForecast(AUTH), 20003);
+        verifyNoInteractions(analyticsService);
+    }
+
+    @Test
+    void hrForecast_withoutLogin_throws20001() {
+        assertBizCode(() -> controller.hrForecast(AUTH), 20001);
+        verifyNoInteractions(analyticsService);
+    }
+
+    @Test
+    void adminForecast_adminWithAnalyticsView_allowed() {
+        UserContext.set(new AuthUser(1, "ADMIN", List.of("analytics:view")));
+        ForecastResponse expected = forecast();
+        when(analyticsService.adminForecast()).thenReturn(expected);
+
+        Result<ForecastResponse> result = controller.adminForecast();
+
+        assertThat(result.code()).isZero();
+        assertThat(result.data()).isSameAs(expected);
+    }
+
+    @Test
+    void adminForecast_withoutAnalyticsViewOrNonAdmin_forbidden20003() {
+        UserContext.set(new AuthUser(1, "ADMIN", List.of("log:view", "dashboard:view")));
+        assertThatThrownBy(controller::adminForecast).isInstanceOfSatisfying(BizException.class, ex -> {
+            assertThat(ex.getCode()).isEqualTo(20003);
+            assertThat(ex.getMessage()).isEqualTo("无权限访问该功能");
+        });
+
+        UserContext.set(new AuthUser(3, "HR"));
+        assertBizCode(controller::adminForecast, 20003);
+        verifyNoInteractions(analyticsService);
+    }
+
+    @Test
+    void adminForecast_withoutLogin_throws20001() {
+        assertBizCode(controller::adminForecast, 20001);
+        verifyNoInteractions(analyticsService);
+    }
+
+    // ------------------------------------------------------------------ 报表导出（M8 §4.3）
+
+    @Test
+    void export_overview_withAnalyticsView_returnsCsvAttachment() {
+        UserContext.set(new AuthUser(1, "ADMIN", List.of("analytics:view")));
+        byte[] csv = "\uFEFF指标,数值\nusers.seekers,5\n".getBytes(StandardCharsets.UTF_8);
+        when(exportService.exportOverview())
+                .thenReturn(new AnalyticsExportService.CsvFile("zpy-overview-20261221-101500.csv", csv));
+
+        ResponseEntity<byte[]> response = controller.export("overview", null);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getHeaders().getContentType().toString()).isEqualTo("text/csv;charset=utf-8");
+        assertThat(response.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION))
+                .isEqualTo("attachment; filename=\"zpy-overview-20261221-101500.csv\"");
+        assertThat(response.getBody()).isEqualTo(csv);
+        assertThat(response.getBody()[0]).isEqualTo((byte) 0xEF);
+        assertThat(response.getBody()[1]).isEqualTo((byte) 0xBB);
+        assertThat(response.getBody()[2]).isEqualTo((byte) 0xBF);
+    }
+
+    @Test
+    void export_overview_withoutAnalyticsView_forbidden20003() {
+        UserContext.set(new AuthUser(1, "ADMIN", List.of("log:view")));
+
+        assertThatThrownBy(() -> controller.export("overview", null))
+                .isInstanceOfSatisfying(BizException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(20003);
+                    assertThat(ex.getMessage()).isEqualTo("无权限访问该功能");
+                });
+        verifyNoInteractions(exportService);
+    }
+
+    @Test
+    void export_auditLogs_withLogView_passesLogTypeAndReturnsCsvAttachment() {
+        UserContext.set(new AuthUser(1, "ADMIN", List.of("log:view")));
+        byte[] csv = "\uFEFF时间,类型\n".getBytes(StandardCharsets.UTF_8);
+        when(exportService.exportAuditLogs("USER_WARN"))
+                .thenReturn(new AnalyticsExportService.CsvFile("zpy-audit-logs-20261221-101500.csv", csv));
+
+        ResponseEntity<byte[]> response = controller.export(" audit-logs ", "USER_WARN");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getHeaders().getContentType().toString()).isEqualTo("text/csv;charset=utf-8");
+        assertThat(response.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION))
+                .isEqualTo("attachment; filename=\"zpy-audit-logs-20261221-101500.csv\"");
+        assertThat(response.getBody()).isEqualTo(csv);
+    }
+
+    @Test
+    void export_auditLogs_withoutLogView_forbidden20003() {
+        UserContext.set(new AuthUser(1, "ADMIN", List.of("analytics:view")));
+
+        assertThatThrownBy(() -> controller.export("audit-logs", null))
+                .isInstanceOfSatisfying(BizException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(20003);
+                    assertThat(ex.getMessage()).isEqualTo("无权限访问该功能");
+                });
+        verifyNoInteractions(exportService);
+    }
+
+    @Test
+    void export_invalidOrMissingType_throws10002() {
+        UserContext.set(new AuthUser(1, "ADMIN", List.of("analytics:view", "log:view")));
+
+        assertBizCode(() -> controller.export("pdf", null), 10002);
+        assertBizCode(() -> controller.export(null, null), 10002);
+        assertBizCode(() -> controller.export("  ", "USER_WARN"), 10002);
+        verifyNoInteractions(exportService);
+    }
+
+    @Test
+    void export_nonAdmin_orWithoutLogin_forbidden() {
+        UserContext.set(new AuthUser(3, "HR"));
+        assertBizCode(() -> controller.export("overview", null), 20003);
+
+        UserContext.set(new AuthUser(2, "SEEKER"));
+        assertBizCode(() -> controller.export("audit-logs", null), 20003);
+
+        UserContext.clear();
+        assertBizCode(() -> controller.export("overview", null), 20001);
+        verifyNoInteractions(exportService);
     }
 }

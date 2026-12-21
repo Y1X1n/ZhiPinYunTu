@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { ApiError, getAuditLogs, getHubTasks } from '../api';
+import { ApiError, exportAdminAuditLogs, getAuditLogs, getHubTasks } from '../api';
 import type { AuditLogItem, HubTaskItem } from '../api';
 import ZpyEmpty from '../components/ZpyEmpty.vue';
 import {
@@ -16,10 +16,13 @@ import {
 import { displayText, formatDateTime } from '../utils/format';
 
 /**
- * 操作日志 + 中枢任务观测（PRD 8.3 / ADM-SYS-03 / HUB-05，M4_CONTRACTS §3.2、§3.3、§5.3）：
- * - Tab「操作日志」：类型筛选（全部 / 企业审核 / 职位审核 / 举报处置 / 用户管理）+ 刷新
+ * 操作日志 + 中枢任务观测
+ * （PRD 8.3 / ADM-SYS-03 / HUB-05，M4_CONTRACTS §3.2、§3.3、§5.3；M8_CONTRACTS §4.1、§12.1）：
+ * - Tab「操作日志」：类型筛选（全部 / 企业审核 / 职位审核 / 举报处置 / 用户管理 / 用户警告 / 管理操作，
+ *   选项与标签随 utils/dict 的 LOG_TYPE 自动更新）+ 刷新 + 导出明细；
  *   → GET /api/analytics/admin/audit-logs?type=&page=&pageSize=10；
- *   表格：时间、类型标签、操作人（actorId）、对象（targetType 中文 + targetId）、摘要、详情；
+ *   → GET /api/analytics/admin/export?type=audit-logs&logType=（带 token fetch blob → 下载 zpy-audit-logs-<时间>.csv）；
+ *   表格：时间、类型标签、操作人（actorId）、对象（targetType 中文 + targetId，含 SYSTEM 系统配置）、摘要、详情；
  * - Tab「中枢任务」：状态 / 任务类型 / 业务 ID 关键词 + 查询 / 重置 / 刷新
  *   → GET /api/hub/admin/tasks?status=&taskType=&keyword=&page=&pageSize=10；
  *   表格：ID、类型标签、业务 ID、状态标签、重试次数、错误信息、traceId、创建时间、更新时间；
@@ -110,6 +113,26 @@ function onAuditRefresh(): void {
 
 function onAuditPageChange(): void {
   void loadAuditLogs();
+}
+
+/* ------------------------------ 导出明细（M8 §12.1） ------------------------------ */
+
+const auditExporting = ref(false);
+
+/** 按当前 logType 导出操作日志明细（CSV blob 下载；失败 toast 后端 message） */
+async function onExportAuditLogs(): Promise<void> {
+  if (auditExporting.value) {
+    return;
+  }
+  auditExporting.value = true;
+  try {
+    await exportAdminAuditLogs(auditType.value);
+    ElMessage.success('操作日志明细已开始下载');
+  } catch (err) {
+    ElMessage.error(errorMessage(err, '导出操作日志失败，请稍后重试'));
+  } finally {
+    auditExporting.value = false;
+  }
 }
 
 /** 对象展示：`{targetType 中文} #{targetId}`；targetId 为空时仅展示中文类型 */
@@ -250,6 +273,15 @@ onMounted(() => {
                 :value="opt.value"
               />
             </el-select>
+            <el-button
+              type="primary"
+              plain
+              class="filter-export-btn"
+              :loading="auditExporting"
+              @click="onExportAuditLogs"
+            >
+              导出明细
+            </el-button>
           </div>
 
           <el-table v-loading="auditLoading" :data="auditItems" row-key="id" class="data-table">
@@ -409,6 +441,10 @@ onMounted(() => {
 
 .filter-input {
   width: 220px;
+}
+
+.filter-export-btn {
+  margin-left: auto;
 }
 
 .data-table {

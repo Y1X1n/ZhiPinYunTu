@@ -18,10 +18,13 @@ import java.sql.Types;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * 职位数据访问（PostgreSQL，schema {@code job_svc}，表 {@code jobs}；M1_CONTRACTS §4）。
@@ -334,6 +337,81 @@ public class JobRepository {
             spec = spec.param(entry.getKey(), entry.getValue());
         }
         return spec.query((rs, rowNum) -> mapCard(rs)).list();
+    }
+
+    /**
+     * 按给定 id 顺序取已发布职位卡片（向量推荐命中用，M8_CONTRACTS §5.3）：仅返回 {@code PUBLISHED}，
+     * 结果顺序与入参一致，重复 / 不存在 / 非 PUBLISHED 的 id 自动忽略。
+     */
+    public List<JobCard> listPublishedByIds(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        List<Long> distinct = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
+        for (Long id : ids) {
+            if (id != null && seen.add(id)) {
+                distinct.add(id);
+            }
+        }
+        if (distinct.isEmpty()) {
+            return List.of();
+        }
+        StringBuilder placeholders = new StringBuilder();
+        for (int i = 0; i < distinct.size(); i++) {
+            if (i > 0) {
+                placeholders.append(", ");
+            }
+            placeholders.append(":id").append(i);
+        }
+        JdbcClient.StatementSpec spec = jdbcClient.sql("SELECT " + CARD_COLUMNS
+                + " FROM job_svc.jobs WHERE status = 'PUBLISHED' AND id IN (" + placeholders + ")");
+        for (int i = 0; i < distinct.size(); i++) {
+            spec = spec.param("id" + i, distinct.get(i));
+        }
+        Map<Long, JobCard> byId = new HashMap<>();
+        for (JobCard card : spec.query((rs, rowNum) -> mapCard(rs)).list()) {
+            byId.put(card.id(), card);
+        }
+        List<JobCard> ordered = new ArrayList<>();
+        for (Long id : distinct) {
+            JobCard card = byId.get(id);
+            if (card != null) {
+                ordered.add(card);
+            }
+        }
+        return ordered;
+    }
+
+    /**
+     * 按 id 列表取完整职位（过期扫描提交前取快照用于渠道 OFFLINE 推送，M8_CONTRACTS §5.2）。
+     */
+    public List<Job> findByIds(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        StringBuilder placeholders = new StringBuilder();
+        for (int i = 0; i < ids.size(); i++) {
+            if (i > 0) {
+                placeholders.append(", ");
+            }
+            placeholders.append(":id").append(i);
+        }
+        JdbcClient.StatementSpec spec = jdbcClient.sql("SELECT " + JOB_COLUMNS
+                + " FROM job_svc.jobs WHERE id IN (" + placeholders + ")");
+        for (int i = 0; i < ids.size(); i++) {
+            spec = spec.param("id" + i, ids.get(i));
+        }
+        return spec.query((rs, rowNum) -> mapJob(rs, rowNum)).list();
+    }
+
+    /**
+     * 全部已发布职位（向量回填重建用，M8_CONTRACTS §5.3，按 id 升序）。
+     */
+    public List<Job> listPublished() {
+        return jdbcClient.sql("SELECT " + JOB_COLUMNS + " FROM job_svc.jobs WHERE status = 'PUBLISHED' ORDER BY id")
+                .query((rs, rowNum) -> mapJob(rs, rowNum))
+                .list();
     }
 
     /**

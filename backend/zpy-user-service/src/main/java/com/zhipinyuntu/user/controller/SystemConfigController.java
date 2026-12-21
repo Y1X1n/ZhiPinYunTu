@@ -62,8 +62,8 @@ public class SystemConfigController {
      */
     @PostMapping("/dicts")
     public Result<DictItemResponse> createDictItem(@RequestBody CreateDictItemRequest request) {
-        Roles.requireAdmin(PERM_SYSTEM_MANAGE);
-        return Result.ok(systemConfigService.createDictItem(request));
+        long adminUid = Roles.requireAdmin(PERM_SYSTEM_MANAGE);
+        return Result.ok(systemConfigService.createDictItem(adminUid, request));
     }
 
     /**
@@ -72,8 +72,8 @@ public class SystemConfigController {
     @PutMapping("/dicts/{id}")
     public Result<DictItemResponse> updateDictItem(@PathVariable("id") long id,
                                                    @RequestBody UpdateDictItemRequest request) {
-        Roles.requireAdmin(PERM_SYSTEM_MANAGE);
-        return Result.ok(systemConfigService.updateDictItem(id, request));
+        long adminUid = Roles.requireAdmin(PERM_SYSTEM_MANAGE);
+        return Result.ok(systemConfigService.updateDictItem(adminUid, id, request));
     }
 
     /**
@@ -81,8 +81,8 @@ public class SystemConfigController {
      */
     @DeleteMapping("/dicts/{id}")
     public Result<Void> deleteDictItem(@PathVariable("id") long id) {
-        Roles.requireAdmin(PERM_SYSTEM_MANAGE);
-        systemConfigService.deleteDictItem(id);
+        long adminUid = Roles.requireAdmin(PERM_SYSTEM_MANAGE);
+        systemConfigService.deleteDictItem(adminUid, id);
         return Result.ok();
     }
 
@@ -117,8 +117,8 @@ public class SystemConfigController {
     @PutMapping("/announcements/{id}")
     public Result<AnnouncementItem> updateAnnouncement(@PathVariable("id") long id,
                                                        @RequestBody AnnouncementRequest request) {
-        Roles.requireAdmin(PERM_SYSTEM_MANAGE);
-        return Result.ok(systemConfigService.updateAnnouncement(id, request));
+        long adminUid = Roles.requireAdmin(PERM_SYSTEM_MANAGE);
+        return Result.ok(systemConfigService.updateAnnouncement(adminUid, id, request));
     }
 
     /**
@@ -126,8 +126,8 @@ public class SystemConfigController {
      */
     @DeleteMapping("/announcements/{id}")
     public Result<Void> deleteAnnouncement(@PathVariable("id") long id) {
-        Roles.requireAdmin(PERM_SYSTEM_MANAGE);
-        systemConfigService.deleteAnnouncement(id);
+        long adminUid = Roles.requireAdmin(PERM_SYSTEM_MANAGE);
+        systemConfigService.deleteAnnouncement(adminUid, id);
         return Result.ok();
     }
 
@@ -147,8 +147,8 @@ public class SystemConfigController {
      */
     @PutMapping("/risk-config")
     public Result<RiskConfigResponse> updateRiskConfig(@RequestBody UpdateRiskConfigRequest request) {
-        Roles.requireAdmin(PERM_SYSTEM_MANAGE);
-        return Result.ok(systemConfigService.updateRiskConfig(request));
+        long adminUid = Roles.requireAdmin(PERM_SYSTEM_MANAGE);
+        return Result.ok(systemConfigService.updateRiskConfig(adminUid, request));
     }
 
     /**
@@ -170,8 +170,8 @@ public class SystemConfigController {
      */
     @PostMapping("/sensitive-words")
     public Result<SensitiveWordItem> createSensitiveWord(@RequestBody CreateSensitiveWordRequest request) {
-        Roles.requireAdmin(PERM_SYSTEM_MANAGE);
-        return Result.ok(systemConfigService.createSensitiveWord(request));
+        long adminUid = Roles.requireAdmin(PERM_SYSTEM_MANAGE);
+        return Result.ok(systemConfigService.createSensitiveWord(adminUid, request));
     }
 
     /**
@@ -180,8 +180,8 @@ public class SystemConfigController {
     @PostMapping("/sensitive-words/batch")
     public Result<BatchSensitiveWordsResponse> batchCreateSensitiveWords(
             @RequestBody BatchSensitiveWordsRequest request) {
-        Roles.requireAdmin(PERM_SYSTEM_MANAGE);
-        return Result.ok(systemConfigService.batchCreateSensitiveWords(request));
+        long adminUid = Roles.requireAdmin(PERM_SYSTEM_MANAGE);
+        return Result.ok(systemConfigService.batchCreateSensitiveWords(adminUid, request));
     }
 
     /**
@@ -190,8 +190,8 @@ public class SystemConfigController {
     @PutMapping("/sensitive-words/{id}")
     public Result<SensitiveWordItem> updateSensitiveWord(@PathVariable("id") long id,
                                                          @RequestBody UpdateSensitiveWordRequest request) {
-        Roles.requireAdmin(PERM_SYSTEM_MANAGE);
-        return Result.ok(systemConfigService.updateSensitiveWord(id, request));
+        long adminUid = Roles.requireAdmin(PERM_SYSTEM_MANAGE);
+        return Result.ok(systemConfigService.updateSensitiveWord(adminUid, id, request));
     }
 
     /**
@@ -199,8 +199,8 @@ public class SystemConfigController {
      */
     @DeleteMapping("/sensitive-words/{id}")
     public Result<Void> deleteSensitiveWord(@PathVariable("id") long id) {
-        Roles.requireAdmin(PERM_SYSTEM_MANAGE);
-        systemConfigService.deleteSensitiveWord(id);
+        long adminUid = Roles.requireAdmin(PERM_SYSTEM_MANAGE);
+        systemConfigService.deleteSensitiveWord(adminUid, id);
         return Result.ok();
     }
 }

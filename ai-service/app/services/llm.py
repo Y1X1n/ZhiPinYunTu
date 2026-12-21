@@ -11,6 +11,8 @@
   提示词约束（并记忆降级状态）；JSON 解析后以 pydantic 模型校验，校验失败带纠错提示重试一次，
   仍失败则抛 :class:`LLMOutputInvalidError`（不返回半成品）；另提供 :meth:`DeepSeekClient.chat_text`
   纯文本调用（不强制 JSON），用于结构化输出多次失败后的降级（如 AI-QA-01）；
+- 流式输出（M8）：:meth:`DeepSeekClient.chat_stream` 基于 ``chat.completions.create(..., stream=True)``
+  逐块产出 ``delta.content``（跳过空块）；仅在尚未输出任何内容时做有限重试，已输出部分不重试；
 - 异常类型：:class:`LLMNotConfiguredError` / :class:`LLMTimeoutError` / :class:`LLMUpstreamError` /
   :class:`LLMOutputInvalidError`（定义于 ``app.core.errors``，由服务层映射为统一错误响应）。
 """
@@ -23,7 +25,7 @@ import logging
 import re
 import time
 from functools import lru_cache
-from typing import Any
+from typing import Any, AsyncIterator
 
 from openai import (
     APIConnectionError,
@@ -250,6 +252,173 @@ class DeepSeekClient:
         )
         return content or ""
 
+    async def chat_stream(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        trace_id: str | None = None,
+        requirement: str,
+        prompt_version: str,
+        temperature: float = 0.4,
+        max_tokens: int = 1500,
+        model: str | None = None,
+    ) -> AsyncIterator[str]:
+        """流式调用 DeepSeek 对话补全，逐块产出 ``delta.content``（跳过空块）。
+
+        用于 AI-QA-01 流式问答：基于现有 ``AsyncOpenAI`` 客户端 ``chat.completions.create(..., stream=True)``，
+        每收到一个带非空文本增量的 chunk 就 yield 该文本片段。
+
+        - 未配置 Key → :class:`LLMNotConfiguredError`；
+        - 超时 → :class:`LLMTimeoutError`；其它失败 → :class:`LLMUpstreamError`（异常消息统一脱敏，不含 Key）；
+        - 重试策略：仅在**尚未产出任何增量**时对超时 / 连接失败 / 可重试 HTTP 状态（408/409/429/5xx）做有限重试；
+          一旦已输出部分内容，后续异常立即抛出、不重试（不重试已输出部分）；
+        - 观测日志与 :meth:`chat_json` 一致（不含用户正文与密钥）；流结束 / 异常时均关闭上游流。
+        """
+        client = self._build_client()
+        model_name = model or self.chat_model
+        ctx = {
+            "requirement": requirement or "-",
+            "promptVersion": prompt_version or "-",
+            "traceId": trace_id or "-",
+            "model": model_name,
+        }
+        kwargs: dict[str, Any] = {
+            "model": model_name,
+            "messages": [dict(item) for item in messages],
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": True,
+        }
+
+        attempt = 0
+        timeout_failures = 0
+        last_exc: Exception | None = None
+
+        while attempt < MAX_API_ATTEMPTS:
+            attempt += 1
+            started = time.perf_counter()
+            stream = None
+            stream_chunks = 0
+            stream_chars = 0
+            try:
+                stream = await client.chat.completions.create(**kwargs)
+                async for chunk in stream:
+                    choices = getattr(chunk, "choices", None) or []
+                    if not choices:
+                        continue
+                    delta = getattr(choices[0], "delta", None)
+                    piece = getattr(delta, "content", None) if delta is not None else None
+                    if not piece:
+                        continue
+                    stream_chunks += 1
+                    stream_chars += len(piece)
+                    yield piece
+            except (APITimeoutError, TimeoutError, asyncio.TimeoutError) as exc:
+                latency_ms = int((time.perf_counter() - started) * 1000)
+                timeout_failures += 1
+                last_exc = exc
+                self._log_attempt(
+                    ctx,
+                    1,
+                    attempt,
+                    "timeout",
+                    latency_ms,
+                    error=exc,
+                    json_mode=False,
+                    extra={"chunks": stream_chunks, "chars": stream_chars},
+                )
+                if stream_chunks > 0 or timeout_failures >= MAX_TIMEOUT_ATTEMPTS:
+                    raise self._map_failure(exc) from exc
+                await asyncio.sleep(self._backoff(attempt))
+                continue
+            except APIConnectionError as exc:
+                latency_ms = int((time.perf_counter() - started) * 1000)
+                last_exc = exc
+                self._log_attempt(
+                    ctx,
+                    1,
+                    attempt,
+                    "connection_error",
+                    latency_ms,
+                    error=exc,
+                    json_mode=False,
+                    extra={"chunks": stream_chunks, "chars": stream_chars},
+                )
+                if stream_chunks > 0 or attempt >= MAX_API_ATTEMPTS:
+                    raise self._map_failure(exc) from exc
+                await asyncio.sleep(self._backoff(attempt))
+                continue
+            except APIStatusError as exc:
+                latency_ms = int((time.perf_counter() - started) * 1000)
+                http_status = getattr(exc, "status_code", None)
+                last_exc = exc
+                retryable = http_status in (408, 409, 429) or (
+                    isinstance(http_status, int) and http_status >= 500
+                )
+                self._log_attempt(
+                    ctx,
+                    1,
+                    attempt,
+                    "http_error",
+                    latency_ms,
+                    http_status=http_status,
+                    error=exc,
+                    json_mode=False,
+                    extra={"chunks": stream_chunks, "chars": stream_chars},
+                )
+                if stream_chunks > 0 or not retryable or attempt >= MAX_API_ATTEMPTS:
+                    raise self._map_failure(exc) from exc
+                await asyncio.sleep(self._backoff(attempt))
+                continue
+            except OpenAIError as exc:
+                latency_ms = int((time.perf_counter() - started) * 1000)
+                last_exc = exc
+                self._log_attempt(
+                    ctx,
+                    1,
+                    attempt,
+                    "client_error",
+                    latency_ms,
+                    error=exc,
+                    json_mode=False,
+                    extra={"chunks": stream_chunks, "chars": stream_chars},
+                )
+                raise self._map_failure(exc) from exc
+            except Exception as exc:  # noqa: BLE001 - 兜底，避免未预期异常裸抛
+                latency_ms = int((time.perf_counter() - started) * 1000)
+                last_exc = exc
+                self._log_attempt(
+                    ctx,
+                    1,
+                    attempt,
+                    "unexpected_error",
+                    latency_ms,
+                    error=exc,
+                    json_mode=False,
+                    extra={"chunks": stream_chunks, "chars": stream_chars},
+                )
+                raise self._map_failure(exc) from exc
+            finally:
+                if stream is not None:
+                    try:
+                        await stream.close()
+                    except Exception:  # noqa: BLE001 - 关闭上游流失败不影响已产出内容
+                        pass
+
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            self._log_attempt(
+                ctx,
+                1,
+                attempt,
+                "ok",
+                latency_ms,
+                json_mode=False,
+                extra={"chunks": stream_chunks, "chars": stream_chars},
+            )
+            return
+
+        raise self._map_failure(last_exc)
+
     # ------------------------------------------------------------------
     # 网络调用与重试
     # ------------------------------------------------------------------
@@ -409,6 +578,7 @@ class DeepSeekClient:
         usage: dict[str, Any] | None = None,
         json_mode: bool | None = None,
         error: Exception | None = None,
+        extra: dict[str, Any] | None = None,
     ) -> None:
         """输出单行观测日志（事件 llm_call）：不含用户正文与密钥。"""
         usage = usage or {}
@@ -433,6 +603,9 @@ class DeepSeekClient:
             parts.append(f"promptTokens={usage.get('promptTokens')}")
             parts.append(f"completionTokens={usage.get('completionTokens')}")
             parts.append(f"totalTokens={usage.get('totalTokens')}")
+        if extra:
+            for key, value in extra.items():
+                parts.append(f"{key}={value}")
         if error is not None:
             parts.append(f"errorType={type(error).__name__}")
             parts.append(f"error={_mask_secret(error, 200)!r}")

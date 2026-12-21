@@ -9,6 +9,7 @@ import com.zhipinyuntu.common.error.CommonErrorCode;
 import com.zhipinyuntu.common.result.PageResult;
 import com.zhipinyuntu.job.cache.JobCache;
 import com.zhipinyuntu.job.client.AiClient;
+import com.zhipinyuntu.job.client.AiVectorClient;
 import com.zhipinyuntu.job.client.CompanyClient;
 import com.zhipinyuntu.job.client.RiskClient;
 import com.zhipinyuntu.job.domain.Job;
@@ -65,10 +66,13 @@ public class JobService {
     private final JobCache jobCache;
     private final ObjectMapper objectMapper;
     private final RiskClient riskClient;
+    private final ChannelDispatchService channelDispatchService;
+    private final AiVectorClient aiVectorClient;
 
     public JobService(JobRepository jobRepository, JobReviewRepository reviewRepository,
                       CompanyClient companyClient, AiClient aiClient, JobSearchService jobSearchService,
-                      JobCache jobCache, ObjectMapper objectMapper, RiskClient riskClient) {
+                      JobCache jobCache, ObjectMapper objectMapper, RiskClient riskClient,
+                      ChannelDispatchService channelDispatchService, AiVectorClient aiVectorClient) {
         this.jobRepository = jobRepository;
         this.reviewRepository = reviewRepository;
         this.companyClient = companyClient;
@@ -77,6 +81,8 @@ public class JobService {
         this.jobCache = jobCache;
         this.objectMapper = objectMapper;
         this.riskClient = riskClient;
+        this.channelDispatchService = channelDispatchService;
+        this.aiVectorClient = aiVectorClient;
     }
 
     /**
@@ -226,7 +232,7 @@ public class JobService {
 
     /**
      * 暂停招聘（HR-JOB-04）：PUBLISHED → PAUSED（否则 40011）；归属按企业（同企业成员可操作，跨企业 20003，无企业 40012）；
-     * 事务提交后删除 ES 文档并失效详情缓存。
+     * 事务提交后删除 ES 文档、失效详情缓存，并发送渠道 OFFLINE 推送与删除职位向量（M8_CONTRACTS §5.2 / §5.3）。
      */
     @Transactional
     public JobDetailResponse pause(long uid, String authorization, long id) {
@@ -240,13 +246,15 @@ public class JobService {
         runAfterCommit(() -> {
             jobCache.evict(id);
             jobSearchService.delete(id);
+            channelDispatchService.dispatchOffline(updated);
+            aiVectorClient.removeJob(id);
         });
         return JobDetailResponse.from(updated, reviewRepository.findLatestByJobId(id).orElse(null));
     }
 
     /**
      * 恢复招聘（HR-JOB-04）：PAUSED → PUBLISHED（否则 40011）；归属按企业（同企业成员可操作，跨企业 20003，无企业 40012）；
-     * 事务提交后失效缓存并写 ES 索引。
+     * 事务提交后失效缓存、写 ES 索引，并发送渠道 PUBLISH 推送与写入职位向量（M8_CONTRACTS §5.2 / §5.3）。
      */
     @Transactional
     public JobDetailResponse resume(long uid, String authorization, long id) {
@@ -260,13 +268,15 @@ public class JobService {
         runAfterCommit(() -> {
             jobCache.evict(id);
             jobSearchService.index(updated);
+            channelDispatchService.dispatchPublish(updated);
+            aiVectorClient.embedJob(updated);
         });
         return JobDetailResponse.from(updated, reviewRepository.findLatestByJobId(id).orElse(null));
     }
 
     /**
      * HR 下线职位（HR-JOB-04）：PUBLISHED / PAUSED → OFFLINE（否则 40011）；归属按企业（同企业成员可操作，
-     * 跨企业 20003，无企业 40012）；删除 ES 文档并失效缓存。
+     * 跨企业 20003，无企业 40012）；删除 ES 文档并失效缓存，同时发送渠道 OFFLINE 推送与删除职位向量（M8_CONTRACTS §5.2 / §5.3）。
      */
     @Transactional
     public JobDetailResponse offline(long uid, String authorization, long id) {
@@ -280,6 +290,8 @@ public class JobService {
         runAfterCommit(() -> {
             jobCache.evict(id);
             jobSearchService.delete(id);
+            channelDispatchService.dispatchOffline(updated);
+            aiVectorClient.removeJob(id);
         });
         return JobDetailResponse.from(updated, reviewRepository.findLatestByJobId(id).orElse(null));
     }

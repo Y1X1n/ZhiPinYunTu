@@ -18,13 +18,15 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * 管理端操作日志聚合业务（ADM-SYS-03，M4_CONTRACTS §3.2）：
- * 只读聚合四个来源并按 created_at DESC 统一分页：
+ * 管理端操作日志聚合业务（ADM-SYS-03，M4_CONTRACTS §3.2 / M8_CONTRACTS §4.1）：
+ * 只读聚合六个来源并按 created_at DESC 统一分页：
  * <ul>
  *   <li>{@code COMPANY_AUDIT}：{@code company_svc.company_audits}（提交 / 通过 / 驳回 → 企业认证审核：提交/通过/驳回）；</li>
  *   <li>{@code JOB_REVIEW}：{@code job_svc.job_reviews where decision is not null}（职位审核：通过/驳回）；</li>
  *   <li>{@code REPORT_HANDLE}：{@code job_svc.reports where handled_at is not null}（举报处置：已处理/已忽略）；</li>
- *   <li>{@code USER_STATUS}：{@code user_svc.admin_operations}（用户状态：启用/禁用）。</li>
+ *   <li>{@code USER_STATUS}：{@code user_svc.admin_operations}（仅 USER_ENABLED / USER_DISABLED → 用户状态：启用/禁用）；</li>
+ *   <li>{@code USER_WARN}：{@code user_svc.admin_operations where action='USER_WARNED'}（用户警告）；</li>
+ *   <li>{@code ADMIN_OP}：{@code user_svc.admin_audit_events}（管理端审计事件：管理员/角色/字典/公告/风控操作）。</li>
  * </ul>
  *
  * <p>正常路径走单条 SQL UNION ALL + 全局 ORDER BY / LIMIT / OFFSET（分页正确性优先）；
@@ -45,6 +47,11 @@ public class AuditLogService {
     static final String TARGET_JOB = "JOB";
     static final String TARGET_REPORT = "REPORT";
     static final String TARGET_USER = "USER";
+    static final String TARGET_SYSTEM = "SYSTEM";
+
+    /** type 参数合法集合提示文案。 */
+    static final String TYPE_HINT =
+            "日志类型仅支持 COMPANY_AUDIT / JOB_REVIEW / REPORT_HANDLE / USER_STATUS / USER_WARN / ADMIN_OP";
 
     /** 内存归并排序：created_at DESC（null 最后），同时间按 logType ASC、rowId DESC（与 SQL 排序口径一致）。 */
     private static final Comparator<AuditLogRow> ROW_ORDER = Comparator
@@ -61,8 +68,8 @@ public class AuditLogService {
     /**
      * 操作日志聚合分页查询。
      *
-     * @param typeParam     日志类型：空=全部；非空仅支持 COMPANY_AUDIT / JOB_REVIEW / REPORT_HANDLE / USER_STATUS，
-     *                      非法 → 10002
+     * @param typeParam     日志类型：空=全部；非空仅支持 COMPANY_AUDIT / JOB_REVIEW / REPORT_HANDLE / USER_STATUS /
+     *                      USER_WARN / ADMIN_OP，非法 → 10002
      * @param pageParam     页码（默认 1，小于 1 按 1）
      * @param pageSizeParam 每页条数（小于 1 取默认 10，最大 100）
      */
@@ -84,6 +91,36 @@ public class AuditLogService {
         } catch (RuntimeException ex) {
             log.warn("操作日志聚合查询失败，降级为按来源分别查询归并 type={}: {}", type, ex.toString());
             return fallback(type, page, pageSize, offset);
+        }
+    }
+
+    /**
+     * 操作日志导出查询（M8_CONTRACTS §4.3）：按现有倒序取前 {@code limit} 条，不做分页；非法类型 → 10002。
+     * 聚合查询异常时降级为逐来源查询归并排序后截取前 {@code limit} 条（与分页降级同口径）。
+     */
+    public List<AuditLogItem> listAuditLogsForExport(String typeParam, int limit) {
+        String type = normalizeType(typeParam);
+        int max = Math.max(1, limit);
+        try {
+            List<AuditLogRow> rows = repository.auditLogPage(type, max, 0L);
+            return rows == null
+                    ? List.of()
+                    : rows.stream().filter(Objects::nonNull).map(AuditLogService::toItem).toList();
+        } catch (RuntimeException ex) {
+            log.warn("操作日志导出聚合查询失败，降级为按来源分别查询归并 type={}: {}", type, ex.toString());
+            List<AuditLogRow> merged = new ArrayList<>();
+            for (String source : type == null ? AnalyticsRepository.AUDIT_LOG_TYPES : List.of(type)) {
+                try {
+                    List<AuditLogRow> rows = repository.auditLogRowsBySource(source);
+                    if (rows != null) {
+                        rows.stream().filter(Objects::nonNull).forEach(merged::add);
+                    }
+                } catch (RuntimeException sourceEx) {
+                    log.warn("操作日志来源查询失败，降级跳过 source={}: {}", source, sourceEx.toString());
+                }
+            }
+            merged.sort(ROW_ORDER);
+            return merged.stream().limit(max).map(AuditLogService::toItem).toList();
         }
     }
 
@@ -114,7 +151,7 @@ public class AuditLogService {
     }
 
     /**
-     * 日志类型归一：null / 空白视为全部；非空必须为约定的四种类型之一，否则 10002。
+     * 日志类型归一：null / 空白视为全部；非空必须为约定的六种类型之一，否则 10002。
      */
     static String normalizeType(String value) {
         if (value == null || value.isBlank()) {
@@ -122,8 +159,7 @@ public class AuditLogService {
         }
         String trimmed = value.trim();
         if (!AnalyticsRepository.AUDIT_LOG_TYPES.contains(trimmed)) {
-            throw new BizException(CommonErrorCode.PARAM_INVALID,
-                    "日志类型仅支持 COMPANY_AUDIT / JOB_REVIEW / REPORT_HANDLE / USER_STATUS");
+            throw new BizException(CommonErrorCode.PARAM_INVALID, TYPE_HINT);
         }
         return trimmed;
     }
@@ -160,12 +196,15 @@ public class AuditLogService {
             case AnalyticsRepository.LOG_TYPE_JOB_REVIEW -> TARGET_JOB;
             case AnalyticsRepository.LOG_TYPE_REPORT_HANDLE -> TARGET_REPORT;
             case AnalyticsRepository.LOG_TYPE_USER_STATUS -> TARGET_USER;
+            case AnalyticsRepository.LOG_TYPE_USER_WARN -> TARGET_USER;
+            case AnalyticsRepository.LOG_TYPE_ADMIN_OP -> TARGET_SYSTEM;
             default -> logType;
         };
     }
 
     /**
-     * 中文摘要：企业认证审核：提交/通过/驳回；职位审核：通过/驳回；举报处置：已处理/已忽略；用户状态：启用/禁用。
+     * 中文摘要：企业认证审核：提交/通过/驳回；职位审核：通过/驳回；举报处置：已处理/已忽略；用户状态：启用/禁用；
+     * 用户警告；管理操作（ADMIN_OP 按 action 全表映射，未知 action 原样返回）。
      */
     static String summaryOf(AuditLogRow row) {
         String logType = row.logType() == null ? "" : row.logType();
@@ -192,6 +231,35 @@ public class AuditLogService {
                 case "USER_DISABLED" -> "用户状态：禁用";
                 default -> action.isEmpty() ? "用户状态" : "用户状态：" + action;
             };
+            case AnalyticsRepository.LOG_TYPE_USER_WARN -> "用户警告";
+            case AnalyticsRepository.LOG_TYPE_ADMIN_OP -> adminOpSummary(action);
+            default -> action.isEmpty() ? null : action;
+        };
+    }
+
+    /**
+     * ADMIN_OP 按 action 映射中文摘要（M8_CONTRACTS §4.1）；其它 action 原样返回。
+     */
+    private static String adminOpSummary(String action) {
+        return switch (action) {
+            case "ADMIN_CREATED" -> "管理员账号：创建";
+            case "ADMIN_STATUS" -> "管理员账号：状态变更";
+            case "ADMIN_ROLE_CHANGED" -> "管理员账号：修改角色";
+            case "ADMIN_PASSWORD_RESET" -> "管理员账号：重置密码";
+            case "ROLE_CREATED" -> "角色权限：新建角色";
+            case "ROLE_UPDATED" -> "角色权限：修改角色";
+            case "ROLE_DELETED" -> "角色权限：删除角色";
+            case "DICT_CREATED" -> "数据字典：新增";
+            case "DICT_UPDATED" -> "数据字典：修改";
+            case "DICT_DELETED" -> "数据字典：删除";
+            case "ANNOUNCEMENT_CREATED" -> "公告管理：新建";
+            case "ANNOUNCEMENT_UPDATED" -> "公告管理：修改";
+            case "ANNOUNCEMENT_DELETED" -> "公告管理：删除";
+            case "RISK_CONFIG_UPDATED" -> "风控规则：更新配置";
+            case "SENSITIVE_WORD_CREATED" -> "敏感词库：新增";
+            case "SENSITIVE_WORD_UPDATED" -> "敏感词库：修改";
+            case "SENSITIVE_WORD_DELETED" -> "敏感词库：删除";
+            case "SENSITIVE_WORDS_BATCH" -> "敏感词库：批量新增";
             default -> action.isEmpty() ? null : action;
         };
     }
@@ -199,7 +267,7 @@ public class AuditLogService {
     /**
      * 关键信息拼接（分号分隔，空项跳过，无内容返回 null）：
      * 企业认证审核取 reason；职位审核取 risk_level / reason；举报处置取 jobId / jobTitle / reason / note；
-     * 用户状态直接取 admin_operations.detail（如 {@code status: ACTIVE → DISABLED}）。
+     * 用户状态 / 用户警告 / 管理操作直接取 row.reason()（admin_operations.detail / admin_audit_events.detail）。
      */
     static String detailOf(AuditLogRow row) {
         String logType = row.logType() == null ? "" : row.logType();
@@ -215,6 +283,8 @@ public class AuditLogService {
                     labelled("reason", row.reason()),
                     labelled("note", row.note()));
             case AnalyticsRepository.LOG_TYPE_USER_STATUS -> blankToNull(row.reason());
+            case AnalyticsRepository.LOG_TYPE_USER_WARN -> blankToNull(row.reason());
+            case AnalyticsRepository.LOG_TYPE_ADMIN_OP -> blankToNull(row.reason());
             default -> blankToNull(row.reason());
         };
     }

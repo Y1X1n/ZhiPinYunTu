@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhipinyuntu.common.error.BizException;
 import com.zhipinyuntu.common.result.PageResult;
 import com.zhipinyuntu.job.cache.JobCache;
+import com.zhipinyuntu.job.client.AiVectorClient;
 import com.zhipinyuntu.job.client.ResumeClient;
 import com.zhipinyuntu.job.domain.Job;
 import com.zhipinyuntu.job.domain.JobStatus;
@@ -54,12 +55,14 @@ class JobQueryServiceTest {
     private JobCache jobCache;
     @Mock
     private ResumeClient resumeClient;
+    @Mock
+    private AiVectorClient aiVectorClient;
 
     private JobQueryService service;
 
     @BeforeEach
     void setUp() {
-        service = new JobQueryService(jobRepository, jobSearchService, jobCache, resumeClient);
+        service = new JobQueryService(jobRepository, jobSearchService, jobCache, resumeClient, aiVectorClient);
     }
 
     private static Job job(JobStatus status, int viewCount) {
@@ -317,5 +320,138 @@ class JobQueryServiceTest {
                 .isNull();
         assertThat(JobQueryService.buildIntentText(new ResumeClient.ResumeIntent(null, null, List.of("Redis"))))
                 .isEqualTo("Redis");
+    }
+
+    // ------------------------------------------------------------------ M8 向量混合召回
+
+    private static ResumeClient.ResumeIntent vectorIntent() {
+        return new ResumeClient.ResumeIntent("上海", "Java开发", List.of("Java", "Spring Boot"),
+                "resume-1", "技能：Java、Spring Boot\n求职意向：Java开发 上海");
+    }
+
+    @Test
+    void recommend_vectorHits_orderedFirstThenEsMatchedDeduped() {
+        when(resumeClient.fetchDefaultResumeIntent(AUTH)).thenReturn(Optional.of(vectorIntent()));
+        JobCard vector1 = card(501L, "向量命中A");
+        JobCard vector2 = card(502L, "向量命中B");
+        when(aiVectorClient.recommendJobs("resume-1", "技能：Java、Spring Boot\n求职意向：Java开发 上海", "上海", 6))
+                .thenReturn(List.of(501L, 502L));
+        when(jobRepository.listPublishedByIds(List.of(501L, 502L))).thenReturn(List.of(vector1, vector2));
+        JobCard esHit = card(100L, "ES 意向命中");
+        when(jobSearchService.recommend("上海", "Java开发 Java Spring Boot", 3))
+                .thenReturn(Optional.of(List.of(vector1, esHit)));
+
+        RecommendResponse result = service.recommend(AUTH, 3);
+
+        assertThat(result.strategy()).isEqualTo("VECTOR_MATCH");
+        assertThat(result.items()).extracting(JobCard::id).containsExactly(501L, 502L, 100L);
+        verify(jobSearchService).recommend("上海", "Java开发 Java Spring Boot", 3);
+        verify(jobSearchService, never()).search(any());
+    }
+
+    @Test
+    void recommend_vectorHitsExceedLimit_returnsVectorOrderTrimmed() {
+        when(resumeClient.fetchDefaultResumeIntent(AUTH)).thenReturn(Optional.of(vectorIntent()));
+        JobCard vector1 = card(501L, "向量命中A");
+        JobCard vector2 = card(502L, "向量命中B");
+        JobCard vector3 = card(503L, "向量命中C");
+        when(aiVectorClient.recommendJobs("resume-1", "技能：Java、Spring Boot\n求职意向：Java开发 上海", "上海", 4))
+                .thenReturn(List.of(501L, 502L, 503L));
+        when(jobRepository.listPublishedByIds(List.of(501L, 502L, 503L)))
+                .thenReturn(List.of(vector1, vector2, vector3));
+        when(jobSearchService.recommend("上海", "Java开发 Java Spring Boot", 2))
+                .thenReturn(Optional.of(List.of(vector1)));
+        RecommendResponse result = service.recommend(AUTH, 2);
+
+        assertThat(result.strategy()).isEqualTo("VECTOR_MATCH");
+        assertThat(result.items()).extracting(JobCard::id).containsExactly(501L, 502L);
+        verify(jobSearchService, never()).search(any());
+    }
+
+    @Test
+    void recommend_vectorHitsButEsEmpty_fillsWithLatestKeepingVectorStrategy() {
+        when(resumeClient.fetchDefaultResumeIntent(AUTH)).thenReturn(Optional.of(vectorIntent()));
+        JobCard vector1 = card(501L, "向量命中A");
+        when(aiVectorClient.recommendJobs(any(), any(), eq("上海"), anyInt())).thenReturn(List.of(501L));
+        when(jobRepository.listPublishedByIds(List.of(501L))).thenReturn(List.of(vector1));
+        when(jobSearchService.recommend("上海", "Java开发 Java Spring Boot", 2)).thenReturn(Optional.of(List.of()));
+        JobCard latest = card(503L, "最新补位");
+        when(jobSearchService.search(any(JobSearchQuery.class)))
+                .thenReturn(Optional.of(new JobSearchService.SearchPage(2L, List.of(vector1, latest))));
+
+        RecommendResponse result = service.recommend(AUTH, 2);
+
+        assertThat(result.strategy()).isEqualTo("VECTOR_MATCH");
+        assertThat(result.items()).extracting(JobCard::id).containsExactly(501L, 503L);
+    }
+
+    @Test
+    void recommend_vectorUnavailable_degradesToIntentMatch() {
+        when(resumeClient.fetchDefaultResumeIntent(AUTH)).thenReturn(Optional.of(vectorIntent()));
+        when(aiVectorClient.recommendJobs(any(), any(), any(), anyInt())).thenReturn(List.of());
+        JobCard esHit = card(100L, "ES 意向命中");
+        when(jobSearchService.recommend("上海", "Java开发 Java Spring Boot", 1))
+                .thenReturn(Optional.of(List.of(esHit)));
+
+        RecommendResponse result = service.recommend(AUTH, 1);
+
+        assertThat(result.strategy()).isEqualTo("INTENT_MATCH");
+        assertThat(result.items()).containsExactly(esHit);
+        verify(jobRepository, never()).listPublishedByIds(any());
+    }
+
+    @Test
+    void recommend_vectorThrows_degradesToLatestWithoutBreaking() {
+        when(resumeClient.fetchDefaultResumeIntent(AUTH)).thenReturn(Optional.of(vectorIntent()));
+        when(aiVectorClient.recommendJobs(any(), any(), any(), anyInt()))
+                .thenThrow(new IllegalStateException("vector down"));
+        when(jobSearchService.recommend(any(), any(), anyInt())).thenReturn(Optional.of(List.of()));
+        List<JobCard> latest = List.of(card(2L, "最新职位A"));
+        when(jobSearchService.search(any())).thenReturn(Optional.of(new JobSearchService.SearchPage(1L, latest)));
+
+        RecommendResponse result = service.recommend(AUTH, 10);
+
+        assertThat(result.strategy()).isEqualTo("LATEST");
+        assertThat(result.items()).containsExactlyElementsOf(latest);
+    }
+
+    @Test
+    void recommend_vectorIdsAllUnpublished_degradesToIntentMatch() {
+        when(resumeClient.fetchDefaultResumeIntent(AUTH)).thenReturn(Optional.of(vectorIntent()));
+        when(aiVectorClient.recommendJobs(any(), any(), eq("上海"), anyInt())).thenReturn(List.of(999L));
+        when(jobRepository.listPublishedByIds(List.of(999L))).thenReturn(List.of());
+        JobCard esHit = card(100L, "ES 意向命中");
+        when(jobSearchService.recommend("上海", "Java开发 Java Spring Boot", 1))
+                .thenReturn(Optional.of(List.of(esHit)));
+
+        RecommendResponse result = service.recommend(AUTH, 1);
+
+        assertThat(result.strategy()).isEqualTo("INTENT_MATCH");
+        assertThat(result.items()).containsExactly(esHit);
+    }
+
+    @Test
+    void recommend_legacyIntentWithoutVectorFields_skipsVectorCall() {
+        ResumeClient.ResumeIntent legacy = new ResumeClient.ResumeIntent("上海", "Java开发", List.of("Java"));
+        when(resumeClient.fetchDefaultResumeIntent(AUTH)).thenReturn(Optional.of(legacy));
+        JobCard matched = card(100L, "Java后端开发工程师");
+        when(jobSearchService.recommend("上海", "Java开发 Java", 1)).thenReturn(Optional.of(List.of(matched)));
+
+        RecommendResponse result = service.recommend(AUTH, 1);
+
+        assertThat(result.strategy()).isEqualTo("INTENT_MATCH");
+        verifyNoInteractions(aiVectorClient);
+    }
+
+    @Test
+    void recommend_vectorTopK_cappedAt30AndDoubledLimit() {
+        when(resumeClient.fetchDefaultResumeIntent(AUTH)).thenReturn(Optional.of(vectorIntent()));
+        when(aiVectorClient.recommendJobs(any(), any(), any(), anyInt())).thenReturn(List.of());
+        when(jobSearchService.recommend(any(), any(), anyInt())).thenReturn(Optional.of(List.of()));
+        when(jobSearchService.search(any())).thenReturn(Optional.of(new JobSearchService.SearchPage(0L, List.of())));
+
+        service.recommend(AUTH, 50);
+
+        verify(aiVectorClient).recommendJobs("resume-1", "技能：Java、Spring Boot\n求职意向：Java开发 上海", "上海", 30);
     }
 }

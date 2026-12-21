@@ -40,6 +40,8 @@ public enum ApplicationErrorCode implements ErrorCode {
     CONVERSATION_NOT_FOUND(40049, "会话不存在"),
     /** 面试评估报告生成中，请稍后重试。 */
     REPORT_NOT_READY(40050, "面试评估报告生成中，请稍后重试"),
+    /** 面试录音不存在（M8_CONTRACTS §0 / §7：录音回放 S3 缺失或读取失败）。 */
+    RECORDING_NOT_FOUND(40051, "面试录音不存在"),
 
     /** 文件大小超出限制（面试录音 ≤5MB；与 company-service 60005 对齐）。 */
     FILE_TOO_LARGE(60005, "文件大小超出限制");

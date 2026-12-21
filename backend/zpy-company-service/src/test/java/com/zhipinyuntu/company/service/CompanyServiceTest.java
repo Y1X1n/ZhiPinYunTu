@@ -8,6 +8,7 @@ import com.zhipinyuntu.company.domain.QualFile;
 import com.zhipinyuntu.company.dto.CompanyPublicResponse;
 import com.zhipinyuntu.company.dto.CompanyResponse;
 import com.zhipinyuntu.company.dto.UpdateCompanyRequest;
+import com.zhipinyuntu.company.dto.UpdateHomepageRequest;
 import com.zhipinyuntu.company.repository.CompanyAuditRepository;
 import com.zhipinyuntu.company.repository.CompanyMemberRepository;
 import com.zhipinyuntu.company.repository.CompanyRepository;
@@ -350,5 +351,152 @@ class CompanyServiceTest {
         assertThat(response.address()).isEqualTo("张江路1号");
         assertThat(response.description()).isEqualTo("简介");
         assertThat(response.logoUrl()).isEqualTo("https://logo.example.com/a.png");
+    }
+
+    // ---- M8_CONTRACTS §2：PUT /api/company/companies/mine/homepage ----
+
+    private static Company approvedUpdated(Company existing) {
+        return new Company(COMPANY_ID, UID, existing.name(), existing.creditCode(), "新能源", "500-999人", "北京",
+                "海淀区1号", "新简介", "/api/company/files/public/company/logo/x.png", existing.qualFiles(),
+                CertStatus.APPROVED, null, existing.submittedAt(), existing.reviewedAt(), null,
+                existing.createdAt(), existing.updatedAt(), false, null, null);
+    }
+
+    @Test
+    void updateHomepage_approvedOwner_updatesAllFieldsAndReturnsResponse() {
+        Company existing = company(CertStatus.APPROVED, null, List.of(new QualFile("company/cert/a.pdf", "a.pdf")));
+        when(companyRepository.findByOwnerUserIdForUpdate(UID)).thenReturn(Optional.of(existing));
+        Company updated = approvedUpdated(existing);
+        when(companyRepository.findById(COMPANY_ID)).thenReturn(Optional.of(updated));
+        UpdateHomepageRequest req = new UpdateHomepageRequest(" 新简介 ", "/api/company/files/public/company/logo/x.png",
+                "海淀区1号", "500-999人", "新能源", "北京");
+
+        CompanyResponse response = service.updateHomepage(UID, req);
+
+        assertThat(response.id()).isEqualTo(COMPANY_ID);
+        assertThat(response.description()).isEqualTo("新简介");
+        assertThat(response.logoUrl()).isEqualTo("/api/company/files/public/company/logo/x.png");
+        assertThat(response.address()).isEqualTo("海淀区1号");
+        assertThat(response.scale()).isEqualTo("500-999人");
+        assertThat(response.industry()).isEqualTo("新能源");
+        assertThat(response.city()).isEqualTo("北京");
+        assertThat(response.name()).isEqualTo(existing.name());
+        assertThat(response.creditCode()).isEqualTo(existing.creditCode());
+        assertThat(response.qualFiles()).isEqualTo(existing.qualFiles());
+        assertThat(response.myRole()).isEqualTo("OWNER");
+        verify(companyRepository).updateHomepage(COMPANY_ID, "新简介", "/api/company/files/public/company/logo/x.png",
+                "海淀区1号", "500-999人", "新能源", "北京");
+    }
+
+    @Test
+    void updateHomepage_omittedFields_keepExistingValues() {
+        List<QualFile> qualFiles = List.of(new QualFile("company/cert/a.pdf", "a.pdf"));
+        Company existing = company(CertStatus.APPROVED, null, qualFiles);
+        when(companyRepository.findByOwnerUserIdForUpdate(UID)).thenReturn(Optional.of(existing));
+        when(companyRepository.findById(COMPANY_ID)).thenReturn(Optional.of(existing));
+        UpdateHomepageRequest req = new UpdateHomepageRequest("仅改简介", null, null, null, null, null);
+
+        CompanyResponse response = service.updateHomepage(UID, req);
+
+        assertThat(response.description()).isEqualTo("简介");
+        verify(companyRepository).updateHomepage(COMPANY_ID, "仅改简介", existing.logoUrl(), existing.address(),
+                existing.scale(), existing.industry(), existing.city());
+    }
+
+    @Test
+    void updateHomepage_boundaryLengths_areAccepted() {
+        Company existing = company(CertStatus.APPROVED, null, List.of());
+        when(companyRepository.findByOwnerUserIdForUpdate(UID)).thenReturn(Optional.of(existing));
+        when(companyRepository.findById(COMPANY_ID)).thenReturn(Optional.of(existing));
+        String maxDescription = "a".repeat(CompanyService.MAX_DESCRIPTION_LENGTH);
+        String maxLogoUrl = "b".repeat(CompanyService.MAX_LOGO_URL_LENGTH);
+        String maxAddress = "c".repeat(CompanyService.MAX_ADDRESS_LENGTH);
+        String maxScale = "d".repeat(CompanyService.MAX_SCALE_LENGTH);
+        String maxIndustry = "e".repeat(CompanyService.MAX_INDUSTRY_LENGTH);
+        String maxCity = "f".repeat(CompanyService.MAX_CITY_LENGTH);
+        UpdateHomepageRequest req = new UpdateHomepageRequest(maxDescription, maxLogoUrl, maxAddress, maxScale,
+                maxIndustry, maxCity);
+
+        service.updateHomepage(UID, req);
+
+        verify(companyRepository).updateHomepage(COMPANY_ID, maxDescription, maxLogoUrl, maxAddress, maxScale,
+                maxIndustry, maxCity);
+    }
+
+    @Test
+    void updateHomepage_memberOnly_throws20003AndNeverUpdates() {
+        when(companyRepository.findByOwnerUserIdForUpdate(UID)).thenReturn(Optional.empty());
+        when(memberRepository.existsByUserId(UID)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.updateHomepage(UID,
+                new UpdateHomepageRequest("新简介", null, null, null, null, null)))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20003));
+        verify(companyRepository, never()).updateHomepage(anyLong(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void updateHomepage_noCompanyAndNotMember_throws30003() {
+        when(companyRepository.findByOwnerUserIdForUpdate(UID)).thenReturn(Optional.empty());
+        when(memberRepository.existsByUserId(UID)).thenReturn(false);
+
+        assertThatThrownBy(() -> service.updateHomepage(UID,
+                new UpdateHomepageRequest("新简介", null, null, null, null, null)))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(30003));
+        verify(companyRepository, never()).updateHomepage(anyLong(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void updateHomepage_nonApprovedStatuses_throw30005() {
+        for (CertStatus status : new CertStatus[]{CertStatus.DRAFT, CertStatus.REVIEWING, CertStatus.REJECTED}) {
+            when(companyRepository.findByOwnerUserIdForUpdate(UID))
+                    .thenReturn(Optional.of(company(status, null, List.of())));
+            assertThatThrownBy(() -> service.updateHomepage(UID,
+                    new UpdateHomepageRequest("新简介", null, null, null, null, null)))
+                    .as("status %s", status)
+                    .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(30005));
+        }
+        verify(companyRepository, never()).updateHomepage(anyLong(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void updateHomepage_frozenApproved_throws30013() {
+        when(companyRepository.findByOwnerUserIdForUpdate(UID))
+                .thenReturn(Optional.of(company(CertStatus.APPROVED, null, List.of(), true)));
+
+        assertThatThrownBy(() -> service.updateHomepage(UID,
+                new UpdateHomepageRequest("新简介", null, null, null, null, null)))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(30013));
+        verify(companyRepository, never()).updateHomepage(anyLong(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void updateHomepage_fieldTooLong_throws10002BeforeAnyLookup() {
+        List<UpdateHomepageRequest> invalidRequests = List.of(
+                new UpdateHomepageRequest("a".repeat(CompanyService.MAX_DESCRIPTION_LENGTH + 1),
+                        null, null, null, null, null),
+                new UpdateHomepageRequest(null, "b".repeat(CompanyService.MAX_LOGO_URL_LENGTH + 1),
+                        null, null, null, null),
+                new UpdateHomepageRequest(null, null, "c".repeat(CompanyService.MAX_ADDRESS_LENGTH + 1),
+                        null, null, null),
+                new UpdateHomepageRequest(null, null, null, "d".repeat(CompanyService.MAX_SCALE_LENGTH + 1),
+                        null, null),
+                new UpdateHomepageRequest(null, null, null, null, "e".repeat(CompanyService.MAX_INDUSTRY_LENGTH + 1),
+                        null),
+                new UpdateHomepageRequest(null, null, null, null, null,
+                        "f".repeat(CompanyService.MAX_CITY_LENGTH + 1)));
+        for (int i = 0; i < invalidRequests.size(); i++) {
+            UpdateHomepageRequest req = invalidRequests.get(i);
+            assertThatThrownBy(() -> service.updateHomepage(UID, req))
+                    .as("invalid request index %d", i)
+                    .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
+        }
+        verify(companyRepository, never()).findByOwnerUserIdForUpdate(anyLong());
+    }
+
+    @Test
+    void updateHomepage_nullRequest_throws10002() {
+        assertThatThrownBy(() -> service.updateHomepage(UID, null))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
+        verify(companyRepository, never()).findByOwnerUserIdForUpdate(anyLong());
     }
 }

@@ -73,6 +73,17 @@ class AuditLogServiceTest {
                 action, detail, null, null, null, null, at);
     }
 
+    private static AuditLogRow userWarnRow(long id, Long adminId, long targetUserId, String reason, Instant at) {
+        return new AuditLogRow(AnalyticsRepository.LOG_TYPE_USER_WARN, id, adminId, targetUserId,
+                "USER_WARNED", reason, null, null, null, null, at);
+    }
+
+    private static AuditLogRow adminOpRow(long id, String action, Long adminId, long targetId,
+                                          String detail, Instant at) {
+        return new AuditLogRow(AnalyticsRepository.LOG_TYPE_ADMIN_OP, id, adminId, targetId,
+                action, detail, null, null, null, null, at);
+    }
+
     private static OffsetDateTime at(Instant instant) {
         return OffsetDateTime.ofInstant(instant, ZoneId.systemDefault());
     }
@@ -345,5 +356,132 @@ class AuditLogServiceTest {
 
         assertThat(item.createdAt()).isNull();
         assertThat(item.summary()).isEqualTo("企业认证审核：提交");
+    }
+
+    // ------------------------------------------------------------------ 新来源（M8 §4.1）
+
+    @Test
+    void normalizeType_acceptsNewTypesAndRejectsUnknown() {
+        assertThat(AuditLogService.normalizeType("USER_WARN")).isEqualTo("USER_WARN");
+        assertThat(AuditLogService.normalizeType(" ADMIN_OP ")).isEqualTo("ADMIN_OP");
+        assertThat(AuditLogService.normalizeType(null)).isNull();
+        assertThatThrownBy(() -> AuditLogService.normalizeType("ADMIN_OPERATION"))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
+    }
+
+    @Test
+    void listAuditLogs_userWarnType_mapsTargetTypeUserAndSummaryAndReasonDetail() {
+        when(repository.auditLogCount("USER_WARN")).thenReturn(1L);
+        when(repository.auditLogPage("USER_WARN", 10, 0L)).thenReturn(List.of(
+                userWarnRow(4, 1L, 44L, "发布虚假职位", BASE)));
+
+        PageResult<AuditLogItem> result = service.listAuditLogs("USER_WARN", 1, 10);
+
+        AuditLogItem item = result.items().get(0);
+        assertThat(item.id()).isEqualTo("USER_WARN-4");
+        assertThat(item.logType()).isEqualTo("USER_WARN");
+        assertThat(item.actorId()).isEqualTo(1L);
+        assertThat(item.targetType()).isEqualTo("USER");
+        assertThat(item.targetId()).isEqualTo(44L);
+        assertThat(item.summary()).isEqualTo("用户警告");
+        assertThat(item.detail()).isEqualTo("发布虚假职位");
+        assertThat(item.createdAt()).isEqualTo(at(BASE));
+    }
+
+    @Test
+    void listAuditLogs_adminOpType_mapsTargetTypeSystemAndBlankDetailToNull() {
+        when(repository.auditLogCount("ADMIN_OP")).thenReturn(1L);
+        when(repository.auditLogPage("ADMIN_OP", 10, 0L)).thenReturn(List.of(
+                adminOpRow(9, "ROLE_CREATED", 1L, 3L, "   ", BASE)));
+
+        PageResult<AuditLogItem> result = service.listAuditLogs("ADMIN_OP", 1, 10);
+
+        AuditLogItem item = result.items().get(0);
+        assertThat(item.id()).isEqualTo("ADMIN_OP-9");
+        assertThat(item.logType()).isEqualTo("ADMIN_OP");
+        assertThat(item.targetType()).isEqualTo("SYSTEM");
+        assertThat(item.targetId()).isEqualTo(3L);
+        assertThat(item.summary()).isEqualTo("角色权限：新建角色");
+        assertThat(item.detail()).isNull();
+    }
+
+    @Test
+    void toItem_adminOp_mapsAllKnownActionsToChineseSummary() {
+        String[][] mappings = {
+                {"ADMIN_CREATED", "管理员账号：创建"},
+                {"ADMIN_STATUS", "管理员账号：状态变更"},
+                {"ADMIN_ROLE_CHANGED", "管理员账号：修改角色"},
+                {"ADMIN_PASSWORD_RESET", "管理员账号：重置密码"},
+                {"ROLE_CREATED", "角色权限：新建角色"},
+                {"ROLE_UPDATED", "角色权限：修改角色"},
+                {"ROLE_DELETED", "角色权限：删除角色"},
+                {"DICT_CREATED", "数据字典：新增"},
+                {"DICT_UPDATED", "数据字典：修改"},
+                {"DICT_DELETED", "数据字典：删除"},
+                {"ANNOUNCEMENT_CREATED", "公告管理：新建"},
+                {"ANNOUNCEMENT_UPDATED", "公告管理：修改"},
+                {"ANNOUNCEMENT_DELETED", "公告管理：删除"},
+                {"RISK_CONFIG_UPDATED", "风控规则：更新配置"},
+                {"SENSITIVE_WORD_CREATED", "敏感词库：新增"},
+                {"SENSITIVE_WORD_UPDATED", "敏感词库：修改"},
+                {"SENSITIVE_WORD_DELETED", "敏感词库：删除"},
+                {"SENSITIVE_WORDS_BATCH", "敏感词库：批量新增"},
+        };
+        for (String[] pair : mappings) {
+            AuditLogItem item = AuditLogService.toItem(
+                    adminOpRow(1, pair[0], 1L, 0L, "detail-" + pair[0], BASE));
+            assertThat(item.summary()).as("action %s", pair[0]).isEqualTo(pair[1]);
+            assertThat(item.detail()).isEqualTo("detail-" + pair[0]);
+            assertThat(item.targetType()).isEqualTo("SYSTEM");
+        }
+    }
+
+    @Test
+    void toItem_adminOp_unknownOrMissingActionFallbacks() {
+        AuditLogItem unknown = AuditLogService.toItem(adminOpRow(2, "CUSTOM_EVENT", 1L, 0L, "d", BASE));
+        assertThat(unknown.summary()).isEqualTo("CUSTOM_EVENT");
+        assertThat(unknown.detail()).isEqualTo("d");
+
+        AuditLogItem blank = AuditLogService.toItem(adminOpRow(3, "  ", 1L, 0L, null, BASE));
+        assertThat(blank.summary()).isNull();
+        assertThat(blank.detail()).isNull();
+    }
+
+    @Test
+    void listAuditLogsForExport_returnsMappedRowsAndPassesTypeAndLimit() {
+        when(repository.auditLogPage("USER_WARN", 5000, 0L)).thenReturn(List.of(
+                userWarnRow(4, 1L, 44L, "违规", BASE)));
+        when(repository.auditLogPage(null, 5000, 0L)).thenReturn(null);
+
+        List<AuditLogItem> filtered = service.listAuditLogsForExport("USER_WARN", 5000);
+        assertThat(filtered).extracting(AuditLogItem::id).containsExactly("USER_WARN-4");
+        assertThat(((AuditLogItem) filtered.get(0)).summary()).isEqualTo("用户警告");
+
+        assertThat(service.listAuditLogsForExport(null, 5000)).isEmpty();
+    }
+
+    @Test
+    void listAuditLogsForExport_invalidType_throws10002WithoutQuerying() {
+        assertThatThrownBy(() -> service.listAuditLogsForExport("BOGUS", 5000))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
+        verifyNoInteractions(repository);
+    }
+
+    @Test
+    void listAuditLogsForExport_unionFailure_fallsBackAndLimitsRows() {
+        when(repository.auditLogPage(null, 5000, 0L))
+                .thenThrow(new DataAccessResourceFailureException("union failed"));
+        when(repository.auditLogRowsBySource("COMPANY_AUDIT")).thenReturn(List.of(
+                companyRow(1, "APPROVE", null, 1L, 10L, BASE.minusSeconds(10)),
+                companyRow(2, "REJECT", null, 1L, 11L, BASE.minusSeconds(50))));
+        when(repository.auditLogRowsBySource("USER_WARN")).thenReturn(List.of(
+                userWarnRow(3, 1L, 44L, "警告", BASE)));
+        when(repository.auditLogRowsBySource("ADMIN_OP")).thenReturn(List.of(
+                adminOpRow(4, "ADMIN_CREATED", 1L, 9L, "phone=1, role=OPS", BASE.minusSeconds(20))));
+
+        List<AuditLogItem> rows = service.listAuditLogsForExport(null, 2);
+
+        assertThat(rows).extracting(AuditLogItem::id).containsExactly("USER_WARN-3", "COMPANY_AUDIT-1");
+        verify(repository).auditLogRowsBySource("ADMIN_OP");
     }
 }

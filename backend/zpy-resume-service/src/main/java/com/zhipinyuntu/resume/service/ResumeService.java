@@ -17,6 +17,8 @@ import com.zhipinyuntu.resume.dto.TalentSummary;
 import com.zhipinyuntu.resume.dto.VisibilityResponse;
 import com.zhipinyuntu.resume.error.ResumeErrorCode;
 import com.zhipinyuntu.resume.repository.ResumeRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -41,12 +43,17 @@ import java.util.UUID;
  *   <li>人才搜索（仅 HR，否则 20003）：仅检索 {@code visibility=OPEN_TO_RECOMMEND} 的简历，
  *       支持 keyword / city / category 过滤，按 updatedAt DESC 分页，仅返回脱敏摘要 {@link TalentSummary}；</li>
  *   <li>AI 诊断：调用 AI-PRS-02，失败 41003；成功保存 {@code lastDiagnosis + diagnosedAt}。</li>
+ *   <li>简历向量（M8 契约 §6）：create / update / setDefault / setVisibility 成功后 best-effort 调
+ *       {@link AiClient#embedResume}（传保存后的最新文档，含 visibility）；delete 成功后 best-effort
+ *       {@link AiClient#removeResume}；同步调用内部 catch，失败不影响主流程与返回。</li>
  * </ul>
  *
  * @author zhipinyuntu
  */
 @Service
 public class ResumeService {
+
+    private static final Logger log = LoggerFactory.getLogger(ResumeService.class);
 
     /** 管理端角色：可查看任意简历。 */
     public static final String ROLE_ADMIN = "ADMIN";
@@ -105,7 +112,9 @@ public class ResumeService {
         applyRequest(doc, request);
         doc.setCreatedAt(now);
         doc.setUpdatedAt(now);
-        return ResumeResponse.from(resumeRepository.save(doc));
+        ResumeDocument saved = resumeRepository.save(doc);
+        embedQuietly(saved);
+        return ResumeResponse.from(saved);
     }
 
     /**
@@ -116,7 +125,9 @@ public class ResumeService {
         ResumeDocument doc = requireOwned(uid, id);
         applyRequest(doc, request);
         doc.setUpdatedAt(OffsetDateTime.now().toString());
-        return ResumeResponse.from(resumeRepository.save(doc));
+        ResumeDocument saved = resumeRepository.save(doc);
+        embedQuietly(saved);
+        return ResumeResponse.from(saved);
     }
 
     /**
@@ -128,7 +139,9 @@ public class ResumeService {
         resumeRepository.clearDefaultFlag(uid);
         doc.setIsDefault(true);
         doc.setUpdatedAt(OffsetDateTime.now().toString());
-        return ResumeResponse.from(resumeRepository.save(doc));
+        ResumeDocument saved = resumeRepository.save(doc);
+        embedQuietly(saved);
+        return ResumeResponse.from(saved);
     }
 
     /**
@@ -145,6 +158,7 @@ public class ResumeService {
         doc.setVisibility(visibility);
         doc.setUpdatedAt(OffsetDateTime.now().toString());
         ResumeDocument saved = resumeRepository.save(doc);
+        embedQuietly(saved);
         return new VisibilityResponse(saved.getId(), ResumeVisibility.normalize(saved.getVisibility()));
     }
 
@@ -215,6 +229,7 @@ public class ResumeService {
         ResumeDocument doc = requireOwned(uid, id);
         boolean wasDefault = doc.getIsDefault();
         resumeRepository.deleteById(doc.getId());
+        removeVectorQuietly(doc.getId());
         if (!wasDefault) {
             return;
         }
@@ -263,6 +278,34 @@ public class ResumeService {
             throw new BizException(CommonErrorCode.FORBIDDEN);
         }
         return doc;
+    }
+
+    /**
+     * 简历向量写入（best-effort）：同步调用，内部 catch 所有异常，不影响主流程与返回。
+     */
+    private void embedQuietly(ResumeDocument doc) {
+        if (doc == null || doc.getId() == null) {
+            return;
+        }
+        try {
+            aiClient.embedResume(doc);
+        } catch (RuntimeException ex) {
+            log.warn("简历向量同步失败（忽略）id={}: {}", doc.getId(), ex.toString());
+        }
+    }
+
+    /**
+     * 简历向量删除（best-effort）：同步调用，内部 catch 所有异常，不影响主流程与返回。
+     */
+    private void removeVectorQuietly(String id) {
+        if (id == null) {
+            return;
+        }
+        try {
+            aiClient.removeResume(id);
+        } catch (RuntimeException ex) {
+            log.warn("简历向量删除失败（忽略）id={}: {}", id, ex.toString());
+        }
     }
 
     /**

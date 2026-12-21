@@ -231,20 +231,27 @@ function hasOwnKey(map: Record<string, unknown>, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(map, key);
 }
 
-/** 操作日志来源类型（§3.2 type）：COMPANY_AUDIT 企业审核 / JOB_REVIEW 职位审核 / REPORT_HANDLE 举报处置 / USER_STATUS 用户管理 */
+/**
+ * 操作日志来源类型（§3.2 type；M8_CONTRACTS §4.1 追加 USER_WARN / ADMIN_OP，顺序与后端聚合类型顺序一致）：
+ * COMPANY_AUDIT 企业审核 / JOB_REVIEW 职位审核 / REPORT_HANDLE 举报处置 / USER_STATUS 用户管理 /
+ * USER_WARN 用户警告 / ADMIN_OP 管理操作
+ */
 export const LOG_TYPE: Record<string, TagMeta> = {
   COMPANY_AUDIT: { label: '企业审核', type: 'primary' },
   JOB_REVIEW: { label: '职位审核', type: 'warning' },
   REPORT_HANDLE: { label: '举报处置', type: 'danger' },
   USER_STATUS: { label: '用户管理', type: 'info' },
+  USER_WARN: { label: '用户警告', type: 'warning' },
+  ADMIN_OP: { label: '管理操作', type: 'primary' },
 };
 
-/** 操作日志对象类型（§3.2 targetType）：COMPANY 企业 / JOB 职位 / REPORT 举报 / USER 用户 */
+/** 操作日志对象类型（§3.2 targetType；M8_CONTRACTS §4.1 追加 SYSTEM 系统配置） */
 export const TARGET_TYPE: Record<string, string> = {
   COMPANY: '企业',
   JOB: '职位',
   REPORT: '举报',
   USER: '用户',
+  SYSTEM: '系统配置',
 };
 
 /** 中枢任务类型（§3.3 taskType）：MATCH_EVALUATE 匹配评估 / INTERVIEW_QUESTIONS 面试出题 / INTERVIEW_EVALUATE 面试评估 */

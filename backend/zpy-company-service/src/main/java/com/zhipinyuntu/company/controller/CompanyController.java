@@ -5,10 +5,15 @@ import com.zhipinyuntu.common.result.Result;
 import com.zhipinyuntu.company.dto.CompanyPublicResponse;
 import com.zhipinyuntu.company.dto.CompanyResponse;
 import com.zhipinyuntu.company.dto.FileUploadResponse;
+import com.zhipinyuntu.company.dto.LogoUploadResponse;
 import com.zhipinyuntu.company.dto.UpdateCompanyRequest;
+import com.zhipinyuntu.company.dto.UpdateHomepageRequest;
 import com.zhipinyuntu.company.service.CompanyFileService;
 import com.zhipinyuntu.company.service.CompanyService;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -51,6 +56,33 @@ public class CompanyController {
     }
 
     /**
+     * 上传企业 Logo（HR-ENT-04 / M8_CONTRACTS §2）：multipart {@code file}（jpg/jpeg/png/webp，≤2MB）；
+     * 存 S3 {@code company/logo/{uuid}.{ext}}；返回 {@code {logoUrl: "/api/company/files/public/company/logo/{uuid}.{ext}"}}。
+     * 类型不符 60001，超限 60005，上传失败 60004。
+     */
+    @PostMapping("/files/logo")
+    public Result<LogoUploadResponse> uploadLogo(
+            @RequestParam(value = "file", required = false) MultipartFile file) {
+        Roles.requireHr();
+        return Result.ok(companyFileService.uploadLogo(file));
+    }
+
+    /**
+     * 公开读取企业 Logo（{@code @PublicApi}，M8_CONTRACTS §2）：仅允许 {@code company/logo/} 前缀，
+     * 否则 10002「文件不存在」；对象缺失同样 10002「文件不存在」；
+     * 返回字节 + 按扩展名的 Content-Type + {@code Cache-Control: public, max-age=86400}。
+     */
+    @PublicApi
+    @GetMapping("/files/public/{*key}")
+    public ResponseEntity<byte[]> getPublicFile(@PathVariable("key") String key) {
+        CompanyFileService.PublicFile file = companyFileService.getPublicFile(key);
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(file.contentType()))
+                .header(HttpHeaders.CACHE_CONTROL, "public, max-age=86400")
+                .body(file.data());
+    }
+
+    /**
      * 查询自己的公司（HR-ENT-02 / 03）：返回公司对象；无则 data=null。
      */
     @GetMapping("/companies/mine")
@@ -65,6 +97,16 @@ public class CompanyController {
     @PutMapping("/companies/mine")
     public Result<CompanyResponse> saveMine(@Valid @RequestBody UpdateCompanyRequest request) {
         return Result.ok(companyService.saveMine(Roles.requireHr(), request));
+    }
+
+    /**
+     * 更新企业主页展示信息（HR-ENT-04 / M8_CONTRACTS §2）：owner-only（成员 20003）；
+     * 仅 APPROVED 且未冻结可改（否则 30005 / 30013）；无企业 30003；
+     * body {@code {description?, logoUrl?, address?, scale?, industry?, city?}}（全部可选，传非 null 即覆盖）。
+     */
+    @PutMapping("/companies/mine/homepage")
+    public Result<CompanyResponse> updateHomepage(@Valid @RequestBody UpdateHomepageRequest request) {
+        return Result.ok(companyService.updateHomepage(Roles.requireHr(), request));
     }
 
     /**

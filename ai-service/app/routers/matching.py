@@ -1,35 +1,91 @@
-"""职位匹配路由（AI-MTC）：向量化入库（占位）、匹配评估（M1）、推荐（占位）。"""
+"""职位匹配路由：向量化入库 / 删除（AI-MTC-01）、匹配评估（AI-MTC-02）、向量召回推荐（AI-MTC-03）。
 
-from fastapi import APIRouter, status
-from fastapi.responses import JSONResponse
+- ``POST /api/ai/matching/embed``：本地 embedding（bge-small-zh-v1.5 ONNX，512 维）→ Milvus upsert；
+- ``POST /api/ai/matching/embed/remove``：按业务类型 + id 列表删除向量；
+- ``POST /api/ai/matching/evaluate``：DeepSeek 匹配评估（M1，保持既有实现不变）；
+- ``POST /api/ai/matching/recommend``：Milvus 向量召回（queryId / queryText / city / category 过滤）。
+"""
 
-from app.core.errors import not_implemented
-from app.schemas.common import DEFAULT_ERROR_RESPONSES, NotImplementedResponse
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Body
+from pydantic import ValidationError
+
+from app.core.errors import AIError
+from app.schemas.common import DEFAULT_ERROR_RESPONSES
 from app.schemas.matching import (
+    MatchingEmbedRemoveRequest,
+    MatchingEmbedRemoveResponse,
     MatchingEmbedRequest,
+    MatchingEmbedResponse,
     MatchingEvaluateRequest,
     MatchingEvaluateResponse,
     MatchingRecommendRequest,
+    MatchingRecommendResponse,
 )
-from app.services import capabilities
+from app.services import capabilities, matching_vector
 
 router = APIRouter(prefix="/api/ai/matching", tags=["职位匹配 AI-MTC"])
 
 
+def _remove_validation_error(exc: ValidationError, raw: Any) -> AIError:
+    """``/embed/remove`` 请求校验失败 → 422 VALIDATION_ERROR（requirement 固定 AI-MTC-01）。"""
+    errors = exc.errors()
+    first = errors[0] if errors else {}
+    location = ".".join(str(part) for part in first.get("loc", ()))
+    detail = str(first.get("msg", "参数不合法"))
+    message = f"请求参数校验失败：{location + ' ' if location else ''}{detail}"[:300]
+    trace_id = raw.get("traceId") if isinstance(raw, dict) and isinstance(raw.get("traceId"), str) else None
+    return AIError(
+        code="VALIDATION_ERROR",
+        message=message,
+        requirement="AI-MTC-01",
+        status_code=422,
+        trace_id=trace_id,
+    )
+
+
 @router.post(
     "/embed",
-    status_code=status.HTTP_501_NOT_IMPLEMENTED,
-    response_model=NotImplementedResponse,
+    response_model=MatchingEmbedResponse,
+    responses=DEFAULT_ERROR_RESPONSES,
     summary="简历 / 岗位画像 Embedding 写入 Milvus（AI-MTC-01）",
-    response_description="M1 占位：DeepSeek 无 embedding 接口（PRD D19），向量召回延期",
 )
-async def embed_matching_vectors(payload: MatchingEmbedRequest | None = None) -> JSONResponse:
-    """AI-MTC-01 职位匹配（向量检索 · Embedding 入库）——M1 保持 501 占位。
+async def embed_matching_vectors(payload: MatchingEmbedRequest) -> MatchingEmbedResponse:
+    """AI-MTC-01 向量化入库：本地 ONNX embedding（CLS pooling + L2 归一化，512 维）→ Milvus upsert。
 
-    DeepSeek 无 embedding 接口（PRD D19）：M1 推荐采用 ES 检索 + 简历意向 / 技能规则实现；
-    Milvus 向量化入库待引入 embedding 能力后启用。当前固定返回 HTTP 501（不返回编造结果）。
+    请求体：``{items:[{id, type:"JOB"|"RESUME", text, city?, category?, status?, visibility?}], traceId?}``
+    （items 1-100 条；id 1-64；text 去空白非空 ≤4000，超长截断 2000 字符再送模型；
+    JOB 默认 ``status="PUBLISHED"``、RESUME 默认 ``visibility="PRIVATE"``）。
+
+    响应：``{provider:"local", model:"bge-small-zh-v1.5", dimension:512, count, ids}``。
+    错误：模型缺失 503 ``EMBEDDING_NOT_CONFIGURED``；推理异常 502 ``AI_UPSTREAM_ERROR``；
+    Milvus 不可用 503 ``MILVUS_UNAVAILABLE``。
     """
-    return not_implemented(requirement="AI-MTC-01", message="受限于 embedding 能力（PRD D19），后续里程碑实现")
+    return await matching_vector.embed_items(payload)
+
+
+@router.post(
+    "/embed/remove",
+    response_model=MatchingEmbedRemoveResponse,
+    responses=DEFAULT_ERROR_RESPONSES,
+    summary="删除简历 / 职位向量（AI-MTC-01）",
+)
+async def remove_matching_vectors(raw: dict[str, Any] = Body(...)) -> MatchingEmbedRemoveResponse:
+    """AI-MTC-01 向量删除：``{type:"JOB"|"RESUME", ids:[...], traceId?}``（ids 1-200 条）→ ``{"deleted": n}``。
+
+    集合不存在或记录不存在视为 0；校验失败 422 ``VALIDATION_ERROR``（requirement AI-MTC-01）；
+    Milvus 不可用 503 ``MILVUS_UNAVAILABLE``。
+
+    说明：本路由手动校验请求体（而非依赖全局校验处理器），使 422 错误的 requirement 归属 AI-MTC-01。
+    """
+    try:
+        payload = MatchingEmbedRemoveRequest.model_validate(raw)
+    except ValidationError as exc:
+        raise _remove_validation_error(exc, raw) from None
+    return await matching_vector.remove_vectors(payload)
 
 
 @router.post(
@@ -54,15 +110,21 @@ async def evaluate_matching(payload: MatchingEvaluateRequest) -> MatchingEvaluat
 
 @router.post(
     "/recommend",
-    status_code=status.HTTP_501_NOT_IMPLEMENTED,
-    response_model=NotImplementedResponse,
-    summary="职位 / 候选人推荐（AI-MTC-03）",
-    response_description="M1 占位：求职者侧推荐由 job-service 以 ES + 意向规则实现（PRD D19）",
+    response_model=MatchingRecommendResponse,
+    responses=DEFAULT_ERROR_RESPONSES,
+    summary="职位 / 候选人向量召回推荐（AI-MTC-03）",
 )
-async def recommend_matching(payload: MatchingRecommendRequest | None = None) -> JSONResponse:
-    """AI-MTC-03 职位匹配（推荐）——M1 保持 501 占位。
+async def recommend_matching(payload: MatchingRecommendRequest) -> MatchingRecommendResponse:
+    """AI-MTC-03 向量召回：``{sourceType, queryId?, queryText?, targetType, topK?, city?, category?, traceId?}``。
 
-    M1 求职者侧职位推荐由 job-service 直接采用 ES 检索 + 简历意向 / 技能规则实现（PRD D19）；
-    Milvus 向量召回与重排待 embedding 能力后在本接口启用。当前固定返回 HTTP 501（不返回编造的推荐列表）。
+    校验：``sourceType != targetType``（否则 422）、``queryId`` 或 ``queryText`` 至少一个（否则 422）。
+    逻辑：优先 ``queryId`` 从 sourceType 集合取向量（``queryMode="ID"``）；取不到且有 ``queryText`` →
+    用 ``queryText`` 实时向量化（``queryMode="TEXT"``）；都取不到 → ``queryMode="NONE", items:[]``。
+    检索 targetType 集合（jobs 过滤 ``status == "PUBLISHED"``；resumes 过滤
+    ``visibility == "OPEN_TO_RECOMMEND"``；city / category 可选过滤），按 score 降序返回 topK。
+
+    响应：``{targetType, queryMode, items:[{id, score, city, category}]}``。
+    错误：模型缺失 503 ``EMBEDDING_NOT_CONFIGURED``；推理异常 502 ``AI_UPSTREAM_ERROR``；
+    Milvus 不可用 503 ``MILVUS_UNAVAILABLE``。
     """
-    return not_implemented(requirement="AI-MTC-03", message="受限于 embedding 能力（PRD D19），后续里程碑实现")
+    return await matching_vector.recommend(payload)

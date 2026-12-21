@@ -60,17 +60,20 @@ public class InterviewEvaluateProcessor {
     private final AiInterviewClient aiInterviewClient;
     private final ObjectMapper objectMapper;
     private final Sleeper sleeper;
+    private final AiQuotaGate aiQuotaGate;
 
     public InterviewEvaluateProcessor(HubTaskRepository hubTaskRepository,
                                       ApplicationClient applicationClient,
                                       AiInterviewClient aiInterviewClient,
                                       ObjectMapper objectMapper,
-                                      Sleeper sleeper) {
+                                      Sleeper sleeper,
+                                      AiQuotaGate aiQuotaGate) {
         this.hubTaskRepository = hubTaskRepository;
         this.applicationClient = applicationClient;
         this.aiInterviewClient = aiInterviewClient;
         this.objectMapper = objectMapper;
         this.sleeper = sleeper;
+        this.aiQuotaGate = aiQuotaGate;
     }
 
     /**
@@ -196,7 +199,7 @@ public class InterviewEvaluateProcessor {
             String lastError = null;
             for (int attempt = 1; attempt <= ITEM_MAX_ATTEMPTS; attempt++) {
                 try {
-                    scoreResult = aiInterviewClient.score(scoreBody, traceId);
+                    scoreResult = scoreWithQuota(scoreBody, traceId);
                     break;
                 } catch (Exception ex) {
                     lastError = errorMessage(ex);
@@ -268,7 +271,7 @@ public class InterviewEvaluateProcessor {
         String lastError = null;
         for (int attempt = 1; attempt <= REPORT_MAX_ATTEMPTS; attempt++) {
             try {
-                report = aiInterviewClient.report(reportBody, traceId);
+                report = reportWithQuota(reportBody, traceId);
                 break;
             } catch (Exception ex) {
                 lastError = errorMessage(ex);
@@ -317,6 +320,34 @@ public class InterviewEvaluateProcessor {
                     inviteId, eventId, overallScore, rawItems.size(), traceId);
         } catch (Exception ex) {
             log.error("更新 hub_task DONE 失败 taskId={} inviteId={} eventId={}", taskId, inviteId, eventId, ex);
+        }
+    }
+
+    /**
+     * 以高优先级（面试类）获取 AI 并发配额后调用逐题评分；获取超时视为本次 AI 失败走既有重试路径。
+     */
+    private JsonNode scoreWithQuota(JsonNode scoreBody, String traceId) {
+        if (!aiQuotaGate.acquire(true, aiQuotaGate.acquireTimeoutMs())) {
+            throw new UpstreamException("等待 AI 配额超时");
+        }
+        try {
+            return aiInterviewClient.score(scoreBody, traceId);
+        } finally {
+            aiQuotaGate.release(true);
+        }
+    }
+
+    /**
+     * 以高优先级（面试类）获取 AI 并发配额后调用评估报告生成；获取超时视为本次 AI 失败走既有重试路径。
+     */
+    private JsonNode reportWithQuota(JsonNode reportBody, String traceId) {
+        if (!aiQuotaGate.acquire(true, aiQuotaGate.acquireTimeoutMs())) {
+            throw new UpstreamException("等待 AI 配额超时");
+        }
+        try {
+            return aiInterviewClient.report(reportBody, traceId);
+        } finally {
+            aiQuotaGate.release(true);
         }
     }
 

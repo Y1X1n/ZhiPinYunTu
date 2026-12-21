@@ -13,8 +13,10 @@ import com.zhipinyuntu.user.dto.AuthResponse;
 import com.zhipinyuntu.user.dto.LoginRequest;
 import com.zhipinyuntu.user.dto.RegisterRequest;
 import com.zhipinyuntu.user.dto.UserResponse;
+import com.zhipinyuntu.user.error.UserErrorCode;
 import com.zhipinyuntu.user.repository.AdminRoleRepository;
 import com.zhipinyuntu.user.repository.UserRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,6 +31,9 @@ import java.util.List;
  * <p>M7_CONTRACTS §0.3：ADMIN 登录时按 {@code admin_role_id} 关联角色权限写入 Token {@code perms} claim
  * （角色缺失兜底 {@code ["*"]}）；SEEKER / HR 不写 {@code perms}。</p>
  *
+ * <p>M8：当 {@code zpy.auth.register-require-code=true} 时，注册必须提供并校验 REGISTER 场景短信验证码
+ * （对手机号校验，缺失 / 错误 → 20009）；默认 false 行为与现状完全一致。</p>
+ *
  * @author zhipinyuntu
  */
 @Service
@@ -38,17 +43,24 @@ public class AuthService {
     private final PasswordHasher passwordHasher;
     private final JwtService jwtService;
     private final AdminRoleRepository adminRoleRepository;
+    private final VerificationCodeService verificationCodeService;
+    private final boolean registerRequireCode;
 
     public AuthService(UserRepository userRepository, PasswordHasher passwordHasher, JwtService jwtService,
-                       AdminRoleRepository adminRoleRepository) {
+                       AdminRoleRepository adminRoleRepository,
+                       VerificationCodeService verificationCodeService,
+                       @Value("${zpy.auth.register-require-code:false}") boolean registerRequireCode) {
         this.userRepository = userRepository;
         this.passwordHasher = passwordHasher;
         this.jwtService = jwtService;
         this.adminRoleRepository = adminRoleRepository;
+        this.verificationCodeService = verificationCodeService;
+        this.registerRequireCode = registerRequireCode;
     }
 
     /**
      * 注册（ACC-01）：仅允许注册 SEEKER / HR（禁止 ADMIN）；手机号重复返回 20006；成功后自动登录返回 Token。
+     * M8：开启 {@code register-require-code} 时校验 REGISTER 场景短信验证码（缺失 / 错误 → 20009）。
      */
     @Transactional
     public AuthResponse register(RegisterRequest request) {
@@ -59,6 +71,13 @@ public class AuthService {
         String phone = request.phone().trim();
         if (userRepository.existsByPhone(phone)) {
             throw new BizException(CommonErrorCode.PHONE_ALREADY_REGISTERED);
+        }
+        if (registerRequireCode) {
+            String code = request.code() == null ? "" : request.code().trim();
+            if (code.isEmpty()) {
+                throw new BizException(UserErrorCode.VERIFICATION_CODE_INVALID);
+            }
+            verificationCodeService.verifyAndConsume(phone, VerificationCodeService.SCENE_REGISTER, code);
         }
         String passwordHash = passwordHasher.hash(request.password());
         long uid;

@@ -4,6 +4,11 @@ server:
 spring:
   application:
     name: zpy-user-service
+  servlet:
+    multipart:
+      # 业务层显式校验 2MB 上限（M8 头像上传，超出返回 60005）；容器层放宽以避免未到业务校验即被容器拒绝
+      max-file-size: 20MB
+      max-request-size: 25MB
   cloud:
     nacos:
       discovery:
@@ -28,12 +33,44 @@ spring:
     default-schema: user_svc
     create-schemas: true
     locations: classpath:db/migration
+  # Kafka 生产者：String 序列化（消息信封为 UTF-8 JSON 字符串，key=eventId；M8 警告站内信通知）
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:127.0.0.1:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        # 通知为 best-effort：broker 不可用时最多阻塞 5s 即返回，不拖垮警告接口
+        max.block.ms: 5000
 
 # JWT（ACC-02）：所有业务服务与网关共用同一 secret；生产环境必须用环境变量 JWT_SECRET 覆盖默认开发密钥
 zpy:
   jwt:
     secret: ${JWT_SECRET:zpy-dev-jwt-secret-change-me-0123456789}
     expire-hours: ${JWT_EXPIRE_HOURS:168}
+  # 对象存储（S3 兼容 RustFS；M8 头像上传，默认值同 company-service）
+  s3:
+    endpoint: ${S3_ENDPOINT:http://127.0.0.1:9000}
+    access-key: ${S3_ACCESS_KEY:minioadmin}
+    secret-key: ${S3_SECRET_KEY:minioadmin}
+    bucket: ${S3_BUCKET:zpy}
+  # 邮件通道（M8 找回密码 / 注册验证码；host 为空=未配置，返回 21008）
+  mail:
+    host: ${MAIL_HOST:}
+    port: ${MAIL_PORT:1025}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    from: ${MAIL_FROM:noreply@zhipinyuntu.local}
+    auth: ${MAIL_SMTP_AUTH:false}
+    starttls: ${MAIL_STARTTLS:false}
+    ssl: ${MAIL_SSL:false}
+  # 短信通道（M8 验证码 HTTP webhook；webhook-url 为空=未配置，返回 21009）
+  sms:
+    webhook-url: ${SMS_WEBHOOK_URL:}
+    webhook-token: ${SMS_WEBHOOK_TOKEN:}
+  auth:
+    # 注册是否强制校验短信验证码（默认 false：行为与既有注册一致）
+    register-require-code: ${REGISTER_REQUIRE_CODE:false}
 
 management:
   endpoints:

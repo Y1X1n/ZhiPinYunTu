@@ -51,6 +51,23 @@ class Settings(BaseSettings):
     # 语音能力（AI-VOC-01/02）走 DeepSeek 工具 API：{DEEPSEEK_BASE_URL}/v1/tools/asr 与 /v1/tools/tts，
     # 复用同一套 Key 与 BASE_URL，无需单独配置（PRD D21）
 
+    # ---- 本地向量召回（AI-MTC-01/03；D19 更新：本地 ONNX embedding + Milvus，M8）----
+    embedding_model_dir: str = Field(
+        default="",
+        validation_alias="EMBEDDING_MODEL_DIR",
+        description="本地 embedding 模型目录（为空时使用 {ai-service}/models/bge-small-zh-v1.5）",
+    )
+    milvus_uri: str = Field(
+        default="http://127.0.0.1:19530",
+        validation_alias="MILVUS_URI",
+        description="Milvus 服务地址",
+    )
+    milvus_token: str = Field(
+        default="",
+        validation_alias="MILVUS_TOKEN",
+        description="Milvus 访问 Token（本地未开启鉴权时为空）",
+    )
+
     # ---- AI 面试（M2）----
     interview_question_count: int = Field(
         default=5,
@@ -111,6 +128,14 @@ class Settings(BaseSettings):
     def tts_endpoint(self) -> str:
         """TTS 端点：{DEEPSEEK_BASE_URL}/v1/tools/tts（DeepSeek 工具 API）。"""
         return f"{self.deepseek_base_url.strip().rstrip('/')}/v1/tools/tts"
+
+    @property
+    def embedding_model_path(self) -> Path:
+        """本地 embedding 模型目录：显式配置优先，否则 {ai-service}/models/bge-small-zh-v1.5。"""
+        configured = self.embedding_model_dir.strip()
+        if configured:
+            return Path(configured)
+        return BASE_DIR / "models" / "bge-small-zh-v1.5"
 
     @property
     def is_dev(self) -> bool:

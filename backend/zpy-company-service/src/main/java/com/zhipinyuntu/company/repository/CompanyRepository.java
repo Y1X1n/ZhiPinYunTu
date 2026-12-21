@@ -143,6 +143,28 @@ public class CompanyRepository {
     }
 
     /**
+     * 更新企业主页展示信息（M8_CONTRACTS §2 / HR-ENT-04，仅 APPROVED 且未冻结由 service 校验）：
+     * 只更新 description / logo_url / address / scale / industry / city，不改 name / credit_code / qual_files。
+     */
+    public int updateHomepage(long id, String description, String logoUrl, String address, String scale,
+                              String industry, String city) {
+        return jdbcClient.sql("""
+                        UPDATE company_svc.companies
+                        SET description = :description, logo_url = :logoUrl, address = :address, scale = :scale,
+                            industry = :industry, city = :city, updated_at = now()
+                        WHERE id = :id
+                        """)
+                .param("id", id)
+                .param("description", description, Types.VARCHAR)
+                .param("logoUrl", logoUrl, Types.VARCHAR)
+                .param("address", address, Types.VARCHAR)
+                .param("scale", scale, Types.VARCHAR)
+                .param("industry", industry, Types.VARCHAR)
+                .param("city", city, Types.VARCHAR)
+                .update();
+    }
+
+    /**
      * 提交认证：DRAFT/REJECTED → REVIEWING，写 submitted_at、清空 reject_reason。
      */
     public int markSubmitted(long id) {

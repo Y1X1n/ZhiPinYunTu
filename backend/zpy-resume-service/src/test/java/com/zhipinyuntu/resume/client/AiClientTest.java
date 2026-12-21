@@ -1,7 +1,14 @@
 package com.zhipinyuntu.resume.client;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import com.zhipinyuntu.common.error.BizException;
+import com.zhipinyuntu.resume.domain.Education;
+import com.zhipinyuntu.resume.domain.Experience;
+import com.zhipinyuntu.resume.domain.Intent;
+import com.zhipinyuntu.resume.domain.Project;
+import com.zhipinyuntu.resume.domain.ResumeDocument;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -9,14 +16,17 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * AiClient 单测（本地 HttpServer 桩）：诊断 / 附件解析请求格式与响应解析、失败映射（41003 / 41004）。
+ * AiClient 单测（本地 HttpServer 桩）：诊断 / 附件解析请求格式与响应解析、失败映射（41003 / 41004）；
+ * M8 §6：简历向量写入 / 移除 / 推荐请求格式与解析、文本截断、各种失败吞掉返回空 / void。
  */
 class AiClientTest {
 
@@ -129,5 +139,141 @@ class AiClientTest {
         respond("/api/ai/resume/diagnose", 200, "{\"completenessScore\":1}");
         aiClient.diagnose(Map.of("selfEvaluation", "中文评价"));
         assertThat(lastBody.get()).contains("中文评价");
+    }
+
+    // ---- M8 §6 / §11.2：简历向量同步与召回 ----
+
+    private static ResumeDocument resumeDoc(String id, String visibility) {
+        ResumeDocument d = new ResumeDocument();
+        d.setId(id);
+        d.setUserId(11L);
+        d.setVisibility(visibility);
+        d.setSkills(List.of("Java", "Spring Boot"));
+        d.setIntent(new Intent("上海", "Java开发", 15000, 25000, "FULL_TIME"));
+        d.setSelfEvaluation("五年后端开发经验");
+        d.setExperiences(List.of(new Experience("某公司", "高级工程师", "2020-07", "2023-06", "负责交易系统")));
+        d.setProjects(List.of(new Project("网关项目", "负责人", "2021-01", "2021-12", "统一鉴权网关")));
+        d.setEducations(List.of(new Education("某大学", "计算机", "本科", "2016-09", "2020-06")));
+        return d;
+    }
+
+    @Test
+    void embedResume_postsResumeItemWithTextAndMetadata() throws Exception {
+        respond("/api/ai/matching/embed", 200,
+                "{\"provider\":\"local\",\"model\":\"bge-small-zh-v1.5\",\"dimension\":512,\"count\":1,\"ids\":[\"res-1\"]}");
+
+        aiClient.embedResume(resumeDoc("res-1", "OPEN_TO_RECOMMEND"));
+
+        assertThat(lastPath.get()).isEqualTo("/api/ai/matching/embed");
+        assertThat(lastContentType.get()).startsWith("application/json");
+        JsonNode root = new ObjectMapper().readTree(lastBody.get());
+        JsonNode item = root.get("items").get(0);
+        assertThat(item.get("id").asText()).isEqualTo("res-1");
+        assertThat(item.get("type").asText()).isEqualTo("RESUME");
+        assertThat(item.get("city").asText()).isEqualTo("上海");
+        assertThat(item.get("category").asText()).isEqualTo("Java开发");
+        assertThat(item.get("visibility").asText()).isEqualTo("OPEN_TO_RECOMMEND");
+        assertThat(item.get("text").asText())
+                .contains("Java Spring Boot", "Java开发", "上海", "五年后端开发经验",
+                        "高级工程师 某公司", "负责交易系统", "网关项目", "统一鉴权网关", "某大学 计算机 本科");
+    }
+
+    @Test
+    void embedResume_truncatesTextTo1500_andNormalizesLegacyVisibility() throws Exception {
+        respond("/api/ai/matching/embed", 200, "{\"count\":1}");
+        ResumeDocument doc = resumeDoc("res-long", null);
+        doc.setSelfEvaluation("长".repeat(3000));
+
+        aiClient.embedResume(doc);
+
+        JsonNode item = new ObjectMapper().readTree(lastBody.get()).get("items").get(0);
+        assertThat(item.get("text").asText()).hasSize(AiClient.MAX_EMBED_TEXT_LENGTH);
+        // 历史文档缺省 visibility 归一为 APPLICATIONS_ONLY（不发送 null）
+        assertThat(item.get("visibility").asText()).isEqualTo("APPLICATIONS_ONLY");
+    }
+
+    @Test
+    void embedResume_swallowsUpstreamErrorAndUnreachable() {
+        respond("/api/ai/matching/embed", 503,
+                "{\"code\":\"MILVUS_UNAVAILABLE\",\"message\":\"向量检索服务暂不可用\",\"requirement\":\"AI-MTC-01\"}");
+        assertThatCode(() -> aiClient.embedResume(resumeDoc("res-1", "OPEN_TO_RECOMMEND")))
+                .doesNotThrowAnyException();
+        AiClient down = new AiClient("http://127.0.0.1:1");
+        assertThatCode(() -> down.embedResume(resumeDoc("res-1", "OPEN_TO_RECOMMEND")))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void removeResume_postsTypeAndIds() {
+        respond("/api/ai/matching/embed/remove", 200, "{\"deleted\":1}");
+
+        aiClient.removeResume("res-1");
+
+        assertThat(lastPath.get()).isEqualTo("/api/ai/matching/embed/remove");
+        assertThat(lastContentType.get()).startsWith("application/json");
+        assertThat(lastBody.get()).contains("\"type\":\"RESUME\"").contains("\"ids\":[\"res-1\"]");
+    }
+
+    @Test
+    void removeResume_swallowsUpstreamErrorAndUnreachable() {
+        respond("/api/ai/matching/embed/remove", 503, "{\"code\":\"MILVUS_UNAVAILABLE\"}");
+        assertThatCode(() -> aiClient.removeResume("res-1")).doesNotThrowAnyException();
+        AiClient down = new AiClient("http://127.0.0.1:1");
+        assertThatCode(() -> down.removeResume("res-1")).doesNotThrowAnyException();
+    }
+
+    @Test
+    void recommendResumes_postsJobQueryAndParsesItems() {
+        respond("/api/ai/matching/recommend", 200,
+                "{\"targetType\":\"RESUME\",\"queryMode\":\"ID\",\"items\":["
+                        + "{\"id\":\"res-1\",\"score\":0.91,\"city\":\"上海\",\"category\":\"Java开发\"},"
+                        + "{\"id\":\"res-2\",\"score\":0.8}]}");
+
+        List<String> ids = aiClient.recommendResumes("100", "Java后端 Java Spring Boot", 6);
+
+        assertThat(ids).containsExactly("res-1", "res-2");
+        assertThat(lastPath.get()).isEqualTo("/api/ai/matching/recommend");
+        assertThat(lastContentType.get()).startsWith("application/json");
+        assertThat(lastBody.get())
+                .contains("\"sourceType\":\"JOB\"")
+                .contains("\"queryId\":\"100\"")
+                .contains("\"queryText\":\"Java后端 Java Spring Boot\"")
+                .contains("\"targetType\":\"RESUME\"")
+                .contains("\"topK\":6");
+    }
+
+    @Test
+    void recommendResumes_parsesNumericIdsAndSkipsMalformedEntries() {
+        respond("/api/ai/matching/recommend", 200,
+                "{\"targetType\":\"RESUME\",\"items\":[{\"score\":0.9},{\"id\":123},{\"id\":\"res-2\"}]}");
+
+        assertThat(aiClient.recommendResumes(null, "Java", 5)).containsExactly("123", "res-2");
+    }
+
+    @Test
+    void recommendResumes_upstream503OrInvalidStructure_returnsEmpty() {
+        respond("/api/ai/matching/recommend", 503,
+                "{\"code\":\"MILVUS_UNAVAILABLE\",\"message\":\"down\",\"requirement\":\"AI-MTC-03\",\"traceId\":\"t\"}");
+        assertThat(aiClient.recommendResumes("100", "Java", 6)).isEmpty();
+    }
+
+    @Test
+    void recommendResumes_missingItems_returnsEmpty() {
+        respond("/api/ai/matching/recommend", 200, "{\"targetType\":\"RESUME\",\"queryMode\":\"NONE\"}");
+        assertThat(aiClient.recommendResumes("100", "Java", 6)).isEmpty();
+    }
+
+    @Test
+    void recommendResumes_unreachable_returnsEmpty() {
+        AiClient down = new AiClient("http://127.0.0.1:1");
+        assertThat(down.recommendResumes("100", "Java", 6)).isEmpty();
+    }
+
+    @Test
+    void embedResume_nullOrBlankId_isNoOp() {
+        assertThatCode(() -> aiClient.embedResume(null)).doesNotThrowAnyException();
+        ResumeDocument blank = resumeDoc(" ", "OPEN_TO_RECOMMEND");
+        assertThatCode(() -> aiClient.embedResume(blank)).doesNotThrowAnyException();
+        assertThat(lastPath.get()).isNull();
     }
 }

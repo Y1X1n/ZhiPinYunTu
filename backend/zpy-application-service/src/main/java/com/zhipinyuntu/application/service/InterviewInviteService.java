@@ -281,14 +281,31 @@ public class InterviewInviteService {
             Application app = applicationRepository.findById(fresh.applicationId()).orElse(null);
             return toSeekerView(fresh, app);
         }
-        Long companyId = companyClient.getCompanyId(authorization);
-        if (companyId == null || invite.companyId() != companyId) {
-            throw new BizException(CommonErrorCode.FORBIDDEN);
-        }
+        requireHrCompany(invite, authorization);
         InterviewInvite fresh = refreshAfterLazyExpire(invite);
         Application app = applicationRepository.findById(fresh.applicationId()).orElse(null);
         InterviewSession session = sessionRepository.findByInviteId(fresh.id()).orElse(null);
         return toHrView(fresh, app, session);
+    }
+
+    /**
+     * HR 归属校验辅助（M8_CONTRACTS §7 录音回放复用）：邀约不存在 40040；HR 无企业或非邀约所属企业 20003。
+     */
+    public InterviewInvite requireHrCompanyInvite(long inviteId, String authorization) {
+        InterviewInvite invite = inviteRepository.findById(inviteId)
+                .orElseThrow(() -> new BizException(ApplicationErrorCode.INVITE_NOT_FOUND));
+        requireHrCompany(invite, authorization);
+        return invite;
+    }
+
+    /**
+     * 校验 HR 自己的公司 id 与邀约所属企业一致（companyClient 转发 HR Authorization 取 mine）；否则 20003。
+     */
+    void requireHrCompany(InterviewInvite invite, String authorization) {
+        Long companyId = companyClient.getCompanyId(authorization);
+        if (companyId == null || invite.companyId() != companyId) {
+            throw new BizException(CommonErrorCode.FORBIDDEN);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -402,12 +419,7 @@ public class InterviewInviteService {
      * 通知候选人（{@code INVITE_WITHDRAWN}）。
      */
     public InviteHrView withdraw(long hrUid, String authorization, long id) {
-        InterviewInvite invite = inviteRepository.findById(id)
-                .orElseThrow(() -> new BizException(ApplicationErrorCode.INVITE_NOT_FOUND));
-        Long companyId = companyClient.getCompanyId(authorization);
-        if (companyId == null || invite.companyId() != companyId) {
-            throw new BizException(CommonErrorCode.FORBIDDEN);
-        }
+        InterviewInvite invite = requireHrCompanyInvite(id, authorization);
         // 已过截止时间的邀约先落库懒过期（随后状态守卫按 40041 拒绝撤回）
         lazyExpiryService.expireInviteIfDue(invite);
         WithdrawOutcome outcome = transactionTemplate.execute(status -> {

@@ -62,12 +62,14 @@ class SystemConfigServiceTest {
 
     @Mock
     private SystemConfigRepository repository;
+    @Mock
+    private AdminAuditService adminAuditService;
 
     private SystemConfigService service;
 
     @BeforeEach
     void setUp() {
-        service = new SystemConfigService(repository);
+        service = new SystemConfigService(repository, adminAuditService);
     }
 
     private static DictItem dict(long id, String type, String label, int sortOrder, boolean enabled) {
@@ -137,7 +139,7 @@ class SystemConfigServiceTest {
         DictItem created = dict(100, "city", "武汉", 18, true);
         when(repository.insertDictItem("city", "武汉", 18)).thenReturn(created);
 
-        DictItemResponse item = service.createDictItem(new CreateDictItemRequest(" city ", " 武汉 ", null));
+        DictItemResponse item = service.createDictItem(ADMIN_ID, new CreateDictItemRequest(" city ", " 武汉 ", null));
 
         assertThat(item.id()).isEqualTo(100L);
         assertThat(item.type()).isEqualTo("city");
@@ -153,7 +155,7 @@ class SystemConfigServiceTest {
         when(repository.findDictItemByTypeAndLabel("city", "武汉")).thenReturn(Optional.empty());
         when(repository.insertDictItem("city", "武汉", 3)).thenReturn(dict(100, "city", "武汉", 3, true));
 
-        DictItemResponse item = service.createDictItem(new CreateDictItemRequest("city", "武汉", 3));
+        DictItemResponse item = service.createDictItem(ADMIN_ID, new CreateDictItemRequest("city", "武汉", 3));
 
         assertThat(item.sortOrder()).isEqualTo(3);
         verify(repository, never()).maxDictSortOrder(anyString());
@@ -161,10 +163,10 @@ class SystemConfigServiceTest {
 
     @Test
     void createDictItem_invalidTypeOrLabel_throws10002() {
-        expectCode(() -> service.createDictItem(new CreateDictItemRequest(null, "武汉", null)), 10002);
-        expectCode(() -> service.createDictItem(new CreateDictItemRequest("bad", "武汉", null)), 10002);
-        expectCode(() -> service.createDictItem(new CreateDictItemRequest("city", "  ", null)), 10002);
-        expectCode(() -> service.createDictItem(new CreateDictItemRequest("city", "名".repeat(51), null)), 10002);
+        expectCode(() -> service.createDictItem(ADMIN_ID, new CreateDictItemRequest(null, "武汉", null)), 10002);
+        expectCode(() -> service.createDictItem(ADMIN_ID, new CreateDictItemRequest("bad", "武汉", null)), 10002);
+        expectCode(() -> service.createDictItem(ADMIN_ID, new CreateDictItemRequest("city", "  ", null)), 10002);
+        expectCode(() -> service.createDictItem(ADMIN_ID, new CreateDictItemRequest("city", "名".repeat(51), null)), 10002);
         verifyNoInteractions(repository);
     }
 
@@ -173,7 +175,7 @@ class SystemConfigServiceTest {
         when(repository.findDictItemByTypeAndLabel("city", "北京"))
                 .thenReturn(Optional.of(dict(13, "city", "北京", 1, true)));
 
-        assertThatThrownBy(() -> service.createDictItem(new CreateDictItemRequest("city", "北京", null)))
+        assertThatThrownBy(() -> service.createDictItem(ADMIN_ID, new CreateDictItemRequest("city", "北京", null)))
                 .isInstanceOfSatisfying(BizException.class, ex -> {
                     assertThat(ex.getCode()).isEqualTo(10002);
                     assertThat(ex.getMessage()).isEqualTo("该字典项已存在");
@@ -188,7 +190,7 @@ class SystemConfigServiceTest {
         when(repository.findDictItemByTypeAndLabel("city", "武汉2")).thenReturn(Optional.empty());
         when(repository.updateDictItem(5L, "武汉2", 5, false)).thenReturn(Optional.of(dict(5, "city", "武汉2", 5, false)));
 
-        DictItemResponse item = service.updateDictItem(5L, new UpdateDictItemRequest(" 武汉2 ", null, false));
+        DictItemResponse item = service.updateDictItem(ADMIN_ID, 5L, new UpdateDictItemRequest(" 武汉2 ", null, false));
 
         assertThat(item.label()).isEqualTo("武汉2");
         assertThat(item.sortOrder()).isEqualTo(5);
@@ -201,7 +203,7 @@ class SystemConfigServiceTest {
         when(repository.findDictItemByTypeAndLabel("city", "北京"))
                 .thenReturn(Optional.of(dict(13, "city", "北京", 1, true)));
 
-        assertThatThrownBy(() -> service.updateDictItem(5L, new UpdateDictItemRequest("北京", null, null)))
+        assertThatThrownBy(() -> service.updateDictItem(ADMIN_ID, 5L, new UpdateDictItemRequest("北京", null, null)))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
         verify(repository, never()).updateDictItem(anyLong(), anyString(), anyInt(), anyBoolean());
     }
@@ -213,7 +215,7 @@ class SystemConfigServiceTest {
                 .thenReturn(Optional.of(dict(5, "city", "武汉", 5, true)));
         when(repository.updateDictItem(5L, "武汉", 6, true)).thenReturn(Optional.of(dict(5, "city", "武汉", 6, true)));
 
-        DictItemResponse item = service.updateDictItem(5L, new UpdateDictItemRequest("武汉", 6, null));
+        DictItemResponse item = service.updateDictItem(ADMIN_ID, 5L, new UpdateDictItemRequest("武汉", 6, null));
 
         assertThat(item.sortOrder()).isEqualTo(6);
     }
@@ -222,18 +224,18 @@ class SystemConfigServiceTest {
     void updateDictItem_notFound_throws21007() {
         when(repository.findDictItemById(99L)).thenReturn(Optional.empty());
 
-        expectCode(() -> service.updateDictItem(99L, new UpdateDictItemRequest("名称", null, null)), 21007);
+        expectCode(() -> service.updateDictItem(ADMIN_ID, 99L, new UpdateDictItemRequest("名称", null, null)), 21007);
         verify(repository, never()).updateDictItem(anyLong(), anyString(), anyInt(), anyBoolean());
     }
 
     @Test
     void deleteDictItem_notFound_throws21007_successDeletes() {
         when(repository.findDictItemById(99L)).thenReturn(Optional.empty());
-        expectCode(() -> service.deleteDictItem(99L), 21007);
+        expectCode(() -> service.deleteDictItem(ADMIN_ID, 99L), 21007);
         verify(repository, never()).deleteDictItem(anyLong());
 
         when(repository.findDictItemById(5L)).thenReturn(Optional.of(dict(5, "city", "武汉", 5, true)));
-        service.deleteDictItem(5L);
+        service.deleteDictItem(ADMIN_ID, 5L);
         verify(repository).deleteDictItem(5L);
     }
 
@@ -380,7 +382,7 @@ class SystemConfigServiceTest {
         when(repository.updateAnnouncement(9L, "新标题", "新内容", "BANNER", null, true, 7, null, null))
                 .thenReturn(Optional.of(updated));
 
-        AnnouncementItem item = service.updateAnnouncement(9L,
+        AnnouncementItem item = service.updateAnnouncement(ADMIN_ID, 9L,
                 new AnnouncementRequest("新标题", "新内容", "BANNER", null, null, null, null, null));
 
         assertThat(item.title()).isEqualTo("新标题");
@@ -397,9 +399,9 @@ class SystemConfigServiceTest {
         when(repository.findAnnouncementById(9L))
                 .thenReturn(Optional.of(announcement(9L, "旧", "NOTICE", false, 0)));
 
-        expectCode(() -> service.updateAnnouncement(9L,
+        expectCode(() -> service.updateAnnouncement(ADMIN_ID, 9L,
                 new AnnouncementRequest("标题", "内容", null, null, null, null, null, null)), 10002);
-        expectCode(() -> service.updateAnnouncement(9L,
+        expectCode(() -> service.updateAnnouncement(ADMIN_ID, 9L,
                 new AnnouncementRequest("标题", "内容", "BAD", null, null, null, null, null)), 10002);
         verify(repository, never()).updateAnnouncement(anyLong(), anyString(), anyString(), anyString(),
                 any(), anyBoolean(), anyInt(), any(), any());
@@ -409,18 +411,18 @@ class SystemConfigServiceTest {
     void updateAnnouncement_notFound_throws21007() {
         when(repository.findAnnouncementById(99L)).thenReturn(Optional.empty());
 
-        expectCode(() -> service.updateAnnouncement(99L,
+        expectCode(() -> service.updateAnnouncement(ADMIN_ID, 99L,
                 new AnnouncementRequest("标题", "内容", "NOTICE", null, null, null, null, null)), 21007);
     }
 
     @Test
     void deleteAnnouncement_notFoundAndSuccess() {
         when(repository.findAnnouncementById(99L)).thenReturn(Optional.empty());
-        expectCode(() -> service.deleteAnnouncement(99L), 21007);
+        expectCode(() -> service.deleteAnnouncement(ADMIN_ID, 99L), 21007);
         verify(repository, never()).deleteAnnouncement(anyLong());
 
         when(repository.findAnnouncementById(9L)).thenReturn(Optional.of(announcement(9L, "标题", "NOTICE", true, 0)));
-        service.deleteAnnouncement(9L);
+        service.deleteAnnouncement(ADMIN_ID, 9L);
         verify(repository).deleteAnnouncement(9L);
     }
 
@@ -466,9 +468,9 @@ class SystemConfigServiceTest {
 
     @Test
     void updateRiskConfig_requiresBothFields() {
-        expectCode(() -> service.updateRiskConfig(new UpdateRiskConfigRequest(null, true)), 10002);
-        expectCode(() -> service.updateRiskConfig(new UpdateRiskConfigRequest(true, null)), 10002);
-        expectCode(() -> service.updateRiskConfig(new UpdateRiskConfigRequest(null, null)), 10002);
+        expectCode(() -> service.updateRiskConfig(ADMIN_ID, new UpdateRiskConfigRequest(null, true)), 10002);
+        expectCode(() -> service.updateRiskConfig(ADMIN_ID, new UpdateRiskConfigRequest(true, null)), 10002);
+        expectCode(() -> service.updateRiskConfig(ADMIN_ID, new UpdateRiskConfigRequest(null, null)), 10002);
         verifyNoInteractions(repository);
     }
 
@@ -479,7 +481,7 @@ class SystemConfigServiceTest {
         when(repository.findRiskConfigEntry("block_on_high"))
                 .thenReturn(Optional.of(new RiskConfigEntry("block_on_high", "true", T0)));
 
-        RiskConfigResponse response = service.updateRiskConfig(new UpdateRiskConfigRequest(true, true));
+        RiskConfigResponse response = service.updateRiskConfig(ADMIN_ID, new UpdateRiskConfigRequest(true, true));
 
         verify(repository).upsertRiskConfig("sensitive_enabled", "true");
         verify(repository).upsertRiskConfig("block_on_high", "true");
@@ -529,7 +531,7 @@ class SystemConfigServiceTest {
         when(repository.insertSensitiveWord("刷单", "违禁词", "MEDIUM"))
                 .thenReturn(word(1L, "刷单", "违禁词", "MEDIUM", true));
 
-        SensitiveWordItem item = service.createSensitiveWord(new CreateSensitiveWordRequest(" 刷单 ", null, null));
+        SensitiveWordItem item = service.createSensitiveWord(ADMIN_ID, new CreateSensitiveWordRequest(" 刷单 ", null, null));
 
         assertThat(item.word()).isEqualTo("刷单");
         assertThat(item.category()).isEqualTo("违禁词");
@@ -543,7 +545,7 @@ class SystemConfigServiceTest {
         when(repository.insertSensitiveWord("abc", "虚假高薪", "HIGH"))
                 .thenReturn(word(2L, "abc", "虚假高薪", "HIGH", true));
 
-        SensitiveWordItem item = service.createSensitiveWord(
+        SensitiveWordItem item = service.createSensitiveWord(ADMIN_ID, 
                 new CreateSensitiveWordRequest(" abc ", " 虚假高薪 ", "HIGH"));
 
         assertThat(item.category()).isEqualTo("虚假高薪");
@@ -554,7 +556,7 @@ class SystemConfigServiceTest {
     void createSensitiveWord_duplicateCaseInsensitive_throws10002WithMessage() {
         when(repository.findSensitiveWordByWordIgnoreCase("ABC")).thenReturn(Optional.of(word(1L, "abc", "违禁词", "MEDIUM", true)));
 
-        assertThatThrownBy(() -> service.createSensitiveWord(new CreateSensitiveWordRequest("ABC", null, null)))
+        assertThatThrownBy(() -> service.createSensitiveWord(ADMIN_ID, new CreateSensitiveWordRequest("ABC", null, null)))
                 .isInstanceOfSatisfying(BizException.class, ex -> {
                     assertThat(ex.getCode()).isEqualTo(10002);
                     assertThat(ex.getMessage()).isEqualTo("敏感词已存在");
@@ -564,11 +566,11 @@ class SystemConfigServiceTest {
 
     @Test
     void createSensitiveWord_invalidFields_throw10002() {
-        expectCode(() -> service.createSensitiveWord(new CreateSensitiveWordRequest(null, null, null)), 10002);
-        expectCode(() -> service.createSensitiveWord(new CreateSensitiveWordRequest("  ", null, null)), 10002);
-        expectCode(() -> service.createSensitiveWord(new CreateSensitiveWordRequest("词".repeat(51), null, null)), 10002);
-        expectCode(() -> service.createSensitiveWord(new CreateSensitiveWordRequest("词", "类".repeat(21), null)), 10002);
-        expectCode(() -> service.createSensitiveWord(new CreateSensitiveWordRequest("词", null, "CRITICAL")), 10002);
+        expectCode(() -> service.createSensitiveWord(ADMIN_ID, new CreateSensitiveWordRequest(null, null, null)), 10002);
+        expectCode(() -> service.createSensitiveWord(ADMIN_ID, new CreateSensitiveWordRequest("  ", null, null)), 10002);
+        expectCode(() -> service.createSensitiveWord(ADMIN_ID, new CreateSensitiveWordRequest("词".repeat(51), null, null)), 10002);
+        expectCode(() -> service.createSensitiveWord(ADMIN_ID, new CreateSensitiveWordRequest("词", "类".repeat(21), null)), 10002);
+        expectCode(() -> service.createSensitiveWord(ADMIN_ID, new CreateSensitiveWordRequest("词", null, "CRITICAL")), 10002);
         verifyNoInteractions(repository);
     }
 
@@ -579,7 +581,7 @@ class SystemConfigServiceTest {
         when(repository.updateSensitiveWord(1L, "旧词", "违规收费", "HIGH", false))
                 .thenReturn(Optional.of(word(1L, "旧词", "违规收费", "HIGH", false)));
 
-        SensitiveWordItem item = service.updateSensitiveWord(1L,
+        SensitiveWordItem item = service.updateSensitiveWord(ADMIN_ID, 1L,
                 new UpdateSensitiveWordRequest(null, "违规收费", "HIGH", false));
 
         assertThat(item.word()).isEqualTo("旧词");
@@ -594,7 +596,7 @@ class SystemConfigServiceTest {
         when(repository.findSensitiveWordByWordIgnoreCase("新词"))
                 .thenReturn(Optional.of(word(2L, "新词", "违禁词", "MEDIUM", true)));
 
-        assertThatThrownBy(() -> service.updateSensitiveWord(1L, new UpdateSensitiveWordRequest("新词", null, null, null)))
+        assertThatThrownBy(() -> service.updateSensitiveWord(ADMIN_ID, 1L, new UpdateSensitiveWordRequest("新词", null, null, null)))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
         verify(repository, never()).updateSensitiveWord(anyLong(), anyString(), anyString(), anyString(), anyBoolean());
 
@@ -603,7 +605,7 @@ class SystemConfigServiceTest {
         when(repository.updateSensitiveWord(1L, "旧词", "违禁词", "MEDIUM", true))
                 .thenReturn(Optional.of(word(1L, "旧词", "违禁词", "MEDIUM", true)));
 
-        SensitiveWordItem item = service.updateSensitiveWord(1L,
+        SensitiveWordItem item = service.updateSensitiveWord(ADMIN_ID, 1L,
                 new UpdateSensitiveWordRequest("旧词", null, null, null));
         assertThat(item.word()).isEqualTo("旧词");
     }
@@ -612,26 +614,26 @@ class SystemConfigServiceTest {
     void updateSensitiveWord_notFound_throws21007() {
         when(repository.findSensitiveWordById(99L)).thenReturn(Optional.empty());
 
-        expectCode(() -> service.updateSensitiveWord(99L, new UpdateSensitiveWordRequest("词", null, null, null)), 21007);
+        expectCode(() -> service.updateSensitiveWord(ADMIN_ID, 99L, new UpdateSensitiveWordRequest("词", null, null, null)), 21007);
     }
 
     @Test
     void updateSensitiveWord_invalidCategoryOrLevel_throws10002() {
         when(repository.findSensitiveWordById(1L)).thenReturn(Optional.of(word(1L, "词", "违禁词", "MEDIUM", true)));
 
-        expectCode(() -> service.updateSensitiveWord(1L, new UpdateSensitiveWordRequest(null, " ", null, null)), 10002);
-        expectCode(() -> service.updateSensitiveWord(1L, new UpdateSensitiveWordRequest(null, null, "BAD", null)), 10002);
+        expectCode(() -> service.updateSensitiveWord(ADMIN_ID, 1L, new UpdateSensitiveWordRequest(null, " ", null, null)), 10002);
+        expectCode(() -> service.updateSensitiveWord(ADMIN_ID, 1L, new UpdateSensitiveWordRequest(null, null, "BAD", null)), 10002);
         verify(repository, never()).updateSensitiveWord(anyLong(), anyString(), anyString(), anyString(), anyBoolean());
     }
 
     @Test
     void deleteSensitiveWord_notFoundAndSuccess() {
         when(repository.findSensitiveWordById(99L)).thenReturn(Optional.empty());
-        expectCode(() -> service.deleteSensitiveWord(99L), 21007);
+        expectCode(() -> service.deleteSensitiveWord(ADMIN_ID, 99L), 21007);
         verify(repository, never()).deleteSensitiveWord(anyLong());
 
         when(repository.findSensitiveWordById(1L)).thenReturn(Optional.of(word(1L, "词", "违禁词", "MEDIUM", true)));
-        service.deleteSensitiveWord(1L);
+        service.deleteSensitiveWord(ADMIN_ID, 1L);
         verify(repository).deleteSensitiveWord(1L);
     }
 
@@ -641,7 +643,7 @@ class SystemConfigServiceTest {
         when(repository.insertSensitiveWordIfAbsentIgnoreCase("新词A", "违禁词", "MEDIUM")).thenReturn(1);
         when(repository.insertSensitiveWordIfAbsentIgnoreCase("新词B", "违禁词", "MEDIUM")).thenReturn(1);
 
-        BatchSensitiveWordsResponse response = service.batchCreateSensitiveWords(
+        BatchSensitiveWordsResponse response = service.batchCreateSensitiveWords(ADMIN_ID, 
                 new BatchSensitiveWordsRequest(List.of("新词A", " 新词A ", "新词B", "  ", "已存在"), null, null));
 
         assertThat(response.created()).isEqualTo(2);
@@ -655,7 +657,7 @@ class SystemConfigServiceTest {
         when(repository.findAllWordLowerSet()).thenReturn(Set.of());
         when(repository.insertSensitiveWordIfAbsentIgnoreCase("并发词", "虚假高薪", "HIGH")).thenReturn(0);
 
-        BatchSensitiveWordsResponse response = service.batchCreateSensitiveWords(
+        BatchSensitiveWordsResponse response = service.batchCreateSensitiveWords(ADMIN_ID, 
                 new BatchSensitiveWordsRequest(List.of("并发词"), "虚假高薪", "HIGH"));
 
         assertThat(response.created()).isZero();
@@ -664,20 +666,20 @@ class SystemConfigServiceTest {
 
     @Test
     void batchCreateSensitiveWords_invalidInputs_throw10002() {
-        expectCode(() -> service.batchCreateSensitiveWords(new BatchSensitiveWordsRequest(null, null, null)), 10002);
-        expectCode(() -> service.batchCreateSensitiveWords(new BatchSensitiveWordsRequest(List.of(), null, null)), 10002);
-        expectCode(() -> service.batchCreateSensitiveWords(
+        expectCode(() -> service.batchCreateSensitiveWords(ADMIN_ID, new BatchSensitiveWordsRequest(null, null, null)), 10002);
+        expectCode(() -> service.batchCreateSensitiveWords(ADMIN_ID, new BatchSensitiveWordsRequest(List.of(), null, null)), 10002);
+        expectCode(() -> service.batchCreateSensitiveWords(ADMIN_ID, 
                 new BatchSensitiveWordsRequest(List.of("  ", "\t"), null, null)), 10002);
         List<String> tooMany = new ArrayList<>();
         for (int i = 0; i < 201; i++) {
             tooMany.add("词" + i);
         }
-        expectCode(() -> service.batchCreateSensitiveWords(new BatchSensitiveWordsRequest(tooMany, null, null)), 10002);
-        expectCode(() -> service.batchCreateSensitiveWords(
+        expectCode(() -> service.batchCreateSensitiveWords(ADMIN_ID, new BatchSensitiveWordsRequest(tooMany, null, null)), 10002);
+        expectCode(() -> service.batchCreateSensitiveWords(ADMIN_ID, 
                 new BatchSensitiveWordsRequest(List.of("词".repeat(51)), null, null)), 10002);
-        expectCode(() -> service.batchCreateSensitiveWords(
+        expectCode(() -> service.batchCreateSensitiveWords(ADMIN_ID, 
                 new BatchSensitiveWordsRequest(List.of("词"), null, "BAD")), 10002);
-        expectCode(() -> service.batchCreateSensitiveWords(
+        expectCode(() -> service.batchCreateSensitiveWords(ADMIN_ID, 
                 new BatchSensitiveWordsRequest(List.of("词"), "类".repeat(21), null)), 10002);
         verifyNoInteractions(repository);
     }
@@ -711,5 +713,105 @@ class SystemConfigServiceTest {
         assertThat(response.sensitiveEnabled()).isFalse();
         assertThat(response.blockOnHigh()).isFalse();
         assertThat(response.words()).isEmpty();
+    }
+
+    // ------------------------------------------------------------------ 管理审计（M8 M8-4）
+
+    @Test
+    void audit_dictMutations_recordEventsWithTypeLabelAndId() {
+        when(repository.findDictItemByTypeAndLabel("city", "武汉")).thenReturn(Optional.empty());
+        when(repository.maxDictSortOrder("city")).thenReturn(17);
+        when(repository.insertDictItem("city", "武汉", 18)).thenReturn(dict(100, "city", "武汉", 18, true));
+        service.createDictItem(ADMIN_ID, new CreateDictItemRequest("city", "武汉", null));
+        verify(adminAuditService).record(ADMIN_ID, AdminAuditService.ACTION_DICT_CREATED, 100L, "city: 武汉");
+
+        when(repository.findDictItemById(5L)).thenReturn(Optional.of(dict(5, "city", "武汉", 5, true)));
+        when(repository.findDictItemByTypeAndLabel("city", "武汉2")).thenReturn(Optional.empty());
+        when(repository.updateDictItem(5L, "武汉2", 5, false))
+                .thenReturn(Optional.of(dict(5, "city", "武汉2", 5, false)));
+        service.updateDictItem(ADMIN_ID, 5L, new UpdateDictItemRequest(" 武汉2 ", null, false));
+        verify(adminAuditService).record(ADMIN_ID, AdminAuditService.ACTION_DICT_UPDATED, 5L, "city: 武汉2");
+
+        when(repository.findDictItemById(6L)).thenReturn(Optional.of(dict(6, "job_category", "技术", 1, true)));
+        service.deleteDictItem(ADMIN_ID, 6L);
+        verify(adminAuditService).record(ADMIN_ID, AdminAuditService.ACTION_DICT_DELETED, 6L, "job_category: 技术");
+    }
+
+    @Test
+    void audit_announcementMutations_recordEventsWithTitleAndId() {
+        Announcement created = new Announcement(9L, "标题", "内容", "NOTICE", null, false, 0, null, null,
+                ADMIN_ID, T0, T0);
+        when(repository.insertAnnouncement("标题", "内容", "NOTICE", null, false, 0, null, null, ADMIN_ID))
+                .thenReturn(created);
+        service.createAnnouncement(ADMIN_ID,
+                new AnnouncementRequest("标题", "内容", null, null, null, null, null, null));
+        verify(adminAuditService).record(ADMIN_ID, AdminAuditService.ACTION_ANNOUNCEMENT_CREATED, 9L, "标题");
+
+        Announcement updated = new Announcement(9L, "新标题", "新内容", "BANNER", null, true, 7, null, null,
+                ADMIN_ID, T0, T0);
+        when(repository.findAnnouncementById(9L))
+                .thenReturn(Optional.of(announcement(9L, "旧标题", "NOTICE", true, 7)));
+        when(repository.updateAnnouncement(9L, "新标题", "新内容", "BANNER", null, true, 7, null, null))
+                .thenReturn(Optional.of(updated));
+        service.updateAnnouncement(ADMIN_ID, 9L,
+                new AnnouncementRequest("新标题", "新内容", "BANNER", null, null, null, null, null));
+        verify(adminAuditService).record(ADMIN_ID, AdminAuditService.ACTION_ANNOUNCEMENT_UPDATED, 9L, "新标题");
+
+        service.deleteAnnouncement(ADMIN_ID, 9L);
+        verify(adminAuditService).record(ADMIN_ID, AdminAuditService.ACTION_ANNOUNCEMENT_DELETED, 9L, "旧标题");
+    }
+
+    @Test
+    void audit_updateRiskConfig_recordsConfigBooleanFlags() {
+        when(repository.findRiskConfigEntry("sensitive_enabled"))
+                .thenReturn(Optional.of(new RiskConfigEntry("sensitive_enabled", "true", T0)));
+        when(repository.findRiskConfigEntry("block_on_high"))
+                .thenReturn(Optional.of(new RiskConfigEntry("block_on_high", "false", T0)));
+
+        service.updateRiskConfig(ADMIN_ID, new UpdateRiskConfigRequest(true, false));
+
+        verify(adminAuditService).record(ADMIN_ID, AdminAuditService.ACTION_RISK_CONFIG_UPDATED, null,
+                "sensitiveEnabled=true, blockOnHigh=false");
+    }
+
+    @Test
+    void audit_sensitiveWordMutations_recordEvents() {
+        when(repository.findSensitiveWordByWordIgnoreCase("刷单")).thenReturn(Optional.empty());
+        when(repository.insertSensitiveWord("刷单", "违禁词", "MEDIUM"))
+                .thenReturn(word(1L, "刷单", "违禁词", "MEDIUM", true));
+        service.createSensitiveWord(ADMIN_ID, new CreateSensitiveWordRequest(" 刷单 ", null, null));
+        verify(adminAuditService).record(ADMIN_ID, AdminAuditService.ACTION_SENSITIVE_WORD_CREATED, 1L, "刷单");
+
+        when(repository.findSensitiveWordById(1L)).thenReturn(Optional.of(word(1L, "旧词", "违禁词", "MEDIUM", true)));
+        when(repository.updateSensitiveWord(1L, "旧词", "违规收费", "HIGH", false))
+                .thenReturn(Optional.of(word(1L, "旧词", "违规收费", "HIGH", false)));
+        service.updateSensitiveWord(ADMIN_ID, 1L, new UpdateSensitiveWordRequest(null, "违规收费", "HIGH", false));
+        verify(adminAuditService).record(ADMIN_ID, AdminAuditService.ACTION_SENSITIVE_WORD_UPDATED, 1L, "旧词");
+
+        when(repository.findSensitiveWordById(2L)).thenReturn(Optional.of(word(2L, "躺赚", "夸大承诺", "MEDIUM", true)));
+        service.deleteSensitiveWord(ADMIN_ID, 2L);
+        verify(adminAuditService).record(ADMIN_ID, AdminAuditService.ACTION_SENSITIVE_WORD_DELETED, 2L, "躺赚");
+    }
+
+    @Test
+    void audit_batchCreateSensitiveWords_recordsCreatedAndSkipped() {
+        when(repository.findAllWordLowerSet()).thenReturn(Set.of("已存在"));
+        when(repository.insertSensitiveWordIfAbsentIgnoreCase("新词A", "违禁词", "MEDIUM")).thenReturn(1);
+        when(repository.insertSensitiveWordIfAbsentIgnoreCase("新词B", "违禁词", "MEDIUM")).thenReturn(1);
+
+        service.batchCreateSensitiveWords(ADMIN_ID,
+                new BatchSensitiveWordsRequest(List.of("新词A", "新词B", "已存在"), null, null));
+
+        verify(adminAuditService).record(ADMIN_ID, AdminAuditService.ACTION_SENSITIVE_WORDS_BATCH, null,
+                "created=2, skipped=1");
+    }
+
+    @Test
+    void audit_failedMutations_doNotRecordAuditEvents() {
+        when(repository.findDictItemById(99L)).thenReturn(Optional.empty());
+        expectCode(() -> service.deleteDictItem(ADMIN_ID, 99L), 21007);
+        expectCode(() -> service.updateRiskConfig(ADMIN_ID, new UpdateRiskConfigRequest(null, true)), 10002);
+        expectCode(() -> service.createSensitiveWord(ADMIN_ID, new CreateSensitiveWordRequest("", null, null)), 10002);
+        verifyNoInteractions(adminAuditService);
     }
 }

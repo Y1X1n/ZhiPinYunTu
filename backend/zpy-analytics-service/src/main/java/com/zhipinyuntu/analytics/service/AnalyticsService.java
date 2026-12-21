@@ -3,6 +3,7 @@ package com.zhipinyuntu.analytics.service;
 import com.zhipinyuntu.analytics.client.AiInsightClient;
 import com.zhipinyuntu.analytics.client.CompanyClient;
 import com.zhipinyuntu.analytics.dto.AdminDashboardResponse;
+import com.zhipinyuntu.analytics.dto.ForecastResponse;
 import com.zhipinyuntu.analytics.dto.HrDashboardResponse;
 import com.zhipinyuntu.analytics.dto.InsightResponse;
 import com.zhipinyuntu.analytics.dto.JobStats;
@@ -48,6 +49,8 @@ public class AnalyticsService {
     public static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     /** 趋势天数（含今天）。 */
     static final int TREND_DAYS = 7;
+    /** 预测分析统计窗口天数（含今天，M8_CONTRACTS §4.2 近 30 天趋势）。 */
+    static final int FORECAST_TREND_DAYS = 30;
     /** AI 洞察分析范围（M3_CONTRACTS §5 AI-ANL-01）。 */
     static final String SCOPE_HR = "HR";
     static final String SCOPE_PLATFORM = "PLATFORM";
@@ -101,6 +104,42 @@ public class AnalyticsService {
     public InsightResponse hrInsight(String authorization) {
         HrDashboardResponse stats = hrDashboard(authorization);
         return aiInsightClient.insight(SCOPE_HR, stats);
+    }
+
+    /**
+     * HR AI 趋势预测（M8_CONTRACTS §4.2 / HR-ANA-03）：组装真实统计（hrDashboard 同口径数据 +
+     * 近 30 天投递 / 新增职位趋势 + Offer 平均响应天数）调 AI（scope=HR），返回 AI 响应体原样。
+     * 无公司时按全 0 看板 + 空趋势 / null 响应天数组装（不查询统计表）。
+     */
+    public ForecastResponse hrForecast(String authorization) {
+        Long companyId = companyClient.getCompanyId(authorization);
+        LocalDate today = LocalDate.now(clock);
+        boolean hasCompany = companyId != null && companyId > 0;
+        HrDashboardResponse dashboard = hasCompany ? buildHrDashboard(companyId, today) : emptyHrDashboard(today);
+        LocalDate from = today.minusDays(FORECAST_TREND_DAYS - 1);
+        List<DailyCount> appTrend = List.of();
+        List<DailyCount> jobTrend = List.of();
+        Double avgOfferResponseDays = null;
+        if (hasCompany) {
+            appTrend = safe("application trend 30d(companyId=" + companyId + ")",
+                    () -> repository.hrApplicationTrend(companyId, from, today), List.of());
+            jobTrend = safe("job trend 30d(companyId=" + companyId + ")",
+                    () -> repository.hrJobTrend(companyId, from, today), List.of());
+            Double rawAvgDays = safe("offers avg response days(companyId=" + companyId + ")",
+                    () -> repository.hrAvgOfferResponseDays(companyId), null);
+            avgOfferResponseDays = roundScore(rawAvgDays);
+        }
+        Map<String, Object> stats = new LinkedHashMap<>();
+        stats.put("jobs", dashboard.jobs());
+        stats.put("applications", dashboard.applications());
+        stats.put("interviews", dashboard.interviews());
+        stats.put("offers", dashboard.offers());
+        stats.put("conversion", dashboard.conversion());
+        stats.put("trend", dashboard.trend());
+        stats.put("recentApplications", dailySeries(appTrend, from, today, "applications"));
+        stats.put("recentJobs", dailySeries(jobTrend, from, today, "jobs"));
+        stats.put("avgOfferResponseDays", avgOfferResponseDays);
+        return aiInsightClient.forecast(SCOPE_HR, stats);
     }
 
     private HrDashboardResponse buildHrDashboard(long companyId, LocalDate today) {
@@ -215,6 +254,49 @@ public class AnalyticsService {
     public InsightResponse adminInsight() {
         AdminDashboardResponse stats = adminDashboard();
         return aiInsightClient.insight(SCOPE_PLATFORM, stats);
+    }
+
+    /**
+     * 平台 AI 趋势预测（M8_CONTRACTS §4.2 / AI-ANL-02）：组装真实统计（adminDashboard 同口径数据 +
+     * 近 30 天投递 / 新增职位趋势）调 AI（scope=PLATFORM），返回 AI 响应体原样。
+     */
+    public ForecastResponse adminForecast() {
+        LocalDate today = LocalDate.now(clock);
+        AdminDashboardResponse dashboard = adminDashboard();
+        LocalDate from = today.minusDays(FORECAST_TREND_DAYS - 1);
+        List<DailyCount> appTrend = safe("application trend 30d(platform)",
+                () -> repository.applicationTrend(from, today), List.of());
+        List<DailyCount> jobTrend = safe("job trend 30d(platform)",
+                () -> repository.jobTrend(from, today), List.of());
+        Map<String, Object> stats = new LinkedHashMap<>();
+        stats.put("users", dashboard.users());
+        stats.put("companies", dashboard.companies());
+        stats.put("jobs", dashboard.jobs());
+        stats.put("applications", dashboard.applications());
+        stats.put("interviews", dashboard.interviews());
+        stats.put("offers", dashboard.offers());
+        stats.put("hub", dashboard.hub());
+        stats.put("trend", dashboard.trend());
+        stats.put("recentApplications", dailySeries(appTrend, from, today, "applications"));
+        stats.put("recentJobs", dailySeries(jobTrend, from, today, "jobs"));
+        return aiInsightClient.forecast(SCOPE_PLATFORM, stats);
+    }
+
+    /**
+     * 近 N 天逐日序列（含起止日、缺失日补 0），每点为 {@code {date, <valueKey>}}（保持日期升序）。
+     */
+    private static List<Map<String, Object>> dailySeries(List<DailyCount> counts, LocalDate from, LocalDate to,
+                                                         String valueKey) {
+        Map<String, Long> byDate = toDateMap(counts);
+        List<Map<String, Object>> series = new ArrayList<>();
+        for (LocalDate date = from; !date.isAfter(to); date = date.plusDays(1)) {
+            String key = date.toString();
+            Map<String, Object> point = new LinkedHashMap<>();
+            point.put("date", key);
+            point.put(valueKey, byDate.getOrDefault(key, 0L));
+            series.add(point);
+        }
+        return series;
     }
 
     private static List<AdminDashboardResponse.TrendPoint> buildAdminTrend(List<DailyCount> appCounts,

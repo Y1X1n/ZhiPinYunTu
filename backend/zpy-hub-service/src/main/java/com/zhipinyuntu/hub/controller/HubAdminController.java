@@ -3,11 +3,14 @@ package com.zhipinyuntu.hub.controller;
 import com.zhipinyuntu.common.result.PageResult;
 import com.zhipinyuntu.common.result.Result;
 import com.zhipinyuntu.hub.dto.HubTaskItem;
+import com.zhipinyuntu.hub.service.AiQuotaGate;
 import com.zhipinyuntu.hub.service.HubTaskAdminService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Map;
 
 /**
  * 中枢管理端接口（HUB-05，M4_CONTRACTS §3.3 {@code /api/hub/admin}）。
@@ -22,9 +25,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class HubAdminController {
 
     private final HubTaskAdminService hubTaskAdminService;
+    private final AiQuotaGate aiQuotaGate;
 
-    public HubAdminController(HubTaskAdminService hubTaskAdminService) {
+    public HubAdminController(HubTaskAdminService hubTaskAdminService, AiQuotaGate aiQuotaGate) {
         this.hubTaskAdminService = hubTaskAdminService;
+        this.aiQuotaGate = aiQuotaGate;
     }
 
     /**
@@ -42,5 +47,15 @@ public class HubAdminController {
             @RequestParam(value = "pageSize", required = false, defaultValue = "10") int pageSize) {
         Roles.requireAdmin("log:view");
         return Result.ok(hubTaskAdminService.listTasks(status, taskType, keyword, page, pageSize));
+    }
+
+    /**
+     * AI 并发配额快照（M8_CONTRACTS §8 / HUB-06）：{@code {maxTotal, maxBatch, activeTotal, activeBatch,
+     * waitingHigh, waitingLow}}；要求 ADMIN 且具备权限点 {@code log:view}。
+     */
+    @GetMapping("/quota")
+    public Result<Map<String, Object>> quota() {
+        Roles.requireAdmin("log:view");
+        return Result.ok(aiQuotaGate.snapshot());
     }
 }

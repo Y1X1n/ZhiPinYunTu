@@ -1,19 +1,28 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { ApiError, fetchAdminDashboard, fetchAdminInsight } from '../api';
-import type { AdminDashboardStats, AnalyticsInsight } from '../api';
+import {
+  ApiError,
+  exportAdminOverview,
+  fetchAdminDashboard,
+  fetchAdminForecast,
+  fetchAdminInsight,
+} from '../api';
+import type { AdminDashboardStats, AnalyticsInsight, ForecastResponse } from '../api';
 import StatCard from '../components/StatCard.vue';
 import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { applicationStatusMeta } from '../utils/dict';
-import type { TagType } from '../utils/dict';
+import type { TagMeta, TagType } from '../utils/dict';
 import { formatNumber, formatPercent } from '../utils/format';
 
 /**
- * 数据分析（PRD 8.3 / ADM-ANA-01 ~ ADM-ANA-03，M3_CONTRACTS §2、§6.3）：
+ * 数据分析（PRD 8.3 / ADM-ANA-01 ~ ADM-ANA-03，M3_CONTRACTS §2、§6.3；M8_CONTRACTS §4.2、§4.3、§12.1）：
  * - GET /api/analytics/admin/dashboard 一次加载：核心指标卡片、申请状态分布（中文排行 + 细条）、
  *   近 7 天趋势（投递 / 新增职位两个系列，纯 CSS 柱状）；
  * - 「AI 运营分析」按钮 → POST /api/analytics/admin/insight（loading）→ 展示 summary / highlights / suggestions 卡片；
+ * - 「AI 趋势预测」区域：「生成平台趋势预测」按钮 → POST /api/analytics/admin/forecast（不自动调用）→
+ *   展示 summary、需求趋势 / 招聘难度等级标签与分数、预计到岗天数区间、供需缺口、风险与行动建议；
+ * - 页头「导出汇总报表」→ GET /api/analytics/admin/export?type=overview（带 token fetch blob → 下载 CSV）；
  * - 刷新按钮；loading / 错误重试 / 空态。
  */
 
@@ -217,6 +226,90 @@ async function onGenerateInsight(): Promise<void> {
   }
 }
 
+/* ------------------------------ AI 趋势预测 ------------------------------ */
+
+const forecast = ref<ForecastResponse | null>(null);
+const forecastLoading = ref(false);
+const forecastError = ref('');
+
+/** 需求趋势等级 → 中文标签 + 软色标签类型 */
+function demandLevelMeta(level: string): TagMeta {
+  switch (level) {
+    case 'RISING':
+      return { label: '上升', type: 'success' };
+    case 'FALLING':
+      return { label: '下降', type: 'warning' };
+    case 'STABLE':
+    default:
+      return { label: '平稳', type: 'info' };
+  }
+}
+
+/** 招聘难度等级 → 中文标签 + 软色标签类型 */
+function difficultyLevelMeta(level: string): TagMeta {
+  switch (level) {
+    case 'HIGH':
+      return { label: '高', type: 'danger' };
+    case 'MEDIUM':
+      return { label: '中', type: 'warning' };
+    case 'LOW':
+    default:
+      return { label: '低', type: 'success' };
+  }
+}
+
+/** 评分条宽度（0-100 钳制） */
+function clampScore(score: number): number {
+  if (typeof score !== 'number' || !Number.isFinite(score)) {
+    return 0;
+  }
+  return Math.min(100, Math.max(0, score));
+}
+
+/** 供需比展示：null / 非法值显示 `—`，数值保留最多 2 位小数 */
+function ratioText(ratio: number | null | undefined): string {
+  if (typeof ratio !== 'number' || !Number.isFinite(ratio)) {
+    return '—';
+  }
+  return String(Math.round(ratio * 100) / 100);
+}
+
+async function onGenerateForecast(): Promise<void> {
+  if (forecastLoading.value) {
+    return;
+  }
+  forecastLoading.value = true;
+  forecastError.value = '';
+  try {
+    forecast.value = await fetchAdminForecast();
+  } catch (err) {
+    const message = errorMessage(err, '生成 AI 趋势预测失败，请稍后重试');
+    forecastError.value = message;
+    ElMessage.error(message);
+  } finally {
+    forecastLoading.value = false;
+  }
+}
+
+/* ------------------------------ 导出汇总报表 ------------------------------ */
+
+const exporting = ref(false);
+
+async function onExportOverview(): Promise<void> {
+  if (exporting.value) {
+    return;
+  }
+  exporting.value = true;
+  try {
+    await exportAdminOverview();
+    ElMessage.success('汇总报表已开始下载');
+  } catch (err) {
+    ElMessage.error(errorMessage(err, '导出汇总报表失败，请稍后重试'));
+  } finally {
+    exporting.value = false;
+  }
+}
+
 onMounted(() => {
   void loadStats();
 });
@@ -227,10 +320,11 @@ onMounted(() => {
     <header class="page-head">
       <div class="page-head-main">
         <h1 class="page-head-title zpy-display">平台运营数据</h1>
-        <p class="page-head-desc">核心指标、申请状态分布、近 7 天趋势与 AI 运营分析</p>
+        <p class="page-head-desc">核心指标、申请状态分布、近 7 天趋势、AI 运营分析与趋势预测</p>
       </div>
       <div class="page-head-actions">
         <el-button :loading="loading" @click="loadStats">刷新</el-button>
+        <el-button :loading="exporting" @click="onExportOverview">导出汇总报表</el-button>
         <el-button type="primary" :loading="insightLoading" @click="onGenerateInsight">
           AI 运营分析
         </el-button>
@@ -452,6 +546,162 @@ onMounted(() => {
             plain
             :loading="insightLoading"
             @click="onGenerateInsight"
+          >
+            重试
+          </el-button>
+        </ZpyEmpty>
+      </section>
+
+      <!-- AI 趋势预测（M8 §4.2，仅点击按钮时调用，不自动请求） -->
+      <section class="zpy-card admin-panel forecast-panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">AI 趋势预测</h2>
+            <p class="panel-sub">
+              基于平台实时统计预测未来需求趋势、招聘难度、预计到岗周期与供需缺口
+            </p>
+          </div>
+          <el-button type="primary" plain :loading="forecastLoading" @click="onGenerateForecast">
+            {{ forecast ? '重新生成' : '生成平台趋势预测' }}
+          </el-button>
+        </div>
+
+        <el-skeleton v-if="forecastLoading" :rows="6" />
+
+        <template v-else-if="forecast">
+          <div class="insight-summary-block">
+            <div class="insight-label">预测摘要</div>
+            <p class="insight-summary">{{ forecast.summary || '暂无预测摘要' }}</p>
+          </div>
+
+          <div class="forecast-grid">
+            <!-- 需求趋势 -->
+            <div class="forecast-card">
+              <div class="forecast-card-head">
+                <span class="forecast-card-title">需求趋势</span>
+                <el-tag :type="demandLevelMeta(forecast.demandTrend.level).type" effect="light">
+                  {{ demandLevelMeta(forecast.demandTrend.level).label }}
+                </el-tag>
+              </div>
+              <div class="forecast-score">
+                <span class="forecast-score-value zpy-num">{{ forecast.demandTrend.score }}</span>
+                <span class="forecast-score-unit">/ 100</span>
+              </div>
+              <div class="forecast-meter" aria-hidden="true">
+                <span
+                  class="forecast-meter-fill"
+                  :style="{ width: `${clampScore(forecast.demandTrend.score)}%` }"
+                />
+              </div>
+              <ul v-if="forecast.demandTrend.reasons.length > 0" class="insight-list">
+                <li v-for="(item, idx) in forecast.demandTrend.reasons" :key="`demand-${idx}`">
+                  {{ item }}
+                </li>
+              </ul>
+              <p v-else class="muted-text">暂无判断依据</p>
+            </div>
+
+            <!-- 招聘难度 -->
+            <div class="forecast-card">
+              <div class="forecast-card-head">
+                <span class="forecast-card-title">招聘难度</span>
+                <el-tag
+                  :type="difficultyLevelMeta(forecast.recruitmentDifficulty.level).type"
+                  effect="light"
+                >
+                  {{ difficultyLevelMeta(forecast.recruitmentDifficulty.level).label }}
+                </el-tag>
+              </div>
+              <div class="forecast-score">
+                <span class="forecast-score-value zpy-num">
+                  {{ forecast.recruitmentDifficulty.score }}
+                </span>
+                <span class="forecast-score-unit">/ 100</span>
+              </div>
+              <div class="forecast-meter" aria-hidden="true">
+                <span
+                  class="forecast-meter-fill forecast-meter-fill--difficulty"
+                  :style="{ width: `${clampScore(forecast.recruitmentDifficulty.score)}%` }"
+                />
+              </div>
+              <ul v-if="forecast.recruitmentDifficulty.reasons.length > 0" class="insight-list">
+                <li
+                  v-for="(item, idx) in forecast.recruitmentDifficulty.reasons"
+                  :key="`difficulty-${idx}`"
+                >
+                  {{ item }}
+                </li>
+              </ul>
+              <p v-else class="muted-text">暂无判断依据</p>
+            </div>
+
+            <!-- 预计到岗周期 -->
+            <div class="forecast-card">
+              <div class="forecast-card-head">
+                <span class="forecast-card-title">预计到岗周期</span>
+                <el-tag type="primary" effect="light">
+                  区间 {{ forecast.timeToHire.rangeMin }}–{{ forecast.timeToHire.rangeMax }} 天
+                </el-tag>
+              </div>
+              <div class="forecast-metric-line">
+                <span class="forecast-metric-value zpy-num">
+                  {{ forecast.timeToHire.estimatedDays }}
+                </span>
+                <span class="forecast-metric-unit">天（预计到岗）</span>
+              </div>
+              <p class="forecast-basis">{{ forecast.timeToHire.basis || '暂无测算依据' }}</p>
+            </div>
+
+            <!-- 供需缺口 -->
+            <div class="forecast-card">
+              <div class="forecast-card-head">
+                <span class="forecast-card-title">供需缺口</span>
+              </div>
+              <div class="forecast-metric-line">
+                <span class="forecast-metric-value zpy-num">
+                  {{ ratioText(forecast.supplyGap.ratio) }}
+                </span>
+                <span class="forecast-metric-unit">
+                  供需比{{ forecast.supplyGap.ratio === null ? '（暂无数据）' : '' }}
+                </span>
+              </div>
+              <p class="forecast-basis">{{ forecast.supplyGap.conclusion || '暂无供需缺口结论' }}</p>
+            </div>
+          </div>
+
+          <div class="insight-cols">
+            <div class="insight-block">
+              <div class="insight-label">风险提示</div>
+              <ul v-if="forecast.risks.length > 0" class="insight-list">
+                <li v-for="(item, idx) in forecast.risks" :key="`risk-${idx}`">{{ item }}</li>
+              </ul>
+              <p v-else class="muted-text">暂无风险提示</p>
+            </div>
+            <div class="insight-block">
+              <div class="insight-label">行动建议</div>
+              <ul v-if="forecast.actions.length > 0" class="insight-list">
+                <li v-for="(item, idx) in forecast.actions" :key="`action-${idx}`">{{ item }}</li>
+              </ul>
+              <p v-else class="muted-text">暂无行动建议</p>
+            </div>
+          </div>
+        </template>
+
+        <ZpyEmpty
+          v-else
+          compact
+          :description="
+            forecastError
+              ? `生成失败：${forecastError}`
+              : '点击「生成平台趋势预测」，基于平台实时统计数据生成需求趋势、招聘难度与到岗周期预测。'
+          "
+        >
+          <el-button
+            v-if="forecastError"
+            type="primary"
+            plain
+            :loading="forecastLoading"
+            @click="onGenerateForecast"
           >
             重试
           </el-button>
@@ -798,6 +1048,101 @@ onMounted(() => {
   opacity: 0.55;
 }
 
+/* AI 趋势预测 */
+.forecast-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 20px;
+}
+
+.forecast-card {
+  min-width: 0;
+  padding: 16px 18px;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
+}
+
+.forecast-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.forecast-card-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--zpy-ink-2);
+}
+
+.forecast-score {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.forecast-score-value {
+  font-size: 28px;
+  font-weight: 500;
+  line-height: 1.1;
+  color: var(--zpy-ink);
+}
+
+.forecast-score-unit {
+  font-size: 12px;
+  color: var(--zpy-ink-3);
+}
+
+.forecast-meter {
+  height: 6px;
+  margin: 10px 0 12px;
+  overflow: hidden;
+  background-color: var(--zpy-surface-3);
+  border-radius: 3px;
+}
+
+.forecast-meter-fill {
+  display: block;
+  height: 100%;
+  background-color: var(--zpy-accent);
+  border-radius: 3px;
+  transition: width var(--zpy-dur) var(--zpy-ease);
+}
+
+.forecast-meter-fill--difficulty {
+  background-color: var(--zpy-warning);
+}
+
+.forecast-metric-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 2px 0 10px;
+}
+
+.forecast-metric-value {
+  font-size: 26px;
+  font-weight: 500;
+  line-height: 1.1;
+  color: var(--zpy-ink);
+}
+
+.forecast-metric-unit {
+  font-size: 12px;
+  color: var(--zpy-ink-3);
+}
+
+.forecast-basis {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--zpy-ink-2);
+  word-break: break-word;
+}
+
 @media (max-width: 1280px) {
   .kpi--compact {
     grid-column: span 6;
@@ -810,6 +1155,12 @@ onMounted(() => {
   }
 
   .two-col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 960px) {
+  .forecast-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

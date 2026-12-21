@@ -4,6 +4,7 @@ import com.zhipinyuntu.common.error.BizException;
 import com.zhipinyuntu.common.error.CommonErrorCode;
 import com.zhipinyuntu.common.result.PageResult;
 import com.zhipinyuntu.job.cache.JobCache;
+import com.zhipinyuntu.job.client.AiVectorClient;
 import com.zhipinyuntu.job.client.ResumeClient;
 import com.zhipinyuntu.job.domain.Job;
 import com.zhipinyuntu.job.domain.JobStatus;
@@ -30,8 +31,9 @@ import java.util.Set;
  *   <li>搜索：ES（仅 PUBLISHED）优先，ES 不可用时回退 PostgreSQL 简单查询（同结构 JobCard）；</li>
  *   <li>详情：仅 PUBLISHED 可见（否则 40002；不存在 40010）；Redis 缓存 {@code zpy:job:detail:{id}} TTL 120s；
  *       每次访问浏览数 +1（DB 直接更新，命中缓存时同步最新浏览数到缓存与响应）；</li>
- *   <li>推荐：取 SEEKER 默认简历意向（resume-service 不可用时静默降级）→ ES 意向匹配
- *       （意向城市 + 意向职位/技能）→ 不足补最新 → 无简历/无意向/无命中返回最新（strategy=LATEST）。</li>
+ *   <li>推荐：取 SEEKER 默认简历意向（resume-service 不可用时静默降级）→ 混合召回（M8_CONTRACTS §5.3）：
+ *       语义向量命中（按相似度顺序取 PUBLISHED 卡片）→ 既有意向/ES 匹配（去重）→ 最新职位补齐；
+ *       有向量命中 strategy=VECTOR_MATCH，否则维持 INTENT_MATCH / LATEST；无简历 / 向量失败时行为与既有完全一致。</li>
  * </ul>
  *
  * @author zhipinyuntu
@@ -46,13 +48,15 @@ public class JobQueryService {
     private final JobSearchService jobSearchService;
     private final JobCache jobCache;
     private final ResumeClient resumeClient;
+    private final AiVectorClient aiVectorClient;
 
     public JobQueryService(JobRepository jobRepository, JobSearchService jobSearchService,
-                           JobCache jobCache, ResumeClient resumeClient) {
+                           JobCache jobCache, ResumeClient resumeClient, AiVectorClient aiVectorClient) {
         this.jobRepository = jobRepository;
         this.jobSearchService = jobSearchService;
         this.jobCache = jobCache;
         this.resumeClient = resumeClient;
+        this.aiVectorClient = aiVectorClient;
     }
 
     /**
@@ -109,34 +113,92 @@ public class JobQueryService {
     }
 
     /**
-     * 求职者推荐（JS-JOB-01）：意图城市 + 意向职位/技能匹配；不足补最新；无简历/失败降级最新（strategy=LATEST）。
+     * 求职者推荐（JS-JOB-01 + M8_CONTRACTS §5.3 混合召回）：
+     * 向量命中（按相似度顺序取 PUBLISHED 卡片）→ 既有意向/ES 匹配（去重）→ 最新职位补齐到 limit；
+     * 有向量命中 strategy=VECTOR_MATCH，否则维持 INTENT_MATCH / LATEST；无简历或向量失败时行为与现状一致。
      */
     @Transactional(readOnly = true)
     public RecommendResponse recommend(String authorization, int limitParam) {
         int limit = limitParam < 1 ? DEFAULT_RECOMMEND_LIMIT : Math.min(limitParam, PageResult.MAX_PAGE_SIZE);
         Optional<ResumeClient.ResumeIntent> resume = resumeClient.fetchDefaultResumeIntent(authorization);
-        if (resume.isPresent()) {
-            ResumeClient.ResumeIntent intent = resume.get();
-            String text = buildIntentText(intent);
-            if (intent.expectedCity() != null || text != null) {
-                List<JobCard> matched = jobSearchService
-                        .recommend(intent.expectedCity(), text, limit)
-                        .orElse(List.of());
-                if (!matched.isEmpty()) {
-                    List<JobCard> items = new ArrayList<>(matched);
-                    if (items.size() < limit) {
-                        Set<Long> existing = new HashSet<>();
-                        for (JobCard card : items) {
-                            existing.add(card.id());
-                        }
-                        items.addAll(latest(limit - items.size(), existing));
-                    }
-                    List<JobCard> trimmed = items.size() > limit ? items.subList(0, limit) : items;
-                    return new RecommendResponse(List.copyOf(trimmed), RecommendResponse.STRATEGY_INTENT_MATCH);
-                }
+        if (resume.isEmpty()) {
+            return new RecommendResponse(latest(limit, Set.of()), RecommendResponse.STRATEGY_LATEST);
+        }
+        ResumeClient.ResumeIntent intent = resume.get();
+        // 1) 语义向量召回（失败 / 无命中返回空列表，不影响后续既有逻辑）
+        List<JobCard> vectorHits = vectorHits(intent, limit);
+        List<JobCard> items = new ArrayList<>();
+        Set<Long> existing = new HashSet<>();
+        appendUnique(items, existing, vectorHits);
+        // 2) 既有意向 / ES 匹配（去重）
+        String text = buildIntentText(intent);
+        boolean intentMatched = false;
+        if (intent.expectedCity() != null || text != null) {
+            List<JobCard> matched = jobSearchService
+                    .recommend(intent.expectedCity(), text, limit)
+                    .orElse(List.of());
+            if (!matched.isEmpty()) {
+                intentMatched = true;
+                appendUnique(items, existing, matched);
             }
         }
-        return new RecommendResponse(latest(limit, Set.of()), RecommendResponse.STRATEGY_LATEST);
+        boolean hasVector = !vectorHits.isEmpty();
+        if (!hasVector && !intentMatched) {
+            return new RecommendResponse(latest(limit, Set.of()), RecommendResponse.STRATEGY_LATEST);
+        }
+        // 3) 最新职位补齐到 limit
+        if (items.size() < limit) {
+            appendUnique(items, existing, latest(limit - items.size(), existing));
+        }
+        List<JobCard> trimmed = items.size() > limit ? items.subList(0, limit) : items;
+        String strategy = hasVector
+                ? RecommendResponse.STRATEGY_VECTOR_MATCH : RecommendResponse.STRATEGY_INTENT_MATCH;
+        return new RecommendResponse(List.copyOf(trimmed), strategy);
+    }
+
+    /**
+     * 语义向量召回：仅当简历携带向量查询信息（resumeId / profileText）时调用 AI，
+     * 命中后按返回顺序取 PUBLISHED 卡片；任何异常降级为空列表。
+     */
+    private List<JobCard> vectorHits(ResumeClient.ResumeIntent intent, int limit) {
+        try {
+            boolean hasQueryId = intent.resumeId() != null && !intent.resumeId().isBlank();
+            boolean hasProfileText = intent.profileText() != null && !intent.profileText().isBlank();
+            if (!hasQueryId && !hasProfileText) {
+                return List.of();
+            }
+            int topK = Math.min(limit * 2, 30);
+            List<Long> ids = aiVectorClient.recommendJobs(intent.resumeId(), intent.profileText(),
+                    intent.expectedCity(), topK);
+            if (ids == null || ids.isEmpty()) {
+                return List.of();
+            }
+            List<Long> distinct = new ArrayList<>();
+            Set<Long> seen = new HashSet<>();
+            for (Long id : ids) {
+                if (id != null && seen.add(id)) {
+                    distinct.add(id);
+                }
+            }
+            if (distinct.isEmpty()) {
+                return List.of();
+            }
+            List<JobCard> cards = jobRepository.listPublishedByIds(distinct);
+            return cards == null ? List.of() : cards;
+        } catch (Exception ex) {
+            return List.of();
+        }
+    }
+
+    private static void appendUnique(List<JobCard> target, Set<Long> existing, List<JobCard> candidates) {
+        if (candidates == null) {
+            return;
+        }
+        for (JobCard card : candidates) {
+            if (card != null && existing.add(card.id())) {
+                target.add(card);
+            }
+        }
     }
 
     /**

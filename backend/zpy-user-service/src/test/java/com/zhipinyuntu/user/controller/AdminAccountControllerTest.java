@@ -158,15 +158,15 @@ class AdminAccountControllerTest {
         CreateAdminRoleRequest createRequest = new CreateAdminRoleRequest("CUSTOM", "自定义", null, List.of("log:view"));
         AdminRoleItem created = new AdminRoleItem(5L, "CUSTOM", "自定义", null, List.of("log:view"), false, 0L,
                 OffsetDateTime.parse("2026-12-21T10:00:00+08:00"), OffsetDateTime.parse("2026-12-21T10:00:00+08:00"));
-        when(adminAccountService.createRole(createRequest)).thenReturn(created);
+        when(adminAccountService.createRole(10L, createRequest)).thenReturn(created);
         assertThat(controller.createRole(createRequest).data()).isSameAs(created);
 
         UpdateAdminRoleRequest updateRequest = new UpdateAdminRoleRequest("新名", null, null);
-        when(adminAccountService.updateRole(5L, updateRequest)).thenReturn(created);
+        when(adminAccountService.updateRole(10L, 5L, updateRequest)).thenReturn(created);
         assertThat(controller.updateRole(5L, updateRequest).data()).isSameAs(created);
 
         controller.deleteRole(5L);
-        verify(adminAccountService).deleteRole(5L);
+        verify(adminAccountService).deleteRole(10L, 5L);
     }
 
     @Test
@@ -186,7 +186,7 @@ class AdminAccountControllerTest {
         CreateAdminRequest createRequest = new CreateAdminRequest("13800001111", null, "Passw0rd!", 2L);
         AdminAccountItem item = new AdminAccountItem(20L, "13800001111", "小王", "ACTIVE", 2L, "AUDITOR", "审核员",
                 true, OffsetDateTime.parse("2026-12-21T10:00:00+08:00"));
-        when(adminAccountService.createAdmin(createRequest)).thenReturn(item);
+        when(adminAccountService.createAdmin(10L, createRequest)).thenReturn(item);
         assertThat(controller.createAdmin(createRequest).data()).isSameAs(item);
 
         when(adminAccountService.updateAdminStatus(10L, 20L, "DISABLED")).thenReturn(item);

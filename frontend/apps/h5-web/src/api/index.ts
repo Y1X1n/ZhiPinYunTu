@@ -31,6 +31,7 @@ export type {
 } from '@zpy/shared';
 
 export * from './types';
+export * from './user';
 export * from './resume';
 export * from './job';
 export * from './application';

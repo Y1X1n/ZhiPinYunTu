@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Types;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.List;
@@ -24,7 +25,8 @@ import java.util.Optional;
 public class UserRepository {
 
     private static final String COLUMNS =
-            "id, phone, password_hash, nickname, avatar_url, role, status, admin_role_id, created_at, updated_at";
+            "id, phone, password_hash, nickname, avatar_url, role, status, admin_role_id, email, deactivated_at,"
+                    + " created_at, updated_at";
 
     private static final RowMapper<User> ROW_MAPPER = (rs, rowNum) -> new User(
             rs.getLong("id"),
@@ -35,6 +37,8 @@ public class UserRepository {
             rs.getString("role"),
             rs.getString("status"),
             rs.getObject("admin_role_id", Long.class),
+            rs.getString("email"),
+            toInstant(rs.getObject("deactivated_at", OffsetDateTime.class)),
             rs.getObject("created_at", OffsetDateTime.class).toInstant(),
             rs.getObject("updated_at", OffsetDateTime.class).toInstant());
 
@@ -56,6 +60,33 @@ public class UserRepository {
                 .param("phone", phone)
                 .query(ROW_MAPPER)
                 .optional();
+    }
+
+    /**
+     * 按邮箱查询用户（M8 找回密码）：大小写不敏感匹配（唯一索引 {@code uk_users_email_lower}）。
+     */
+    public Optional<User> findByEmail(String email) {
+        return jdbcClient.sql("SELECT " + COLUMNS + " FROM user_svc.users WHERE lower(email) = lower(:email)")
+                .param("email", email)
+                .query(ROW_MAPPER)
+                .optional();
+    }
+
+    /**
+     * 邮箱是否已被除 {@code excludeId} 以外的用户占用（M8 绑定 / 修改邮箱 → 21010）。
+     */
+    public boolean existsByEmailExcludingId(String email, long excludeId) {
+        Boolean exists = jdbcClient.sql("""
+                        SELECT EXISTS (
+                            SELECT 1 FROM user_svc.users
+                            WHERE lower(email) = lower(:email) AND id <> :excludeId
+                        )
+                        """)
+                .param("email", email)
+                .param("excludeId", excludeId)
+                .query(Boolean.class)
+                .single();
+        return Boolean.TRUE.equals(exists);
     }
 
     public boolean existsByPhone(String phone) {
@@ -110,15 +141,72 @@ public class UserRepository {
         return id;
     }
 
-    public int updateProfile(long id, String nickname, String avatarUrl) {
+    /**
+     * 更新个人资料（昵称 / 头像 / 邮箱；M8 扩展），邮箱重复时由唯一索引 {@code uk_users_email_lower}
+     * 抛出 {@code DuplicateKeyException}（由 service 转换为 21010）。
+     */
+    public int updateProfile(long id, String nickname, String avatarUrl, String email) {
         return jdbcClient.sql("""
                         UPDATE user_svc.users
-                        SET nickname = :nickname, avatar_url = :avatarUrl, updated_at = now()
+                        SET nickname = :nickname, avatar_url = :avatarUrl, email = :email, updated_at = now()
                         WHERE id = :id
                         """)
                 .param("id", id)
                 .param("nickname", nickname, Types.VARCHAR)
                 .param("avatarUrl", avatarUrl, Types.VARCHAR)
+                .param("email", email, Types.VARCHAR)
+                .update();
+    }
+
+    /**
+     * 仅更新头像地址（M8 头像上传）。
+     */
+    public int updateAvatar(long id, String avatarUrl) {
+        return jdbcClient.sql("""
+                        UPDATE user_svc.users
+                        SET avatar_url = :avatarUrl, updated_at = now()
+                        WHERE id = :id
+                        """)
+                .param("id", id)
+                .param("avatarUrl", avatarUrl, Types.VARCHAR)
+                .update();
+    }
+
+    /**
+     * 更换手机号（M8）；手机号被占用时由唯一约束 {@code uk_users_phone} 抛出
+     * {@code DuplicateKeyException}（由 service 转换为 20006）。
+     */
+    public int updatePhone(long id, String phone) {
+        return jdbcClient.sql("""
+                        UPDATE user_svc.users
+                        SET phone = :phone, updated_at = now()
+                        WHERE id = :id
+                        """)
+                .param("id", id)
+                .param("phone", phone)
+                .update();
+    }
+
+    /**
+     * 账号注销（M8）：置 DISABLED、记录 deactivated_at、手机号匿名化为 {@code del_{id}_{epochMillis}}、
+     * 昵称置「已注销用户」、清空头像与邮箱、写入随机密码哈希。
+     */
+    public int deactivate(long id, String anonymizedPhone, String randomPasswordHash) {
+        return jdbcClient.sql("""
+                        UPDATE user_svc.users
+                        SET status = 'DISABLED',
+                            deactivated_at = now(),
+                            phone = :phone,
+                            nickname = '已注销用户',
+                            avatar_url = NULL,
+                            email = NULL,
+                            password_hash = :passwordHash,
+                            updated_at = now()
+                        WHERE id = :id
+                        """)
+                .param("id", id)
+                .param("phone", anonymizedPhone)
+                .param("passwordHash", randomPasswordHash)
                 .update();
     }
 
@@ -240,6 +328,10 @@ public class UserRepository {
                 .param("id", id)
                 .param("status", status)
                 .update();
+    }
+
+    private static Instant toInstant(OffsetDateTime value) {
+        return value == null ? null : value.toInstant();
     }
 
     private static String filterWhere(String role, String status, String keywordPattern) {

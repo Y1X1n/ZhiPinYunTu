@@ -2,6 +2,7 @@ package com.zhipinyuntu.user.service;
 
 import com.zhipinyuntu.common.error.BizException;
 import com.zhipinyuntu.common.error.CommonErrorCode;
+import com.zhipinyuntu.common.mq.EventPublisher;
 import com.zhipinyuntu.common.result.PageResult;
 import com.zhipinyuntu.user.domain.User;
 import com.zhipinyuntu.user.domain.UserRole;
@@ -10,6 +11,8 @@ import com.zhipinyuntu.user.dto.AdminUserItem;
 import com.zhipinyuntu.user.error.UserErrorCode;
 import com.zhipinyuntu.user.repository.AdminOperationRepository;
 import com.zhipinyuntu.user.repository.UserRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -17,24 +20,37 @@ import java.util.List;
 
 /**
  * 管理端用户管理业务（ADM-USR-01，M3_CONTRACTS §4）：
- * 用户分页列表（role / status 精确过滤、keyword 对 phone / nickname 模糊）、启用 / 禁用用户。
+ * 用户分页列表（role / status 精确过滤、keyword 对 phone / nickname 模糊）、启用 / 禁用用户、平台警告（M8）。
  *
  * <p>M4_CONTRACTS §3.1：成功变更用户状态时同时插入一条 {@code user_svc.admin_operations} 操作留痕
  * （同状态幂等不写）。</p>
+ *
+ * <p>M8：警告写入 {@code admin_operations(action='USER_WARNED', detail=reason)} 并经 Kafka 发送
+ * {@code PLATFORM_WARNING} 站内信（发送失败只记日志不影响主流程）。</p>
  *
  * @author zhipinyuntu
  */
 @Service
 public class AdminUserService {
 
+    private static final Logger log = LoggerFactory.getLogger(AdminUserService.class);
+
     private static final int DEFAULT_PAGE_SIZE = 10;
+    private static final int WARN_REASON_MAX = 200;
+    /** 平台违规警告站内信类型。 */
+    public static final String NOTIFY_TYPE_PLATFORM_WARNING = "PLATFORM_WARNING";
+    /** 平台违规警告站内信标题。 */
+    public static final String NOTIFY_TITLE_PLATFORM_WARNING = "平台违规警告";
 
     private final UserRepository userRepository;
     private final AdminOperationRepository adminOperationRepository;
+    private final EventPublisher eventPublisher;
 
-    public AdminUserService(UserRepository userRepository, AdminOperationRepository adminOperationRepository) {
+    public AdminUserService(UserRepository userRepository, AdminOperationRepository adminOperationRepository,
+                            EventPublisher eventPublisher) {
         this.userRepository = userRepository;
         this.adminOperationRepository = adminOperationRepository;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -99,6 +115,32 @@ public class AdminUserService {
     }
 
     /**
+     * 平台警告用户（M8）：reason 去空白 1-200（否则 10002）；目标不存在 21001；目标 role=ADMIN → 20003
+     * 「不可操作管理员账号」；写入 {@code admin_operations(admin_id, target_user_id, action='USER_WARNED',
+     * detail=reason)}，并经 Kafka 向目标用户发送 {@code PLATFORM_WARNING} 站内信（发送失败只记 warn 不影响主流程）。
+     *
+     * @param adminId      当前操作管理员 uid
+     * @param targetUserId 目标用户 id
+     * @param reasonParam  警告原因
+     */
+    @Transactional
+    public void warnUser(long adminId, long targetUserId, String reasonParam) {
+        String reason = requireWarnReason(reasonParam);
+        User target = userRepository.findById(targetUserId)
+                .orElseThrow(() -> new BizException(UserErrorCode.USER_NOT_FOUND));
+        if (UserRole.ADMIN.name().equals(target.role())) {
+            throw new BizException(CommonErrorCode.FORBIDDEN, "不可操作管理员账号");
+        }
+        adminOperationRepository.insert(adminId, targetUserId, AdminOperationRepository.ACTION_USER_WARNED, reason);
+        try {
+            eventPublisher.notifyUser(targetUserId, NOTIFY_TYPE_PLATFORM_WARNING, NOTIFY_TITLE_PLATFORM_WARNING,
+                    "您的账号因违规收到平台警告：" + reason + "。请遵守平台规则，多次违规将面临账号禁用等处置。");
+        } catch (RuntimeException ex) {
+            log.warn("平台警告通知发送失败: targetUserId={}", targetUserId, ex);
+        }
+    }
+
+    /**
      * 角色过滤参数归一：null / 空白视为不过滤；非空必须精确为 SEEKER / HR / ADMIN，否则 10002。
      */
     private static String normalizeRole(String value) {
@@ -142,6 +184,17 @@ public class AdminUserService {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "状态仅支持 ACTIVE 或 DISABLED");
         }
         return trimmed;
+    }
+
+    /**
+     * 警告原因：去空白 1-200，否则 10002。
+     */
+    private static String requireWarnReason(String value) {
+        String reason = value == null ? "" : value.trim();
+        if (reason.isEmpty() || reason.length() > WARN_REASON_MAX) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "警告原因长度需为 1-200 个字符");
+        }
+        return reason;
     }
 
     /**

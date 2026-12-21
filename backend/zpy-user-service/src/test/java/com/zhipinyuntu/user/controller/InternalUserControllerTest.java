@@ -2,6 +2,7 @@ package com.zhipinyuntu.user.controller;
 
 import com.zhipinyuntu.common.error.BizException;
 import com.zhipinyuntu.common.result.Result;
+import com.zhipinyuntu.user.dto.InternalUserContactResponse;
 import com.zhipinyuntu.user.dto.InternalUserResponse;
 import com.zhipinyuntu.user.service.UserService;
 import org.junit.jupiter.api.BeforeEach;
@@ -55,5 +56,25 @@ class InternalUserControllerTest {
 
         assertThatThrownBy(() -> controller.getByPhone("123"))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
+    }
+
+    @Test
+    void getContact_delegatesToServiceAndWrapsResult() {
+        InternalUserContactResponse expected = new InternalUserContactResponse(11L, "13912345678",
+                "user@example.com", "小招", "ACTIVE");
+        when(userService.getContact(11L)).thenReturn(expected);
+
+        Result<InternalUserContactResponse> result = controller.getContact(11L);
+
+        assertThat(result.code()).isZero();
+        assertThat(result.data()).isSameAs(expected);
+    }
+
+    @Test
+    void getContact_notFound_propagates21001() {
+        when(userService.getContact(999L)).thenThrow(new BizException(21001, "用户不存在"));
+
+        assertThatThrownBy(() -> controller.getContact(999L))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(21001));
     }
 }

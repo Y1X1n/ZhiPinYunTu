@@ -2,6 +2,7 @@ package com.zhipinyuntu.resume.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhipinyuntu.common.error.BizException;
+import com.zhipinyuntu.resume.client.AiClient;
 import com.zhipinyuntu.resume.client.JobClient;
 import com.zhipinyuntu.resume.client.JobSnapshot;
 import com.zhipinyuntu.resume.domain.BasicInfo;
@@ -25,10 +26,16 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -37,7 +44,8 @@ import static org.mockito.Mockito.when;
  * 推荐候选人单测（M5_CONTRACTS §2 {@code GET /api/resume/talent/recommend}，Mockito 隔离 JobClient 与 Repository）：
  * 角色 20003、jobId 10002、职位不存在 40010、非 PUBLISHED 40002、仅 OPEN_TO_RECOMMEND、
  * 关键词命中打分（skills / selfEvaluation / 经历与项目 description）、matchedSkills 去重与封顶、
- * 排序（matchCount DESC, updatedAt DESC）、limit 钳制与脱敏摘要零敏感字段泄露。
+ * 排序（matchCount DESC, updatedAt DESC）、limit 钳制与脱敏摘要零敏感字段泄露；
+ * M8 §6：向量召回追加 / 去重 / 仅开放简历 / limit / 降级。
  */
 @ExtendWith(MockitoExtension.class)
 class TalentRecommendServiceTest {
@@ -51,11 +59,14 @@ class TalentRecommendServiceTest {
     @Mock
     private JobClient jobClient;
 
+    @Mock
+    private AiClient aiClient;
+
     private TalentRecommendService service;
 
     @BeforeEach
     void setUp() {
-        service = new TalentRecommendService(resumeRepository, jobClient);
+        service = new TalentRecommendService(resumeRepository, jobClient, aiClient);
     }
 
     // ---- fixtures ----
@@ -502,5 +513,150 @@ class TalentRecommendServiceTest {
         when(resumeRepository.findOpenToRecommend()).thenReturn(List.of());
 
         assertThat(service.recommend(HR, String.valueOf(JOB_ID), 10).jobId()).isEqualTo(JOB_ID);
+    }
+
+    // ---- M8 §6：向量召回补充追加 ----
+
+    @Test
+    void vectorHits_appendedAfterRuleResults_deduped_scoredAndMasked() throws Exception {
+        when(jobClient.getJob(JOB_ID)).thenReturn(javaJob());
+        when(resumeRepository.findOpenToRecommend()).thenReturn(List.of(resumeA(), resumeB()));
+        // limit=3 → topK = min(3*2, 30) = 6
+        when(aiClient.recommendResumes("100", "Java后端开发工程师 Java Spring Boot Spring Boot 后端", 6))
+                .thenReturn(List.of("res-a", "res-vec", "res-c", "res-d"));
+
+        ResumeDocument vecNoKeyword = open("res-vec", "2026-01-10T00:00:00+08:00");
+        vecNoKeyword.setBasic(new BasicInfo("王小明", "13700000000", "vec-secret@example.com", null, null));
+        vecNoKeyword.setSkills(List.of("Go"));
+        vecNoKeyword.setSelfEvaluation("做事认真");
+        vecNoKeyword.setExperiences(List.of());
+        vecNoKeyword.setProjects(List.of());
+        ResumeDocument vecHit = open("res-c", "2026-01-11T00:00:00+08:00");
+        vecHit.setSkills(List.of("Java"));
+        vecHit.setSelfEvaluation("");
+        vecHit.setExperiences(List.of());
+        vecHit.setProjects(List.of());
+        when(resumeRepository.findById("res-vec")).thenReturn(Optional.of(vecNoKeyword));
+        when(resumeRepository.findById("res-c")).thenReturn(Optional.of(vecHit));
+
+        TalentRecommendResponse resp = service.recommend(HR, String.valueOf(JOB_ID), 3);
+
+        // 规则命中 res-a 在前且只出现一次；向量命中去重后按 AI 顺序追加；res-d 因 limit 截断
+        assertThat(resp.items()).extracting(TalentRecommendResponse.Item::resumeId)
+                .containsExactly("res-a", "res-vec", "res-c");
+        verify(resumeRepository, never()).findById("res-d");
+        assertThat(resp.items().get(0).matchCount()).isEqualTo(5);
+        // 向量追加项用同一 score 计算（可能 0）并同样脱敏
+        assertThat(resp.items().get(1).matchCount()).isZero();
+        assertThat(resp.items().get(1).matchedSkills()).isEmpty();
+        assertThat(resp.items().get(1).name()).isEqualTo("王*");
+        assertThat(resp.items().get(2).matchCount()).isEqualTo(1);
+        assertThat(resp.items().get(2).matchedSkills()).containsExactly("Java");
+
+        String json = new ObjectMapper().writeValueAsString(resp);
+        assertThat(json).contains("res-a", "res-vec", "res-c")
+                .doesNotContain("13700000000", "vec-secret@example.com", "做事认真")
+                .doesNotContain("\"phone\"", "\"email\"", "\"selfEvaluation\"");
+        verify(aiClient).recommendResumes("100", "Java后端开发工程师 Java Spring Boot Spring Boot 后端", 6);
+    }
+
+    @Test
+    void vectorHits_onlyOpenToRecommend_skipsClosedMissingAndDuplicateIds() {
+        when(jobClient.getJob(JOB_ID)).thenReturn(javaJob());
+        when(resumeRepository.findOpenToRecommend()).thenReturn(List.of(resumeB()));
+        when(aiClient.recommendResumes("100", "Java后端开发工程师 Java Spring Boot Spring Boot 后端", 20))
+                .thenReturn(List.of("closed", "missing", "open-no-keyword", "open-no-keyword"));
+
+        ResumeDocument closed = doc("closed", "APPLICATIONS_ONLY", "2026-01-10T00:00:00+08:00");
+        closed.setSkills(List.of("Java"));
+        ResumeDocument openNoKeyword = open("open-no-keyword", "2026-01-11T00:00:00+08:00");
+        openNoKeyword.setSkills(List.of("Go"));
+        openNoKeyword.setSelfEvaluation("");
+        openNoKeyword.setExperiences(List.of());
+        openNoKeyword.setProjects(List.of());
+        when(resumeRepository.findById("closed")).thenReturn(Optional.of(closed));
+        when(resumeRepository.findById("missing")).thenReturn(Optional.empty());
+        when(resumeRepository.findById("open-no-keyword")).thenReturn(Optional.of(openNoKeyword));
+
+        TalentRecommendResponse resp = service.recommend(HR, String.valueOf(JOB_ID), 10);
+
+        assertThat(resp.items()).extracting(TalentRecommendResponse.Item::resumeId)
+                .containsExactly("open-no-keyword");
+        assertThat(resp.items().get(0).matchCount()).isZero();
+        assertThat(resp.items().get(0).matchedSkills()).isEmpty();
+        // 重复 id 只查一次 MongoDB
+        verify(resumeRepository, times(1)).findById("open-no-keyword");
+    }
+
+    @Test
+    void vectorHits_cappedByLimit_andStopQueryingFurther() {
+        when(jobClient.getJob(JOB_ID)).thenReturn(javaJob());
+        when(resumeRepository.findOpenToRecommend()).thenReturn(List.of());
+        when(aiClient.recommendResumes("100", "Java后端开发工程师 Java Spring Boot Spring Boot 后端", 4))
+                .thenReturn(List.of("v1", "v2", "v3"));
+        ResumeDocument v1 = open("v1", "2026-01-10T00:00:00+08:00");
+        ResumeDocument v2 = open("v2", "2026-01-11T00:00:00+08:00");
+        when(resumeRepository.findById("v1")).thenReturn(Optional.of(v1));
+        when(resumeRepository.findById("v2")).thenReturn(Optional.of(v2));
+
+        TalentRecommendResponse resp = service.recommend(HR, String.valueOf(JOB_ID), 2);
+
+        assertThat(resp.items()).extracting(TalentRecommendResponse.Item::resumeId)
+                .containsExactly("v1", "v2");
+        verify(resumeRepository, never()).findById("v3");
+    }
+
+    @Test
+    void vectorFailure_returnsRuleResultsUnchanged() {
+        when(jobClient.getJob(JOB_ID)).thenReturn(javaJob());
+        when(resumeRepository.findOpenToRecommend()).thenReturn(List.of(resumeA(), resumeB()));
+        when(aiClient.recommendResumes(anyString(), anyString(), anyInt()))
+                .thenThrow(new RuntimeException("milvus down"));
+
+        TalentRecommendResponse resp = service.recommend(HR, String.valueOf(JOB_ID), 10);
+
+        assertThat(resp.items()).extracting(TalentRecommendResponse.Item::resumeId)
+                .containsExactly("res-a");
+        assertThat(resp.items().get(0).matchCount()).isEqualTo(5);
+    }
+
+    @Test
+    void vectorSkippedWhenRuleResultsFillLimit() {
+        when(jobClient.getJob(JOB_ID)).thenReturn(javaJob());
+        when(resumeRepository.findOpenToRecommend())
+                .thenReturn(List.of(resumeA(), resumeB()));
+
+        TalentRecommendResponse resp = service.recommend(HR, String.valueOf(JOB_ID), 1);
+
+        assertThat(resp.items()).extracting(TalentRecommendResponse.Item::resumeId)
+                .containsExactly("res-a");
+        verify(aiClient, never()).recommendResumes(anyString(), anyString(), anyInt());
+    }
+
+    @Test
+    void vectorTopK_cappedAtThirty() {
+        JobSnapshot simple = job("PUBLISHED", "Java", null, null);
+        when(jobClient.getJob(JOB_ID)).thenReturn(simple);
+        when(resumeRepository.findOpenToRecommend()).thenReturn(List.of());
+        when(aiClient.recommendResumes("100", "Java Java", 30)).thenReturn(List.of());
+
+        TalentRecommendResponse resp = service.recommend(HR, String.valueOf(JOB_ID), 25);
+
+        assertThat(resp.items()).isEmpty();
+        verify(aiClient).recommendResumes("100", "Java Java", 30);
+    }
+
+    @Test
+    void vectorNoHits_returnsRuleResultsAsBefore() {
+        when(resumeRepository.findOpenToRecommend()).thenReturn(List.of(resumeA()));
+        when(jobClient.getJob(JOB_ID)).thenReturn(javaJob());
+        when(aiClient.recommendResumes(anyString(), anyString(), anyInt())).thenReturn(List.of());
+
+        TalentRecommendResponse resp = service.recommend(HR, String.valueOf(JOB_ID), 10);
+
+        assertThat(resp.items()).extracting(TalentRecommendResponse.Item::resumeId)
+                .containsExactly("res-a");
+        verify(aiClient).recommendResumes(eq("100"),
+                eq("Java后端开发工程师 Java Spring Boot Spring Boot 后端"), eq(20));
     }
 }

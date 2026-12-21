@@ -6,16 +6,22 @@ import {
   ApiError,
   batchAddSensitiveWords,
   createAnnouncement,
+  createChannel,
   createDictItem,
   createSensitiveWord,
   deleteAnnouncement,
+  deleteChannel,
   deleteDictItem,
   deleteSensitiveWord,
   fetchAnnouncements,
+  fetchChannelEvents,
+  fetchChannels,
   fetchDicts,
   fetchRiskConfig,
   fetchSensitiveWords,
+  testChannel,
   updateAnnouncement,
+  updateChannel,
   updateDictItem,
   updateRiskConfig,
   updateSensitiveWord,
@@ -24,6 +30,10 @@ import type {
   AnnouncementItem,
   AnnouncementType,
   AnnouncementUpsertPayload,
+  ChannelEvent,
+  ChannelItem,
+  ChannelStats,
+  ChannelUpdatePayload,
   DictItem,
   DictType,
   RiskConfig,
@@ -33,20 +43,23 @@ import type {
 import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { riskLevelMeta } from '../utils/dict';
 import type { TagMeta } from '../utils/dict';
-import { displayText, formatDateTime } from '../utils/format';
+import { displayText, formatDateTime, formatNumber } from '../utils/format';
 
 /**
- * 系统配置（PRD 8.3 / ADM-SYS-01 / ADM-SYS-02 / ADM-SYS-04，M7_CONTRACTS §2、§5.3）：
+ * 系统配置（PRD 8.3 / ADM-SYS-01 / ADM-SYS-02 / ADM-SYS-04，M7_CONTRACTS §2、§5.3；M8_CONTRACTS §5.2、§12.1）：
  * - Tab「数据字典」：左侧 5 类类型（带启用数）+ 右侧当前类型字典项表格（名称、排序、状态开关、编辑 / 删除）
  *   → GET/POST/PUT/DELETE /api/user/admin/system/dicts...；
  * - Tab「公告管理」：筛选（类型 / 状态 / 关键词）+ 新建公告；表格含 编辑 / 发布|下线 / 删除
  *   → GET/POST/PUT/DELETE /api/user/admin/system/announcements...（PUT 全量替换；时间转 ISO-8601 带时区）；
  * - Tab「风控规则」：规则配置（两个 switch + 保存规则）→ GET/PUT /risk-config；
  *   敏感词库（筛选 + 批量添加 / 添加敏感词 + 状态开关）→ GET/POST/PUT/DELETE /sensitive-words...；
- * - 三个 Tab 各自维护加载态与请求序号（防竞态），首次切入 Tab 时按需加载。
+ * - Tab「渠道分发」：渠道表格（名称、Webhook 地址、启用开关、分发成功 / 失败数、回传数、测试推送 / 事件 / 编辑 / 删除）
+ *   + 新建 / 编辑对话框（名称、Webhook URL、签名密钥、启用；编辑密钥留空不改）
+ *   + 事件抽屉（分发 / 回传合并分页）→ /api/job/admin/channels...；
+ * - 四个 Tab 各自维护加载态与请求序号（防竞态），首次切入 Tab 时按需加载。
  */
 
-type SettingsTab = 'dicts' | 'announcements' | 'risk';
+type SettingsTab = 'dicts' | 'announcements' | 'risk' | 'channels';
 
 const PAGE_SIZE = 10;
 
@@ -1090,6 +1103,439 @@ async function submitBatchWords(): Promise<void> {
 }
 
 /* ========================================================================== */
+/* Tab 4：渠道分发（M8_CONTRACTS §5.2、§12.1）                                     */
+/* ========================================================================== */
+
+const CHANNEL_EVENT_LABELS: Record<string, string> = {
+  PUBLISH: '发布推送',
+  OFFLINE: '下线推送',
+  PING: '连通测试',
+  VIEW: '浏览回传',
+  APPLICATION: '投递回传',
+  CLICK: '点击回传',
+};
+
+function channelEventKindMeta(kind: string | null | undefined): TagMeta {
+  if (kind === 'DELIVERY') {
+    return { label: '分发', type: 'primary' };
+  }
+  if (kind === 'CALLBACK') {
+    return { label: '回传', type: 'success' };
+  }
+  return { label: kind ? kind : '未知', type: 'info' };
+}
+
+function channelEventLabel(event: string | null | undefined): string {
+  if (event && Object.prototype.hasOwnProperty.call(CHANNEL_EVENT_LABELS, event)) {
+    return CHANNEL_EVENT_LABELS[event];
+  }
+  return event ? event : '-';
+}
+
+function channelEventStatusMeta(status: string | null | undefined): TagMeta {
+  if (status === 'SUCCESS') {
+    return { label: '成功', type: 'success' };
+  }
+  if (status === 'FAILED') {
+    return { label: '失败', type: 'danger' };
+  }
+  return { label: status ? status : '-', type: 'info' };
+}
+
+/** 事件表格行 key：分发 / 回传两张表的 id 可能重复，拼接类型保证唯一 */
+function eventRowKey(row: ChannelEvent): string {
+  return `${row.kind}-${row.id}`;
+}
+
+/** 职位 ID 展示：PING 测试推送 jobId=0 显示 `-` */
+function eventJobIdText(jobId: number | string | null | undefined): string {
+  if (jobId === null || jobId === undefined) {
+    return '-';
+  }
+  const numeric = Number(jobId);
+  if (Number.isFinite(numeric) && numeric <= 0) {
+    return '-';
+  }
+  return String(jobId);
+}
+
+const channels = ref<ChannelItem[]>([]);
+const channelLoading = ref(false);
+const channelLoaded = ref(false);
+const channelTogglingId = ref<number | null>(null);
+const channelTestingId = ref<number | null>(null);
+const channelDeletingId = ref<number | null>(null);
+/** 最近一次测试推送结果提示（含 httpStatus，可手动关闭） */
+const channelTestResult = ref<{
+  name: string;
+  success: boolean;
+  httpStatus: string;
+  error: string;
+} | null>(null);
+let channelSeq = 0;
+
+const channelEmptyText = computed(() => (channelLoading.value ? '加载中…' : '暂无分发渠道'));
+
+/** 读取渠道统计数值（缺省 0） */
+function channelStat(item: ChannelItem, key: keyof ChannelStats): number {
+  const stats = item.stats;
+  if (!stats || typeof stats !== 'object') {
+    return 0;
+  }
+  const value = stats[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+async function loadChannels(): Promise<void> {
+  const seq = ++channelSeq;
+  channelLoaded.value = true;
+  channelLoading.value = true;
+  try {
+    const result = await fetchChannels();
+    if (seq !== channelSeq) {
+      return;
+    }
+    channels.value = Array.isArray(result) ? result : [];
+  } catch (err) {
+    if (seq !== channelSeq) {
+      return;
+    }
+    channels.value = [];
+    ElMessage.error(errorMessage(err, '加载分发渠道失败，请稍后重试'));
+  } finally {
+    if (seq === channelSeq) {
+      channelLoading.value = false;
+    }
+  }
+}
+
+async function onToggleChannel(item: ChannelItem, value: string | number | boolean): Promise<void> {
+  if (channelTogglingId.value !== null) {
+    return;
+  }
+  const enabled = Boolean(value);
+  channelTogglingId.value = item.id;
+  item.enabled = enabled;
+  try {
+    await updateChannel(item.id, { enabled });
+    ElMessage.success(enabled ? '已启用该渠道' : '已停用该渠道');
+    void loadChannels();
+  } catch (err) {
+    item.enabled = !enabled;
+    ElMessage.error(errorMessage(err, '更新渠道状态失败，请稍后重试'));
+    void loadChannels();
+  } finally {
+    channelTogglingId.value = null;
+  }
+}
+
+async function onTestChannel(item: ChannelItem): Promise<void> {
+  if (channelTestingId.value !== null) {
+    return;
+  }
+  channelTestingId.value = item.id;
+  channelTestResult.value = null;
+  try {
+    const result = await testChannel(item.id);
+    const httpStatus =
+      result && typeof result.httpStatus === 'number' && Number.isFinite(result.httpStatus)
+        ? String(result.httpStatus)
+        : '-';
+    const success =
+      Boolean(result) && typeof result.status === 'string' && result.status.toUpperCase() === 'SUCCESS';
+    const errorText =
+      result && typeof result.error === 'string' && result.error.trim()
+        ? result.error.trim()
+        : '';
+    channelTestResult.value = { name: item.name, success, httpStatus, error: errorText };
+    if (success) {
+      ElMessage.success(`测试推送成功（HTTP ${httpStatus}）`);
+    } else {
+      ElMessage.error(`测试推送失败（HTTP ${httpStatus}）${errorText ? `：${errorText}` : ''}`);
+    }
+  } catch (err) {
+    ElMessage.error(errorMessage(err, '测试推送失败，请稍后重试'));
+  } finally {
+    channelTestingId.value = null;
+    // 测试推送会写入一条 PING 分发记录：刷新统计
+    void loadChannels();
+  }
+}
+
+async function onDeleteChannel(item: ChannelItem): Promise<void> {
+  if (channelDeletingId.value !== null) {
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确认删除渠道「${item.name}」吗？删除后其分发与回传记录将一并删除，且不再接收职位推送。`,
+      '删除渠道',
+      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' },
+    );
+  } catch {
+    return;
+  }
+  channelDeletingId.value = item.id;
+  try {
+    await deleteChannel(item.id);
+    ElMessage.success('渠道已删除');
+    channelTestResult.value = null;
+    if (channelEventsChannel.value && channelEventsChannel.value.id === item.id) {
+      channelEventsVisible.value = false;
+    }
+    void loadChannels();
+  } catch (err) {
+    ElMessage.error(errorMessage(err, '删除渠道失败，请稍后重试'));
+    void loadChannels();
+  } finally {
+    channelDeletingId.value = null;
+  }
+}
+
+/* ------------------------------ 渠道对话框 ------------------------------ */
+
+const CHANNEL_NAME_MAX = 50;
+const CHANNEL_URL_MAX = 300;
+const CHANNEL_SECRET_MIN = 8;
+const CHANNEL_SECRET_MAX = 64;
+
+const channelDialogVisible = ref(false);
+const channelDialogMode = ref<'create' | 'edit'>('create');
+const editingChannelId = ref<number | null>(null);
+const channelFormRef = ref<FormInstance>();
+const channelSubmitting = ref(false);
+const channelForm = reactive<{
+  name: string;
+  webhookUrl: string;
+  secret: string;
+  enabled: boolean;
+}>({
+  name: '',
+  webhookUrl: '',
+  secret: '',
+  enabled: true,
+});
+
+const channelDialogTitle = computed(() =>
+  channelDialogMode.value === 'create' ? '新建渠道' : '编辑渠道',
+);
+
+const channelRules: FormRules = {
+  name: [
+    {
+      required: true,
+      trigger: 'blur',
+      validator: (_rule, value, callback) => {
+        const text = typeof value === 'string' ? value.trim() : '';
+        if (!text) {
+          callback(new Error('请输入渠道名称'));
+          return;
+        }
+        if (text.length > CHANNEL_NAME_MAX) {
+          callback(new Error(`渠道名称不能超过 ${CHANNEL_NAME_MAX} 个字符`));
+          return;
+        }
+        callback();
+      },
+    },
+  ],
+  webhookUrl: [
+    {
+      required: true,
+      trigger: 'blur',
+      validator: (_rule, value, callback) => {
+        const text = typeof value === 'string' ? value.trim() : '';
+        if (!text) {
+          callback(new Error('请输入 Webhook 地址'));
+          return;
+        }
+        if (text.length > CHANNEL_URL_MAX) {
+          callback(new Error(`Webhook 地址不能超过 ${CHANNEL_URL_MAX} 个字符`));
+          return;
+        }
+        if (!/^https?:\/\/\S+$/i.test(text)) {
+          callback(new Error('Webhook 地址需以 http:// 或 https:// 开头'));
+          return;
+        }
+        callback();
+      },
+    },
+  ],
+  secret: [
+    {
+      validator: (_rule, value, callback) => {
+        const text = typeof value === 'string' ? value.trim() : '';
+        // 编辑时留空表示不修改签名密钥
+        if (!text && channelDialogMode.value === 'edit') {
+          callback();
+          return;
+        }
+        if (!text) {
+          callback(new Error('请输入签名密钥'));
+          return;
+        }
+        if (text.length < CHANNEL_SECRET_MIN || text.length > CHANNEL_SECRET_MAX) {
+          callback(new Error(`签名密钥长度需为 ${CHANNEL_SECRET_MIN}-${CHANNEL_SECRET_MAX} 位`));
+          return;
+        }
+        callback();
+      },
+    },
+  ],
+};
+
+function openCreateChannelDialog(): void {
+  channelDialogMode.value = 'create';
+  editingChannelId.value = null;
+  channelForm.name = '';
+  channelForm.webhookUrl = '';
+  channelForm.secret = '';
+  channelForm.enabled = true;
+  channelDialogVisible.value = true;
+  void nextTick(() => channelFormRef.value?.clearValidate());
+}
+
+function openEditChannelDialog(item: ChannelItem): void {
+  channelDialogMode.value = 'edit';
+  editingChannelId.value = item.id;
+  channelForm.name = item.name ?? '';
+  channelForm.webhookUrl = item.webhookUrl ?? '';
+  channelForm.secret = '';
+  channelForm.enabled = Boolean(item.enabled);
+  channelDialogVisible.value = true;
+  void nextTick(() => channelFormRef.value?.clearValidate());
+}
+
+async function submitChannel(): Promise<void> {
+  if (channelSubmitting.value) {
+    return;
+  }
+  const formEl = channelFormRef.value;
+  if (!formEl) {
+    return;
+  }
+  try {
+    await formEl.validate();
+  } catch {
+    return;
+  }
+  const name = channelForm.name.trim();
+  const webhookUrl = channelForm.webhookUrl.trim();
+  const secret = channelForm.secret.trim();
+  const enabled = Boolean(channelForm.enabled);
+  channelSubmitting.value = true;
+  try {
+    if (channelDialogMode.value === 'create') {
+      await createChannel({ name, webhookUrl, secret, enabled });
+      channelDialogVisible.value = false;
+      ElMessage.success('渠道已创建');
+    } else {
+      const id = editingChannelId.value;
+      if (id === null) {
+        channelDialogVisible.value = false;
+        return;
+      }
+      const payload: ChannelUpdatePayload = { name, webhookUrl, enabled };
+      if (secret) {
+        payload.secret = secret;
+      }
+      await updateChannel(id, payload);
+      channelDialogVisible.value = false;
+      ElMessage.success('渠道已更新');
+    }
+    void loadChannels();
+  } catch (err) {
+    ElMessage.error(errorMessage(err, '保存渠道失败，请稍后重试'));
+  } finally {
+    channelSubmitting.value = false;
+  }
+}
+
+/* ------------------------------ 渠道事件抽屉 ------------------------------ */
+
+const channelEventsVisible = ref(false);
+const channelEventsChannel = ref<ChannelItem | null>(null);
+const eventItems = ref<ChannelEvent[]>([]);
+const eventTotal = ref(0);
+const eventPage = ref(1);
+const eventLoading = ref(false);
+let eventSeq = 0;
+
+const eventEmptyText = computed(() => (eventLoading.value ? '加载中…' : '暂无分发事件'));
+const channelEventsTitle = computed(() =>
+  channelEventsChannel.value ? `分发事件 · ${channelEventsChannel.value.name}` : '分发事件',
+);
+
+async function loadChannelEvents(): Promise<void> {
+  const channel = channelEventsChannel.value;
+  if (!channel) {
+    eventItems.value = [];
+    eventTotal.value = 0;
+    return;
+  }
+  const seq = ++eventSeq;
+  eventLoading.value = true;
+  try {
+    const result = await fetchChannelEvents(channel.id, {
+      page: eventPage.value,
+      pageSize: PAGE_SIZE,
+    });
+    if (seq !== eventSeq) {
+      return;
+    }
+    eventItems.value = result && Array.isArray(result.items) ? result.items : [];
+    eventTotal.value = result && typeof result.total === 'number' ? result.total : 0;
+    // 当前页已无数据但总数非 0：回退到最后一个有效页
+    if (eventItems.value.length === 0 && eventTotal.value > 0 && eventPage.value > 1) {
+      const lastPage = Math.max(1, Math.ceil(eventTotal.value / PAGE_SIZE));
+      if (lastPage < eventPage.value) {
+        eventPage.value = lastPage;
+        void loadChannelEvents();
+        return;
+      }
+    }
+  } catch (err) {
+    if (seq !== eventSeq) {
+      return;
+    }
+    eventItems.value = [];
+    eventTotal.value = 0;
+    ElMessage.error(errorMessage(err, '加载渠道事件失败，请稍后重试'));
+  } finally {
+    if (seq === eventSeq) {
+      eventLoading.value = false;
+    }
+  }
+}
+
+function openChannelEvents(item: ChannelItem): void {
+  channelEventsChannel.value = item;
+  eventItems.value = [];
+  eventTotal.value = 0;
+  eventPage.value = 1;
+  channelEventsVisible.value = true;
+  void loadChannelEvents();
+}
+
+function onEventPageChange(): void {
+  void loadChannelEvents();
+}
+
+function onEventRefresh(): void {
+  void loadChannelEvents();
+}
+
+/** 抽屉关闭后清理事件状态并使未完成请求失效 */
+function onEventsClosed(): void {
+  eventSeq += 1;
+  eventLoading.value = false;
+  channelEventsChannel.value = null;
+  eventItems.value = [];
+  eventTotal.value = 0;
+  eventPage.value = 1;
+}
+
+/* ========================================================================== */
 /* Tab 切换与页面级刷新                                                         */
 /* ========================================================================== */
 
@@ -1106,6 +1552,8 @@ function onTabChange(name: string | number): void {
     void loadAnnouncements();
   } else if (name === 'risk' && !riskInited.value) {
     loadRiskTab();
+  } else if (name === 'channels' && !channelLoaded.value) {
+    void loadChannels();
   }
 }
 
@@ -1116,6 +1564,9 @@ const refreshing = computed(() => {
   if (activeTab.value === 'risk') {
     return riskLoading.value || wordLoading.value;
   }
+  if (activeTab.value === 'channels') {
+    return channelLoading.value;
+  }
   return dictLoading.value;
 });
 
@@ -1124,6 +1575,8 @@ function onRefreshActive(): void {
     void loadAnnouncements();
   } else if (activeTab.value === 'risk') {
     loadRiskTab();
+  } else if (activeTab.value === 'channels') {
+    void loadChannels();
   } else {
     void loadDicts();
   }
@@ -1139,7 +1592,7 @@ onMounted(() => {
     <header class="page-head">
       <div class="page-head-main">
         <h1 class="page-head-title zpy-display">系统配置</h1>
-        <p class="page-head-desc">维护数据字典、平台公告与内容风控规则</p>
+        <p class="page-head-desc">维护数据字典、平台公告、内容风控规则与渠道分发</p>
       </div>
       <div class="page-head-actions">
         <el-button :loading="refreshing" @click="onRefreshActive">刷新</el-button>
@@ -1536,6 +1989,115 @@ onMounted(() => {
             </section>
           </div>
         </el-tab-pane>
+
+        <!-- Tab 4：渠道分发（M8 §5.2） -->
+        <el-tab-pane label="渠道分发" name="channels">
+          <div class="filter-bar">
+            <span class="channel-tip muted-text">
+              职位发布 / 下线时自动向已启用渠道的 Webhook 推送事件（HMAC-SHA256 签名），并记录分发与回传数据
+            </span>
+            <el-button type="primary" class="filter-create-btn" @click="openCreateChannelDialog">
+              新建渠道
+            </el-button>
+          </div>
+
+          <el-alert
+            v-if="channelTestResult"
+            class="channel-test-alert"
+            :type="channelTestResult.success ? 'success' : 'error'"
+            :title="
+              channelTestResult.success
+                ? `渠道「${channelTestResult.name}」测试推送成功（HTTP ${channelTestResult.httpStatus}）`
+                : `渠道「${channelTestResult.name}」测试推送失败（HTTP ${channelTestResult.httpStatus}）${
+                    channelTestResult.error ? `：${channelTestResult.error}` : ''
+                  }`
+            "
+            show-icon
+            @close="channelTestResult = null"
+          />
+
+          <el-table v-loading="channelLoading" :data="channels" row-key="id" class="data-table">
+            <el-table-column prop="name" label="名称" min-width="140" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span class="cell-primary">{{ displayText(row.name) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column
+              prop="webhookUrl"
+              label="Webhook 地址"
+              min-width="220"
+              show-overflow-tooltip
+            >
+              <template #default="{ row }">
+                <span class="cell-code">{{ displayText(row.webhookUrl) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="启用" width="84" align="center">
+              <template #default="{ row }">
+                <el-switch
+                  :model-value="row.enabled"
+                  :loading="channelTogglingId === row.id"
+                  :disabled="channelTogglingId !== null && channelTogglingId !== row.id"
+                  @change="(val: string | number | boolean) => onToggleChannel(row, val)"
+                />
+              </template>
+            </el-table-column>
+            <el-table-column label="分发成功" width="88" align="center">
+              <template #default="{ row }">
+                <span
+                  class="zpy-num channel-stat"
+                  :class="{ 'channel-stat--success': channelStat(row, 'success') > 0 }"
+                >
+                  {{ formatNumber(channelStat(row, 'success')) }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column label="分发失败" width="88" align="center">
+              <template #default="{ row }">
+                <span
+                  class="zpy-num channel-stat"
+                  :class="{ 'channel-stat--failed': channelStat(row, 'failed') > 0 }"
+                >
+                  {{ formatNumber(channelStat(row, 'failed')) }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column label="回传数" width="80" align="center">
+              <template #default="{ row }">
+                <span class="zpy-num">{{ formatNumber(channelStat(row, 'callbacks')) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="250" align="center" fixed="right">
+              <template #default="{ row }">
+                <div class="action-cell">
+                  <el-button
+                    link
+                    type="primary"
+                    :loading="channelTestingId === row.id"
+                    :disabled="channelTestingId !== null && channelTestingId !== row.id"
+                    @click="onTestChannel(row)"
+                  >
+                    测试推送
+                  </el-button>
+                  <el-button link type="primary" @click="openChannelEvents(row)">事件</el-button>
+                  <el-button link type="primary" @click="openEditChannelDialog(row)">编辑</el-button>
+                  <el-button
+                    link
+                    type="danger"
+                    :loading="channelDeletingId === row.id"
+                    :disabled="channelDeletingId !== null && channelDeletingId !== row.id"
+                    @click="onDeleteChannel(row)"
+                  >
+                    删除
+                  </el-button>
+                </div>
+              </template>
+            </el-table-column>
+            <template #empty>
+              <ZpyEmpty :description="channelEmptyText" compact />
+            </template>
+          </el-table>
+        </el-tab-pane>
       </el-tabs>
     </section>
 
@@ -1776,6 +2338,148 @@ onMounted(() => {
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- 新建 / 编辑渠道对话框（M8 §12.1） -->
+    <el-dialog
+      v-model="channelDialogVisible"
+      :title="channelDialogTitle"
+      width="540px"
+      append-to-body
+      :close-on-click-modal="false"
+      :close-on-press-escape="!channelSubmitting"
+      :show-close="!channelSubmitting"
+    >
+      <el-form
+        ref="channelFormRef"
+        :model="channelForm"
+        :rules="channelRules"
+        label-width="104px"
+        @submit.prevent
+      >
+        <el-form-item label="渠道名称" prop="name">
+          <el-input
+            v-model="channelForm.name"
+            :maxlength="CHANNEL_NAME_MAX"
+            show-word-limit
+            placeholder="请输入渠道名称（1-50 字）"
+          />
+        </el-form-item>
+        <el-form-item label="Webhook 地址" prop="webhookUrl">
+          <el-input
+            v-model="channelForm.webhookUrl"
+            :maxlength="CHANNEL_URL_MAX"
+            placeholder="https://example.com/webhook（需以 http:// 或 https:// 开头）"
+          />
+        </el-form-item>
+        <el-form-item label="签名密钥" prop="secret">
+          <el-input
+            v-model="channelForm.secret"
+            type="password"
+            show-password
+            :maxlength="CHANNEL_SECRET_MAX"
+            autocomplete="new-password"
+            :placeholder="
+              channelDialogMode === 'edit'
+                ? '留空表示不修改签名密钥'
+                : '请输入 8-64 位签名密钥（用于 HMAC-SHA256 签名）'
+            "
+          />
+        </el-form-item>
+        <el-form-item label="启用">
+          <el-switch v-model="channelForm.enabled" />
+        </el-form-item>
+        <p v-if="channelDialogMode === 'edit'" class="form-hint">
+          编辑时签名密钥留空表示不修改；如需更换请输入 8-64 位新密钥。
+        </p>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="channelSubmitting" @click="channelDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="channelSubmitting" @click="submitChannel">
+          {{ channelDialogMode === 'create' ? '创建' : '保存' }}
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 渠道事件抽屉（分发 + 回传合并分页） -->
+    <el-drawer
+      v-model="channelEventsVisible"
+      :title="channelEventsTitle"
+      size="820px"
+      @closed="onEventsClosed"
+    >
+      <div class="filter-bar">
+        <span class="channel-tip muted-text">
+          分发（发布 / 下线 / 连通测试）与回传（浏览 / 投递 / 点击）记录，按时间倒序
+        </span>
+        <el-button class="filter-create-btn" :loading="eventLoading" @click="onEventRefresh">
+          刷新
+        </el-button>
+      </div>
+
+      <el-table
+        v-loading="eventLoading"
+        :data="eventItems"
+        :row-key="eventRowKey"
+        class="data-table"
+      >
+        <el-table-column label="类型" width="80" align="center">
+          <template #default="{ row }">
+            <el-tag :type="channelEventKindMeta(row.kind).type" effect="light">
+              {{ channelEventKindMeta(row.kind).label }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="事件" width="108">
+          <template #default="{ row }">
+            <span class="cell-primary">{{ channelEventLabel(row.event) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="职位 ID" width="86" align="center">
+          <template #default="{ row }">
+            <span class="zpy-num">{{ eventJobIdText(row.jobId) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态 / HTTP" min-width="132">
+          <template #default="{ row }">
+            <template v-if="row.status">
+              <el-tag :type="channelEventStatusMeta(row.status).type" effect="light">
+                {{ channelEventStatusMeta(row.status).label }}
+              </el-tag>
+              <span
+                v-if="row.httpStatus !== null && row.httpStatus !== undefined"
+                class="event-http zpy-num"
+              >
+                HTTP {{ row.httpStatus }}
+              </span>
+            </template>
+            <span v-else class="muted-text">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="createdAt" label="时间" width="148">
+          <template #default="{ row }">
+            <span class="cell-time zpy-num">{{ formatDateTime(row.createdAt) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="detail" label="详情" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">
+            {{ displayText(row.detail) }}
+          </template>
+        </el-table-column>
+        <template #empty>
+          <ZpyEmpty :description="eventEmptyText" compact />
+        </template>
+      </el-table>
+
+      <div class="pagination-wrap">
+        <el-pagination
+          v-model:current-page="eventPage"
+          :page-size="PAGE_SIZE"
+          :total="eventTotal"
+          layout="total, prev, pager, next, jumper"
+          @current-change="onEventPageChange"
+        />
+      </div>
+    </el-drawer>
   </div>
 </template>
 
@@ -1969,6 +2673,31 @@ onMounted(() => {
   font-size: 12px;
   line-height: 1.5;
   color: var(--zpy-ink-3);
+}
+
+/* 渠道分发 */
+.channel-tip {
+  flex: 1;
+  min-width: 200px;
+  line-height: 1.5;
+}
+
+.channel-stat--success {
+  color: var(--zpy-success);
+}
+
+.channel-stat--failed {
+  color: var(--zpy-danger);
+}
+
+.channel-test-alert {
+  margin-bottom: 16px;
+}
+
+.event-http {
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--zpy-ink-2);
 }
 
 @media (max-width: 960px) {

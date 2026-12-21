@@ -38,6 +38,8 @@ export interface AuthUser {
   nickname: string | null;
   /** 头像 URL（可能为 null） */
   avatarUrl: string | null;
+  /** 联系邮箱（可能为 null；M8 个人中心） */
+  email?: string | null;
   /** 角色：求职者 / HR / 管理员 */
   role: UserRole;
   /** 账号状态（如 ACTIVE） */

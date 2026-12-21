@@ -77,8 +77,8 @@ public class AdminAccountController {
      */
     @PostMapping("/roles")
     public Result<AdminRoleItem> createRole(@RequestBody CreateAdminRoleRequest request) {
-        Roles.requireAdmin(PERM_ADMIN_MANAGE);
-        return Result.ok(adminAccountService.createRole(request));
+        long operatorUid = Roles.requireAdmin(PERM_ADMIN_MANAGE);
+        return Result.ok(adminAccountService.createRole(operatorUid, request));
     }
 
     /**
@@ -87,8 +87,8 @@ public class AdminAccountController {
     @PutMapping("/roles/{id}")
     public Result<AdminRoleItem> updateRole(@PathVariable("id") long id,
                                             @RequestBody UpdateAdminRoleRequest request) {
-        Roles.requireAdmin(PERM_ADMIN_MANAGE);
-        return Result.ok(adminAccountService.updateRole(id, request));
+        long operatorUid = Roles.requireAdmin(PERM_ADMIN_MANAGE);
+        return Result.ok(adminAccountService.updateRole(operatorUid, id, request));
     }
 
     /**
@@ -96,8 +96,8 @@ public class AdminAccountController {
      */
     @DeleteMapping("/roles/{id}")
     public Result<Void> deleteRole(@PathVariable("id") long id) {
-        Roles.requireAdmin(PERM_ADMIN_MANAGE);
-        adminAccountService.deleteRole(id);
+        long operatorUid = Roles.requireAdmin(PERM_ADMIN_MANAGE);
+        adminAccountService.deleteRole(operatorUid, id);
         return Result.ok();
     }
 
@@ -120,8 +120,8 @@ public class AdminAccountController {
      */
     @PostMapping("/admins")
     public Result<AdminAccountItem> createAdmin(@RequestBody CreateAdminRequest request) {
-        Roles.requireAdmin(PERM_ADMIN_MANAGE);
-        return Result.ok(adminAccountService.createAdmin(request));
+        long operatorUid = Roles.requireAdmin(PERM_ADMIN_MANAGE);
+        return Result.ok(adminAccountService.createAdmin(operatorUid, request));
     }
 
     /**

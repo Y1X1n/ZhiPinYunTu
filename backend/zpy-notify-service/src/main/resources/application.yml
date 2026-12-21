@@ -43,6 +43,25 @@ zpy:
     secret: ${JWT_SECRET:zpy-dev-jwt-secret-change-me-0123456789}
     expire-hours: ${JWT_EXPIRE_HOURS:168}
   internal-token: ${INTERNAL_TOKEN:zpy-internal-dev-token}
+  # 服务间 HTTP 地址（M8_CONTRACTS §3.3）：通知通道查询用户联系方式（user-service 内部接口）
+  user-service-url: ${ZPY_USER_SERVICE_URL:http://127.0.0.1:8101}
+  # 通知通道（M8_CONTRACTS §3.3）：均 best-effort，缺省环境变量不启用（邮件 host 为空即关闭；短信默认关闭）
+  notify:
+    mail:
+      host: "${MAIL_HOST:}"
+      port: ${MAIL_PORT:1025}
+      username: "${MAIL_USERNAME:}"
+      password: "${MAIL_PASSWORD:}"
+      from: "${MAIL_FROM:noreply@zhipinyuntu.local}"
+      auth: ${MAIL_SMTP_AUTH:false}
+      starttls: ${MAIL_STARTTLS:false}
+      ssl: ${MAIL_SSL:false}
+      # 默认不对聊天消息（MESSAGE）发邮件
+      exclude-categories: "${NOTIFY_MAIL_EXCLUDE_CATEGORIES:MESSAGE}"
+    sms:
+      enabled: ${NOTIFY_SMS_ENABLED:false}
+      webhook-url: "${SMS_WEBHOOK_URL:}"
+      webhook-token: "${SMS_WEBHOOK_TOKEN:}"
 
 management:
   endpoints:

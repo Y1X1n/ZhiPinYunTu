@@ -61,12 +61,14 @@ public class AdminAccountService {
     private final UserRepository userRepository;
     private final AdminRoleRepository adminRoleRepository;
     private final PasswordHasher passwordHasher;
+    private final AdminAuditService adminAuditService;
 
     public AdminAccountService(UserRepository userRepository, AdminRoleRepository adminRoleRepository,
-                               PasswordHasher passwordHasher) {
+                               PasswordHasher passwordHasher, AdminAuditService adminAuditService) {
         this.userRepository = userRepository;
         this.adminRoleRepository = adminRoleRepository;
         this.passwordHasher = passwordHasher;
+        this.adminAuditService = adminAuditService;
     }
 
     // ------------------------------------------------------------------ 当前管理员 / 权限点目录
@@ -116,7 +118,7 @@ public class AdminAccountService {
      * code 重复 → 21003。
      */
     @Transactional
-    public AdminRoleItem createRole(CreateAdminRoleRequest request) {
+    public AdminRoleItem createRole(long operatorUid, CreateAdminRoleRequest request) {
         String code = request.code() == null ? "" : request.code().trim();
         if (!ROLE_CODE_PATTERN.matcher(code).matches()) {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "角色编码格式不正确");
@@ -133,6 +135,8 @@ public class AdminAccountService {
         } catch (DuplicateKeyException ex) {
             throw new BizException(UserErrorCode.ADMIN_ROLE_CODE_EXISTS);
         }
+        adminAuditService.record(operatorUid, AdminAuditService.ACTION_ROLE_CREATED, created.id(),
+                "code=" + created.code() + ", name=" + created.name());
         return AdminRoleItem.from(created, 0L);
     }
 
@@ -140,7 +144,7 @@ public class AdminAccountService {
      * 修改角色（部分更新，code 不可改）：不存在 21002；SUPER_ADMIN → 21004；权限校验同新建。
      */
     @Transactional
-    public AdminRoleItem updateRole(long id, UpdateAdminRoleRequest request) {
+    public AdminRoleItem updateRole(long operatorUid, long id, UpdateAdminRoleRequest request) {
         AdminRole role = adminRoleRepository.findById(id)
                 .orElseThrow(() -> new BizException(UserErrorCode.ADMIN_ROLE_NOT_FOUND));
         if (role.isSuperAdmin()) {
@@ -155,6 +159,8 @@ public class AdminAccountService {
                 : role.permissions();
         AdminRole updated = adminRoleRepository.update(id, name, description, permissions)
                 .orElseThrow(() -> new BizException(UserErrorCode.ADMIN_ROLE_NOT_FOUND));
+        adminAuditService.record(operatorUid, AdminAuditService.ACTION_ROLE_UPDATED, id,
+                "code=" + updated.code() + ", name=" + updated.name());
         return AdminRoleItem.from(updated, userRepository.countByRole(id));
     }
 
@@ -162,7 +168,7 @@ public class AdminAccountService {
      * 删除角色：不存在 21002；builtin → 21004；仍有管理员引用 → 21005。
      */
     @Transactional
-    public void deleteRole(long id) {
+    public void deleteRole(long operatorUid, long id) {
         AdminRole role = adminRoleRepository.findById(id)
                 .orElseThrow(() -> new BizException(UserErrorCode.ADMIN_ROLE_NOT_FOUND));
         if (role.builtin()) {
@@ -177,6 +183,8 @@ public class AdminAccountService {
             // 并发下刚被绑定管理员：外键约束兜底
             throw new BizException(UserErrorCode.ADMIN_ROLE_IN_USE);
         }
+        adminAuditService.record(operatorUid, AdminAuditService.ACTION_ROLE_DELETED, id,
+                "code=" + role.code() + ", name=" + role.name());
     }
 
     // ------------------------------------------------------------------ 管理员账号
@@ -212,7 +220,7 @@ public class AdminAccountService {
      * 创建 role=ADMIN、status=ACTIVE 并绑定角色。
      */
     @Transactional
-    public AdminAccountItem createAdmin(CreateAdminRequest request) {
+    public AdminAccountItem createAdmin(long operatorUid, CreateAdminRequest request) {
         String phone = request.phone() == null ? "" : request.phone().trim();
         if (!PHONE_PATTERN.matcher(phone).matches()) {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "手机号格式不正确");
@@ -239,6 +247,8 @@ public class AdminAccountService {
         }
         User created = userRepository.findById(id)
                 .orElseThrow(() -> new BizException(CommonErrorCode.INTERNAL_ERROR));
+        adminAuditService.record(operatorUid, AdminAuditService.ACTION_ADMIN_CREATED, id,
+                "phone=" + phone + ", role=" + role.code());
         return AdminAccountItem.from(created, role);
     }
 
@@ -260,6 +270,8 @@ public class AdminAccountService {
             return AdminAccountItem.from(target, currentRole);
         }
         userRepository.updateStatus(targetId, status);
+        adminAuditService.record(operatorUid, AdminAuditService.ACTION_ADMIN_STATUS, targetId,
+                "status: " + target.status() + " → " + status);
         User updated = userRepository.findById(targetId)
                 .orElseThrow(() -> new BizException(UserErrorCode.USER_NOT_FOUND));
         return AdminAccountItem.from(updated, currentRole);
@@ -289,6 +301,8 @@ public class AdminAccountService {
             return AdminAccountItem.from(target, newRole);
         }
         userRepository.updateAdminRole(targetId, newRole.id());
+        adminAuditService.record(operatorUid, AdminAuditService.ACTION_ADMIN_ROLE_CHANGED, targetId,
+                "role: " + (currentRole == null ? "NONE" : currentRole.code()) + " → " + newRole.code());
         User updated = userRepository.findById(targetId)
                 .orElseThrow(() -> new BizException(UserErrorCode.USER_NOT_FOUND));
         return AdminAccountItem.from(updated, newRole);
@@ -309,6 +323,7 @@ public class AdminAccountService {
             throw new BizException(UserErrorCode.ADMIN_ACCOUNT_PROTECTED);
         }
         userRepository.updatePasswordHash(targetId, passwordHasher.hash(newPassword));
+        adminAuditService.record(operatorUid, AdminAuditService.ACTION_ADMIN_PASSWORD_RESET, targetId, null);
     }
 
     // ------------------------------------------------------------------ helpers

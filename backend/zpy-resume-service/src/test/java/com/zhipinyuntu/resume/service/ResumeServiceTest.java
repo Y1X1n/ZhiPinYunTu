@@ -35,6 +35,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -45,7 +46,9 @@ import static org.mockito.Mockito.when;
  * ResumeService 单测：首份自动默认、归属校验（20003）、不存在（41001）、
  * 删除默认简历回补最早一份、AI 诊断成功保存 / 失败 41003；
  * M4：visibility 缺省归一 / 创建忽略请求 visibility / PUT 保留服务器 visibility、
- * 设默认唯一性（先全部 false 再置 true）、visibility 枚举校验与幂等返回。
+ * 设默认唯一性（先全部 false 再置 true）、visibility 枚举校验与幂等返回；
+ * M8：create / update / setDefault / setVisibility 成功后 best-effort 向量写入（含最新 visibility），
+ * delete 后移除向量，embed / remove 抛错不影响主流程与返回。
  */
 @ExtendWith(MockitoExtension.class)
 class ResumeServiceTest {
@@ -530,5 +533,139 @@ class ResumeServiceTest {
         assertThatThrownBy(() -> service.diagnose(UID, RESUME_ID))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20003));
         verify(aiClient, never()).diagnose(any());
+    }
+
+    // ---- M8 §6：简历向量 best-effort ----
+
+    @Test
+    void create_embedsSavedResumeWithVisibility() {
+        when(resumeRepository.countByUserId(UID)).thenReturn(0L);
+        when(resumeRepository.save(any(ResumeDocument.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        ResumeResponse resp = service.create(UID, request());
+
+        ArgumentCaptor<ResumeDocument> captor = ArgumentCaptor.forClass(ResumeDocument.class);
+        verify(aiClient).embedResume(captor.capture());
+        ResumeDocument embedded = captor.getValue();
+        assertThat(embedded.getId()).isEqualTo(resp.id());
+        assertThat(embedded.getVisibility()).isEqualTo("APPLICATIONS_ONLY");
+        assertThat(embedded.getSkills()).containsExactly("Java", "MySQL");
+        verify(aiClient, never()).removeResume(any());
+    }
+
+    @Test
+    void update_embedsLatestDocWithPreservedVisibility() {
+        ResumeDocument existing = doc(RESUME_ID, UID, true, "2026-01-01T00:00:00+08:00");
+        existing.setVisibility("OPEN_TO_RECOMMEND");
+        when(resumeRepository.findById(RESUME_ID)).thenReturn(Optional.of(existing));
+        when(resumeRepository.save(any(ResumeDocument.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.update(UID, RESUME_ID, request());
+
+        ArgumentCaptor<ResumeDocument> captor = ArgumentCaptor.forClass(ResumeDocument.class);
+        verify(aiClient).embedResume(captor.capture());
+        assertThat(captor.getValue().getId()).isEqualTo(RESUME_ID);
+        assertThat(captor.getValue().getVisibility()).isEqualTo("OPEN_TO_RECOMMEND");
+        assertThat(captor.getValue().getSkills()).containsExactly("Java", "MySQL");
+    }
+
+    @Test
+    void update_embedThrows_doesNotAffectReturn() {
+        ResumeDocument existing = doc(RESUME_ID, UID, true, "2026-01-01T00:00:00+08:00");
+        when(resumeRepository.findById(RESUME_ID)).thenReturn(Optional.of(existing));
+        when(resumeRepository.save(any(ResumeDocument.class))).thenAnswer(inv -> inv.getArgument(0));
+        doThrow(new RuntimeException("vector down")).when(aiClient).embedResume(any());
+
+        ResumeResponse resp = service.update(UID, RESUME_ID, request());
+
+        assertThat(resp.id()).isEqualTo(RESUME_ID);
+        assertThat(resp.basic().getName()).isEqualTo("李四");
+        verify(aiClient).embedResume(existing);
+    }
+
+    @Test
+    void setDefault_embedsSavedResumeAndSwallowsEmbedFailure() {
+        ResumeDocument only = doc("res-1", UID, true, "2026-01-01T00:00:00+08:00");
+        only.setVisibility("OPEN_TO_RECOMMEND");
+        when(resumeRepository.findById("res-1")).thenReturn(Optional.of(only));
+        when(resumeRepository.clearDefaultFlag(UID)).thenReturn(0L);
+        when(resumeRepository.save(any(ResumeDocument.class))).thenAnswer(inv -> inv.getArgument(0));
+        doThrow(new RuntimeException("vector down")).when(aiClient).embedResume(any());
+
+        ResumeResponse resp = service.setDefault(UID, "res-1");
+
+        assertThat(resp.id()).isEqualTo("res-1");
+        assertThat(resp.isDefault()).isTrue();
+        assertThat(resp.visibility()).isEqualTo("OPEN_TO_RECOMMEND");
+        verify(aiClient).embedResume(only);
+    }
+
+    @Test
+    void setVisibility_embedsWithUpdatedVisibility() {
+        ResumeDocument existing = doc(RESUME_ID, UID, true, "2026-01-01T00:00:00+08:00");
+        existing.setVisibility("APPLICATIONS_ONLY");
+        when(resumeRepository.findById(RESUME_ID)).thenReturn(Optional.of(existing));
+        when(resumeRepository.save(any(ResumeDocument.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.setVisibility(UID, RESUME_ID, "OPEN_TO_RECOMMEND");
+
+        ArgumentCaptor<ResumeDocument> captor = ArgumentCaptor.forClass(ResumeDocument.class);
+        verify(aiClient).embedResume(captor.capture());
+        assertThat(captor.getValue().getId()).isEqualTo(RESUME_ID);
+        assertThat(captor.getValue().getVisibility()).isEqualTo("OPEN_TO_RECOMMEND");
+    }
+
+    @Test
+    void setVisibility_embedThrows_doesNotAffectReturn() {
+        ResumeDocument existing = doc(RESUME_ID, UID, true, "2026-01-01T00:00:00+08:00");
+        existing.setVisibility("OPEN_TO_RECOMMEND");
+        when(resumeRepository.findById(RESUME_ID)).thenReturn(Optional.of(existing));
+        when(resumeRepository.save(any(ResumeDocument.class))).thenAnswer(inv -> inv.getArgument(0));
+        doThrow(new RuntimeException("vector down")).when(aiClient).embedResume(any());
+
+        VisibilityResponse resp = service.setVisibility(UID, RESUME_ID, "APPLICATIONS_ONLY");
+
+        assertThat(resp.visibility()).isEqualTo("APPLICATIONS_ONLY");
+    }
+
+    @Test
+    void delete_removesVectorAfterDeletingDoc() {
+        when(resumeRepository.findById(RESUME_ID))
+                .thenReturn(Optional.of(doc(RESUME_ID, UID, true, "2026-01-03T00:00:00+08:00")));
+        when(resumeRepository.findEarliestByUserId(UID)).thenReturn(Optional.empty());
+
+        service.delete(UID, RESUME_ID);
+
+        InOrder order = inOrder(resumeRepository, aiClient);
+        order.verify(resumeRepository).deleteById(RESUME_ID);
+        order.verify(aiClient).removeResume(RESUME_ID);
+        verify(aiClient, never()).embedResume(any());
+    }
+
+    @Test
+    void delete_removeVectorThrows_stillCompletesPromotion() {
+        ResumeDocument current = doc(RESUME_ID, UID, true, "2026-01-03T00:00:00+08:00");
+        ResumeDocument earliest = doc("earliest", UID, false, "2026-01-01T00:00:00+08:00");
+        when(resumeRepository.findById(RESUME_ID)).thenReturn(Optional.of(current));
+        when(resumeRepository.findEarliestByUserId(UID)).thenReturn(Optional.of(earliest));
+        when(resumeRepository.save(any(ResumeDocument.class))).thenAnswer(inv -> inv.getArgument(0));
+        doThrow(new RuntimeException("vector down")).when(aiClient).removeResume(any());
+
+        service.delete(UID, RESUME_ID);
+
+        verify(resumeRepository).deleteById(RESUME_ID);
+        verify(resumeRepository).save(earliest);
+        assertThat(earliest.getIsDefault()).isTrue();
+    }
+
+    @Test
+    void delete_notOwner_neverTouchesVector() {
+        when(resumeRepository.findById(RESUME_ID))
+                .thenReturn(Optional.of(doc(RESUME_ID, 999L, true, "2026-01-03T00:00:00+08:00")));
+
+        assertThatThrownBy(() -> service.delete(UID, RESUME_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20003));
+        verify(aiClient, never()).removeResume(any());
+        verify(aiClient, never()).embedResume(any());
     }
 }
