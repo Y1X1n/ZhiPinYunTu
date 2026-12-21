@@ -7,6 +7,8 @@ import com.zhipinyuntu.user.repository.VerificationCodeRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -21,8 +23,10 @@ import java.time.Instant;
  *   <li>6 位数字（{@link SecureRandom}）；</li>
  *   <li>同一 {@code target + scene} 发送冷却 60s（20010）；有效期 10 分钟（600s）；</li>
  *   <li>仅存 {@code sha256(code + ":" + target + ":" + scene)}（十六进制），不落明文；</li>
- *   <li>校验取最新未用未过期记录：错误 {@code attempts + 1}（≥ 5 次即失效），
- *       成功后标记 used 并作废同 target + scene 其它未用码；</li>
+ *   <li>发码占位：事务内 {@code pg_advisory_xact_lock} 串行化同一 target + scene → 校验冷却 → 插入记录并提交；
+ *       发送失败由调用方删除记录撤销占位（不占用 SMTP / HTTP 调用期间的数据库连接）；</li>
+ *   <li>校验取最新未用未过期记录：错误 {@code attempts + 1}（独立事务提交，≥ 5 次即失效），
+ *       成功后原子标记 used（受影响行数 0 视为已被并发消费 → 20009）并作废同 target + scene 其它未用码；</li>
  *   <li>日志不打印验证码明文。</li>
  * </ul>
  *
@@ -51,14 +55,23 @@ public class VerificationCodeService {
     /** 最大错误尝试次数（达到即失效）。 */
     public static final int MAX_ATTEMPTS = 5;
 
-    private static final int CODE_BOUND = 1_000_000;
+    private static final int CODE_BOUND = (int) Math.pow(10, CODE_LENGTH);
     private static final char[] HEX = "0123456789abcdef".toCharArray();
 
     private final VerificationCodeRepository repository;
+    private final VerificationAttemptRecorder attemptRecorder;
     private final SecureRandom secureRandom = new SecureRandom();
 
-    public VerificationCodeService(VerificationCodeRepository repository) {
+    public VerificationCodeService(VerificationCodeRepository repository,
+                                   VerificationAttemptRecorder attemptRecorder) {
         this.repository = repository;
+        this.attemptRecorder = attemptRecorder;
+    }
+
+    /**
+     * 发码占位结果：明文验证码（仅内存传递，不落库不回显）与记录 id（发送失败撤销用）。
+     */
+    public record ReservedCode(String code, long id) {
     }
 
     /**
@@ -66,35 +79,45 @@ public class VerificationCodeService {
      */
     public String generateCode() {
         int value = secureRandom.nextInt(CODE_BOUND);
-        return String.format("%06d", value);
+        return String.format("%0" + CODE_LENGTH + "d", value);
     }
 
     /**
-     * 发送冷却校验：同一 target + scene 最近一条记录在 60s 内 → 20010。
+     * 占位签发验证码（独立短事务）：先取事务级咨询锁串行化同一 {@code target + scene}，
+     * 持锁校验 60s 冷却（最新任一记录 created_at + 60s > now → 20010），通过后生成并插入验证码哈希记录并提交。
+     *
+     * <p>返回明文 code 与记录 id；调用方发送成功即完成，发送失败须调用 {@link #revokeCode(long)} 撤销占位。</p>
      */
-    public void checkCooldown(String target, String scene) {
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public ReservedCode reserveCode(String target, String channel, String scene) {
+        repository.acquireAdvisoryLock(target + ":" + scene);
         repository.findLatest(target, scene).ifPresent(latest -> {
             if (latest.createdAt().plusSeconds(COOLDOWN_SECONDS).isAfter(Instant.now())) {
                 throw new BizException(UserErrorCode.CODE_SEND_TOO_FREQUENT);
             }
         });
+        String code = generateCode();
+        String codeHash = hashCode(code, target, scene);
+        Instant expiresAt = Instant.now().plusSeconds(EXPIRE_SECONDS);
+        long id = repository.insert(target, channel, scene, codeHash, expiresAt);
+        return new ReservedCode(code, id);
     }
 
     /**
-     * 保存验证码（仅存哈希；有效期 10 分钟）。
+     * 撤销占位验证码（发送失败时调用）：删除占位记录（独立事务提交），
+     * 确保用户可立即重试且不被本次占位的冷却拦截。
      */
-    public void saveCode(String target, String channel, String scene, String code) {
-        String codeHash = hashCode(code, target, scene);
-        Instant expiresAt = Instant.now().plusSeconds(EXPIRE_SECONDS);
-        repository.insert(target, channel, scene, codeHash, expiresAt);
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void revokeCode(long id) {
+        repository.deleteById(id);
     }
 
     /**
      * 校验并消费验证码：
      * <ul>
      *   <li>缺失 / 无可用记录（不存在、已用、已过期、尝试 ≥ 5 次）→ 20009；</li>
-     *   <li>不匹配：attempts + 1 后 20009；</li>
-     *   <li>成功：当前记录标记 used，并作废同一 target + scene 其它未用验证码。</li>
+     *   <li>不匹配：通过独立事务记录器使 attempts + 1（不受外层回滚影响）后 20009；</li>
+     *   <li>成功：原子标记当前记录 used（受影响行数 0 → 20009），并作废同一 target + scene 其它未用验证码。</li>
      * </ul>
      */
     public void verifyAndConsume(String target, String scene, String code) {
@@ -110,12 +133,14 @@ public class VerificationCodeService {
         String expected = hashCode(provided, target, scene);
         if (!MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
                 latest.codeHash().getBytes(StandardCharsets.UTF_8))) {
-            repository.incrementAttempts(latest.id());
+            attemptRecorder.recordFailure(latest.id());
             log.info("验证码校验失败 scene={} target={} attempts={}", scene, maskTarget(target),
                     latest.attempts() + 1);
             throw new BizException(UserErrorCode.VERIFICATION_CODE_INVALID);
         }
-        repository.markUsed(latest.id());
+        if (repository.markUsedIfUnused(latest.id()) == 0) {
+            throw new BizException(UserErrorCode.VERIFICATION_CODE_INVALID);
+        }
         repository.markAllUsed(target, scene);
     }
 

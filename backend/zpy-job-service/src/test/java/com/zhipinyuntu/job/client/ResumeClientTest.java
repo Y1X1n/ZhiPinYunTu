@@ -120,6 +120,40 @@ class ResumeClientTest {
     }
 
     @Test
+    void fetchDefaultResumeIntent_profileOnlyResume_noIntentOrSkills_isParsedWithProfileText() {
+        server.expect(requestTo(BASE_URL + "/api/resume/resumes/mine"))
+                .andRespond(withSuccess("""
+                        {"code":0,"data":[{"id":"resume-profile-only","isDefault":true,
+                         "intent":{},"skills":[],
+                         "selfEvaluation":"热爱后端开发，熟悉分布式系统"}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        var result = client.fetchDefaultResumeIntent(AUTH);
+
+        assertThat(result).isPresent();
+        assertThat(result.get().resumeId()).isEqualTo("resume-profile-only");
+        assertThat(result.get().profileText()).isEqualTo("自我评价：热爱后端开发，熟悉分布式系统");
+        assertThat(result.get().expectedCity()).isNull();
+        assertThat(result.get().expectedCategory()).isNull();
+        assertThat(result.get().skills()).isEmpty();
+    }
+
+    @Test
+    void fetchDefaultResumeIntent_experienceOnlyResume_isParsedWithProfileText() {
+        server.expect(requestTo(BASE_URL + "/api/resume/resumes/mine"))
+                .andRespond(withSuccess("""
+                        {"code":0,"data":[{"_id":"resume-exp-only",
+                         "experiences":[{"company":"某某科技","title":"后端工程师","description":"负责订单系统"}]}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        var result = client.fetchDefaultResumeIntent(AUTH);
+
+        assertThat(result).isPresent();
+        assertThat(result.get().resumeId()).isEqualTo("resume-exp-only");
+        assertThat(result.get().profileText()).contains("工作经历：某某科技 后端工程师 负责订单系统");
+    }
+
+    @Test
     void fetchDefaultResumeIntent_nonZeroCode_returnsEmpty() {
         server.expect(requestTo(BASE_URL + "/api/resume/resumes/mine"))
                 .andRespond(withSuccess("{\"code\":20001,\"message\":\"未登录\",\"data\":null}",

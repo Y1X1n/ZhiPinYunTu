@@ -2,10 +2,12 @@ package com.zhipinyuntu.job.client;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zhipinyuntu.common.auth.AuthInterceptor;
 import com.zhipinyuntu.job.domain.Job;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -29,6 +31,10 @@ import java.util.Set;
  *
  * <p>向量服务不可用不影响主流程：任何异常 / 非 2xx / 业务失败一律吞掉记日志，返回空列表 / false / void。</p>
  *
+ * <p>三个向量路由读写共享 Milvus，AI 服务要求请求头 {@code X-Internal-Token} 与
+ * {@code INTERNAL_TOKEN} 一致（缺失 / 不符 403 {@code FORBIDDEN}）；Token 取自
+ * {@code zpy.internal-token}（默认 {@code zpy-internal-dev-token}），日志不打印 Token。</p>
+ *
  * @author zhipinyuntu
  */
 @Component
@@ -44,11 +50,14 @@ public class AiVectorClient {
 
     private final RestClient vectorRestClient;
     private final ObjectMapper objectMapper;
+    private final String internalToken;
 
     public AiVectorClient(@Qualifier("aiVectorRestClient") RestClient vectorRestClient,
-                          ObjectMapper objectMapper) {
+                          ObjectMapper objectMapper,
+                          @Value("${zpy.internal-token:zpy-internal-dev-token}") String internalToken) {
         this.vectorRestClient = vectorRestClient;
         this.objectMapper = objectMapper;
+        this.internalToken = internalToken == null ? "" : internalToken;
     }
 
     /**
@@ -72,6 +81,7 @@ public class AiVectorClient {
             body.put("items", List.of(item));
             String raw = vectorRestClient.post()
                     .uri("/api/ai/matching/embed")
+                    .header(AuthInterceptor.INTERNAL_TOKEN_HEADER, internalToken)
                     .contentType(MediaType.APPLICATION_JSON)
                     .accept(MediaType.APPLICATION_JSON)
                     .body(body)
@@ -94,6 +104,7 @@ public class AiVectorClient {
             body.put("ids", List.of(String.valueOf(jobId)));
             vectorRestClient.post()
                     .uri("/api/ai/matching/embed/remove")
+                    .header(AuthInterceptor.INTERNAL_TOKEN_HEADER, internalToken)
                     .contentType(MediaType.APPLICATION_JSON)
                     .accept(MediaType.APPLICATION_JSON)
                     .body(body)
@@ -132,6 +143,7 @@ public class AiVectorClient {
             }
             String raw = vectorRestClient.post()
                     .uri("/api/ai/matching/recommend")
+                    .header(AuthInterceptor.INTERNAL_TOKEN_HEADER, internalToken)
                     .contentType(MediaType.APPLICATION_JSON)
                     .accept(MediaType.APPLICATION_JSON)
                     .body(body)

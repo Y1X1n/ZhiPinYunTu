@@ -20,8 +20,8 @@ import java.util.Optional;
  * 渠道分发数据访问（PostgreSQL，schema {@code job_svc}；表 {@code dist_channels / dist_deliveries /
  * dist_callbacks}；M8_CONTRACTS §5.1 / §5.2）。
  *
- * <p>删除渠道依赖外键 {@code ON DELETE CASCADE} 级联删除分发与回传记录；事件列表由 service 合并两表后分页，
- * 本类分别按 {@code created_at DESC, id DESC} 返回两表最新 N 条。</p>
+ * <p>删除渠道依赖外键 {@code ON DELETE CASCADE} 级联删除分发与回传记录；事件列表在数据库侧
+ * UNION ALL 合并两表后按 {@code created_at DESC, id DESC} LIMIT/OFFSET 分页（深页不扫全表）。</p>
  *
  * @author zhipinyuntu
  */
@@ -30,6 +30,23 @@ public class ChannelRepository {
 
     private static final String CHANNEL_COLUMNS =
             "id, name, webhook_url, secret, enabled, created_at, updated_at";
+
+    /** 两表合并分页：kind 区分 DELIVERY / CALLBACK；delivery.detail=error，callback.detail=external_ref。 */
+    private static final String EVENTS_PAGE_SQL = """
+            SELECT kind, id, event, job_id, status, http_status, detail, created_at
+            FROM (
+                SELECT 'DELIVERY' AS kind, id, event, job_id, status, http_status, error AS detail, created_at
+                FROM job_svc.dist_deliveries
+                WHERE channel_id = :channelId
+                UNION ALL
+                SELECT 'CALLBACK' AS kind, id, event, job_id, NULL AS status, NULL AS http_status,
+                       external_ref AS detail, created_at
+                FROM job_svc.dist_callbacks
+                WHERE channel_id = :channelId
+            ) t
+            ORDER BY created_at DESC, id DESC
+            LIMIT :limit OFFSET :offset
+            """;
 
     private final JdbcClient jdbcClient;
 
@@ -170,26 +187,21 @@ public class ChannelRepository {
     }
 
     /**
-     * 分发记录（按 created_at DESC, id DESC 取最新 limit 条）。
+     * 分发记录与回传记录合并分页（{@code created_at DESC, id DESC}，数据库侧 UNION ALL + LIMIT/OFFSET）。
      */
-    public List<ChannelEvent> listDeliveryEvents(long channelId, int limit) {
-        return jdbcClient.sql("""
-                        SELECT id, job_id, event, status, http_status, error, created_at
-                        FROM job_svc.dist_deliveries
-                        WHERE channel_id = :channelId
-                        ORDER BY created_at DESC, id DESC
-                        LIMIT :limit
-                        """)
+    public List<ChannelEvent> listEventsPage(long channelId, int limit, long offset) {
+        return jdbcClient.sql(EVENTS_PAGE_SQL)
                 .param("channelId", channelId)
                 .param("limit", limit)
+                .param("offset", offset)
                 .query((rs, rowNum) -> new ChannelEvent(
-                        ChannelEvent.KIND_DELIVERY,
+                        rs.getString("kind"),
                         rs.getLong("id"),
                         rs.getString("event"),
                         rs.getLong("job_id"),
                         rs.getString("status"),
                         rs.getObject("http_status", Integer.class),
-                        textOrNull(rs.getString("error")),
+                        textOrNull(rs.getString("detail")),
                         toLocal(rs.getObject("created_at", OffsetDateTime.class))))
                 .list();
     }
@@ -218,31 +230,6 @@ public class ChannelRepository {
                 .param("count", count)
                 .param("externalRef", externalRef, Types.VARCHAR)
                 .update();
-    }
-
-    /**
-     * 回传记录（按 created_at DESC, id DESC 取最新 limit 条）。
-     */
-    public List<ChannelEvent> listCallbackEvents(long channelId, int limit) {
-        return jdbcClient.sql("""
-                        SELECT id, job_id, event, external_ref, created_at
-                        FROM job_svc.dist_callbacks
-                        WHERE channel_id = :channelId
-                        ORDER BY created_at DESC, id DESC
-                        LIMIT :limit
-                        """)
-                .param("channelId", channelId)
-                .param("limit", limit)
-                .query((rs, rowNum) -> new ChannelEvent(
-                        ChannelEvent.KIND_CALLBACK,
-                        rs.getLong("id"),
-                        rs.getString("event"),
-                        rs.getLong("job_id"),
-                        null,
-                        null,
-                        textOrNull(rs.getString("external_ref")),
-                        toLocal(rs.getObject("created_at", OffsetDateTime.class))))
-                .list();
     }
 
     public long countCallbacks(long channelId) {

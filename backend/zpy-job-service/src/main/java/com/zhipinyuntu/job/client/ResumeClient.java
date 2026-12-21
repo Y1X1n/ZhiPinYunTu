@@ -42,7 +42,7 @@ public class ResumeClient {
      * 获取当前求职者默认简历的求职意向与技能。
      *
      * @param authorization 当前 SEEKER 请求的 Authorization 头（原样转发）
-     * @return 简历意向；无简历 / 无意向无技能 / 服务不可用时返回 {@link Optional#empty()}
+     * @return 简历意向；无简历 / 意向技能与画像文本全为空 / 服务不可用时返回 {@link Optional#empty()}
      */
     public Optional<ResumeIntent> fetchDefaultResumeIntent(String authorization) {
         if (authorization == null || authorization.isBlank()) {
@@ -99,14 +99,16 @@ public class ResumeClient {
                     }
                 }
             }
-            if (city == null && category == null && skills.isEmpty()) {
-                return Optional.empty();
-            }
             String resumeId = textOrNull(chosen.get("id"));
             if (resumeId == null) {
                 resumeId = textOrNull(chosen.get("_id"));
             }
             String profileText = buildProfileText(chosen, skills, city, category);
+            // 仅当意向 / 技能 / 画像文本（selfEvaluation / 经历 / 项目）全部为空时才视为无意向简历；
+            // profile-only 简历（无 intent/skills 但有 selfEvaluation / 经历）仍走向量召回
+            if (city == null && category == null && skills.isEmpty() && profileText == null) {
+                return Optional.empty();
+            }
             return Optional.of(new ResumeIntent(city, category, List.copyOf(skills), resumeId, profileText));
         } catch (Exception ex) {
             log.debug("解析 resume-service 响应失败，视为无简历: {}", ex.toString());

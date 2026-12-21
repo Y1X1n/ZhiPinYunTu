@@ -51,8 +51,6 @@ public class AdminAccountService {
     private static final int DEFAULT_PAGE_SIZE = 10;
     private static final Pattern ROLE_CODE_PATTERN = Pattern.compile("^[A-Z][A-Z0-9_]{1,29}$");
     private static final Pattern PHONE_PATTERN = Pattern.compile("^1[3-9]\\d{9}$");
-    private static final int PASSWORD_MIN = 8;
-    private static final int PASSWORD_MAX = 64;
     private static final int NAME_MAX = 50;
     private static final int DESCRIPTION_MAX = 200;
     private static final int NICKNAME_MAX = 64;
@@ -226,9 +224,7 @@ public class AdminAccountService {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "手机号格式不正确");
         }
         String password = request.password();
-        if (password == null || password.length() < PASSWORD_MIN || password.length() > PASSWORD_MAX) {
-            throw new BizException(CommonErrorCode.PARAM_INVALID, "密码长度需为 8-64 位");
-        }
+        PasswordPolicy.requireValid(password);
         String nickname = normalizeNickname(request.nickname());
         if (request.roleId() == null) {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "角色不能为空");
@@ -315,9 +311,7 @@ public class AdminAccountService {
     @Transactional
     public void resetPassword(long operatorUid, long targetId, ResetAdminPasswordRequest request) {
         String newPassword = request.newPassword();
-        if (newPassword == null || newPassword.length() < PASSWORD_MIN || newPassword.length() > PASSWORD_MAX) {
-            throw new BizException(CommonErrorCode.PARAM_INVALID, "新密码长度需为 8-64 位");
-        }
+        PasswordPolicy.requireValid(newPassword);
         User target = requireAdminTarget(targetId);
         if (target.id() != operatorUid && isSuperAdmin(findRole(target.adminRoleId()))) {
             throw new BizException(UserErrorCode.ADMIN_ACCOUNT_PROTECTED);

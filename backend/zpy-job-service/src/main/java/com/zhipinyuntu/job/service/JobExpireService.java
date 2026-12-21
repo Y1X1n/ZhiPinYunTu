@@ -1,7 +1,6 @@
 package com.zhipinyuntu.job.service;
 
 import com.zhipinyuntu.job.cache.JobCache;
-import com.zhipinyuntu.job.client.AiVectorClient;
 import com.zhipinyuntu.job.domain.Job;
 import com.zhipinyuntu.job.repository.JobRepository;
 import com.zhipinyuntu.job.search.JobSearchService;
@@ -33,20 +32,21 @@ public class JobExpireService {
     private final JobSearchService jobSearchService;
     private final JobCache jobCache;
     private final ChannelDispatchService channelDispatchService;
-    private final AiVectorClient aiVectorClient;
+    private final VectorSyncService vectorSyncService;
 
     public JobExpireService(JobRepository jobRepository, JobSearchService jobSearchService, JobCache jobCache,
-                            ChannelDispatchService channelDispatchService, AiVectorClient aiVectorClient) {
+                            ChannelDispatchService channelDispatchService, VectorSyncService vectorSyncService) {
         this.jobRepository = jobRepository;
         this.jobSearchService = jobSearchService;
         this.jobCache = jobCache;
         this.channelDispatchService = channelDispatchService;
-        this.aiVectorClient = aiVectorClient;
+        this.vectorSyncService = vectorSyncService;
     }
 
     /**
      * 执行一次过期扫描：置 EXPIRED → 事务提交后清理 ES 文档与 Redis 详情缓存，并发送渠道 OFFLINE 推送、
-     * 删除职位向量（M8_CONTRACTS §5.2 / §5.3）；返回 {@code {expired, jobIds}}。
+     * 异步删除职位向量（M8_CONTRACTS §5.2 / §5.3，经 {@link VectorSyncService} 有界队列投递，
+     * 不阻塞清理循环）；返回 {@code {expired, jobIds}}。
      */
     @Transactional
     public ExpireResult expireJobs() {
@@ -66,7 +66,7 @@ public class JobExpireService {
                 for (Long jobId : jobIds) {
                     jobCache.evict(jobId);
                     jobSearchService.delete(jobId);
-                    aiVectorClient.removeJob(jobId);
+                    vectorSyncService.removeAsync(jobId);
                     Job snapshot = snapshots.get(jobId);
                     if (snapshot != null) {
                         channelDispatchService.dispatchOffline(snapshot);

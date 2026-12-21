@@ -1,4 +1,12 @@
-import { API_BASE_URL, ApiError, clearAuth, get, getToken, post } from '@zpy/shared';
+import {
+  API_BASE_URL,
+  ApiError,
+  UNAUTHENTICATED_CODE,
+  clearAuth,
+  get,
+  getToken,
+  post,
+} from '@zpy/shared';
 
 /**
  * 管理端数据看板、AI 运营分析、AI 趋势预测与报表导出接口
@@ -358,7 +366,7 @@ async function downloadCsvExport(
     } catch {
       // 非 JSON 错误体：使用默认提示
     }
-    if (response.status === 401 || code === 20001) {
+    if (response.status === 401 || code === UNAUTHENTICATED_CODE) {
       clearAuth();
     }
     const fallback = response.ok

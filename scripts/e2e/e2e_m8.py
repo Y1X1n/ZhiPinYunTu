@@ -48,6 +48,8 @@ import httpx
 GW = "http://127.0.0.1:18080"
 SINK_HTTP = "http://127.0.0.1:18081"
 SINK_FILE = os.path.join(os.environ.get("TEMP") or tempfile.gettempdir(), "zpy_m8_sink.jsonl")
+AI_DIRECT = "http://127.0.0.1:8200"
+INTERNAL_TOKEN = "zpy-internal-dev-token"
 SUPER_PHONE = "13800000000"
 SUPER_PWD = "Admin@123456"
 # 渠道签名密钥（固定值，8-64 位）；E2E 用它计算 HMAC-SHA256 对比 X-Zpy-Signature
@@ -126,6 +128,18 @@ def call(method, path, token=None, body=None, headers=None, base=GW, files=None,
         return r.json()
     except Exception:
         return {"code": -1, "message": "non-json http=%s body=%s" % (r.status_code, r.text[:200]), "data": None}
+
+
+def ai_internal(method, path, body=None, headers=None):
+    """直连 AI 服务内部接口（携带 X-Internal-Token；业务服务 job/resume 即如此调用）。"""
+    h = {"X-Internal-Token": INTERNAL_TOKEN, "Content-Type": "application/json"}
+    if headers:
+        h.update(headers)
+    r = client.request(method, AI_DIRECT + path, json=body, headers=h)
+    try:
+        return r.json()
+    except Exception:
+        return {"code": -1, "message": "non-json status=%s" % r.status_code, "http": r.status_code}
 
 
 def ok(resp, name):
@@ -535,7 +549,30 @@ def section_b(state):
            "code=%s uid=%s" % (reg_no_code.get("code"), ((reg_data or {}).get("user") or {}).get("id")))
     check_code("B16 REGISTER 场景已注册手机号 → 20006",
                call("POST", "/api/user/auth/code", body={"scene": "REGISTER", "account": state["pReg"]}), 20006)
-    print("[SKIP] B17 邮件/短信未配置断言（21008 / 21009）：当前环境已配置通道（sink 已收到 EMAIL/SMS），按契约跳过。",
+
+    # ---- 验证码错误 5 次后失效（尝试次数需独立事务提交，不能随 reset 事务回滚）----
+    pBrute = state["pBrute"]
+    regB = ok(call("POST", "/api/user/auth/register",
+                   body={"phone": pBrute, "password": pwd, "role": "SEEKER", "nickname": "M8验证码次数" + ts}),
+              "B 注册验证码次数账号")
+    em3 = mk_email("e3")
+    ok(call("PUT", "/api/user/me", regB["token"], {"email": em3}), "B 绑定邮箱 em3")
+    ok(call("POST", "/api/user/auth/code", body={"scene": "RESET_PASSWORD", "account": em3}), "B 账号3 发码")
+    mail3 = wait_sink("EMAIL", lambda m: em3.lower() in str(m.get("to") or "").lower(), timeout=15)
+    code3 = extract_code((mail3 or {}).get("raw") or "") if mail3 else None
+    if not code3:
+        raise AssertionError("未能从 EMAIL sink 提取账号3 验证码")
+    wrong3 = "000000" if code3 != "000000" else "111111"
+    wrong_codes = []
+    for _ in range(5):
+        r_ = call("POST", "/api/user/auth/password/reset",
+                  body={"account": em3, "code": wrong3, "newPassword": "Brute@12345"})
+        wrong_codes.append(r_.get("code") if isinstance(r_, dict) else r_)
+    record("B17 连续 5 次错误验证码 → 均 20009", wrong_codes == [20009] * 5, "codes=%s" % wrong_codes)
+    exhausted = call("POST", "/api/user/auth/password/reset",
+                     body={"account": em3, "code": code3, "newPassword": "Brute@12345"})
+    check_code("B18 错 5 次后即使正确验证码也失效 → 20009（尝试计数已持久化）", exhausted, 20009)
+    print("[SKIP] B19 邮件/短信未配置断言（21008 / 21009）：当前环境已配置通道（sink 已收到 EMAIL/SMS），按契约跳过。",
           flush=True)
 
 
@@ -1276,7 +1313,9 @@ def section_j(state):
     HT = state["HT"]
     pwd = "Passw0rd!23"
 
-    # 发布面试用职位
+    # 发布面试用职位（含唯一语义 token，保证在向量召回中稳定排前）
+    vectok = "车载语音召回" + ts
+    state["vectok"] = vectok
     jt = "M8 录音验收 Java 后端工程师-" + ts
     jb = {"title": jt, "category": "技术", "city": "上海", "workType": "FULL_TIME",
           "salaryMin": 20000, "salaryMax": 35000, "salaryNegotiable": False,
@@ -1286,8 +1325,8 @@ def section_j(state):
     state["job2_id"] = jid
     state["job2_title"] = jt
     jb.update({
-        "description": "M8 录音回放与向量召回验收职位：Java 后端开发工程师，负责 Spring Boot 微服务、MySQL、Redis 高并发系统设计与开发。",
-        "profile": {"skills": ["Java", "Spring Boot", "MySQL"],
+        "description": "M8 录音回放与向量召回验收职位：Java 后端开发工程师，负责 Spring Boot 微服务、MySQL、Redis 高并发系统设计与开发。专属方向：" + vectok + "。",
+        "profile": {"skills": ["Java", "Spring Boot", "MySQL", vectok],
                     "dimensions": [{"name": "专业能力", "weight": 1.0, "requirement": "熟悉Java"}],
                     "summary": "Java 后端开发"},
     })
@@ -1325,8 +1364,9 @@ def section_j(state):
         ],
         "projects": [{"name": "智能招聘匹配平台", "role": "后端负责人", "startDate": "2023-08", "endDate": "2025-06",
                       "description": "设计投递-匹配-面试-Offer 闭环，Kafka 解耦匹配评估，Redis 缓存热点职位，MySQL 存储投递记录。"}],
-        "skills": ["Java", "Spring Boot", "MySQL", "Redis"],
-        "selfEvaluation": "5 年 Java 后端开发经验，熟悉 Spring Boot 微服务、MySQL、Redis 与高并发系统设计。",
+        "skills": ["Java", "Spring Boot", "MySQL", "Redis", state["vectok"]],
+        "selfEvaluation": "5 年 Java 后端开发经验，熟悉 Spring Boot 微服务、MySQL、Redis 与高并发系统设计。近期专注"
+                          + state["vectok"] + "方向。",
     }
     resume = ok(call("POST", "/api/resume/resumes", SJ, resume_body), "J 创建简历")
     rid = resume["id"]
@@ -1490,7 +1530,30 @@ def section_k(state):
     # 设计职位使用唯一城市（m8city），使 city 过滤断言确定且不受存量数据影响。
     m8city = "M8城" + ts
     state["m8city"] = m8city
-    e1 = call("POST", "/api/ai/matching/embed", AT, {"items": [
+
+    # K0 鉴权：向量写/召回路由必须携带内部 Token（仅网关 JWT 不够）
+    gw_embed = client.post(GW + "/api/ai/matching/embed",
+                           headers={"Authorization": "Bearer " + AT, "Content-Type": "application/json"},
+                           json={"items": [{"id": vts + "-deny", "type": "JOB", "text": "越权测试"}]})
+    gw_embed_body = gw_embed.json() if "json" in (gw_embed.headers.get("content-type") or "") else {}
+    record("K0a 经网关（仅 JWT，无内部 Token）调 /api/ai/matching/embed → 403 FORBIDDEN",
+           gw_embed.status_code == 403 and gw_embed_body.get("code") == "FORBIDDEN",
+           "http=%s body=%s" % (gw_embed.status_code, str(gw_embed_body)[:120]))
+    gw_rec = client.post(GW + "/api/ai/matching/recommend",
+                         headers={"Authorization": "Bearer " + AT, "Content-Type": "application/json"},
+                         json={"sourceType": "RESUME", "queryText": "Java", "targetType": "JOB", "topK": 1})
+    gw_rec_body = gw_rec.json() if "json" in (gw_rec.headers.get("content-type") or "") else {}
+    record("K0b 经网关（仅 JWT，无内部 Token）调 /api/ai/matching/recommend → 403 FORBIDDEN",
+           gw_rec.status_code == 403 and gw_rec_body.get("code") == "FORBIDDEN",
+           "http=%s body=%s" % (gw_rec.status_code, str(gw_rec_body)[:120]))
+    wrong_tok = client.post(AI_DIRECT + "/api/ai/matching/embed/remove",
+                            headers={"X-Internal-Token": "wrong-token", "Content-Type": "application/json"},
+                            json={"type": "JOB", "ids": [vts + "-deny"]})
+    wrong_body = wrong_tok.json() if "json" in (wrong_tok.headers.get("content-type") or "") else {}
+    record("K0c 直连 AI 错误 X-Internal-Token 调 embed/remove → 403 FORBIDDEN",
+           wrong_tok.status_code == 403 and wrong_body.get("code") == "FORBIDDEN",
+           "http=%s body=%s" % (wrong_tok.status_code, str(wrong_body)[:120]))
+    e1 = ai_internal("POST", "/api/ai/matching/embed", {"items": [
         {"id": vec["jobJava"], "type": "JOB",
          "text": "Java 后端开发工程师，负责车载语音唤醒平台的 Spring Boot 微服务、MySQL 数据库、Redis 缓存与高并发分布式系统设计开发。",
          "city": "上海", "category": "技术", "status": "PUBLISHED"},
@@ -1506,7 +1569,7 @@ def section_k(state):
            and d1.get("count") == 2 and set(d1.get("ids") or []) == {vec["jobJava"], vec["jobDesign"]},
            "code=%s data=%s" % (e1.get("code") if isinstance(e1, dict) else e1,
                                 {k: d1.get(k) for k in ("provider", "model", "dimension", "count", "ids")}))
-    e2 = call("POST", "/api/ai/matching/embed", AT, {"items": [
+    e2 = ai_internal("POST", "/api/ai/matching/embed", {"items": [
         {"id": vec["resumeJava"], "type": "RESUME",
          "text": "Java 后端开发工程师，具备车载语音唤醒平台开发经验，熟悉 Spring Boot、MySQL、Redis 与微服务架构，负责高并发分布式系统设计。",
          "city": "上海", "category": "Java后端开发", "visibility": "OPEN_TO_RECOMMEND"},
@@ -1524,7 +1587,7 @@ def section_k(state):
                                 {k: d2.get(k) for k in ("provider", "dimension", "count", "ids")}))
 
     # queryId：首位 java 职位且 score 高于设计职位
-    r1 = call("POST", "/api/ai/matching/recommend", AT, {
+    r1 = ai_internal("POST", "/api/ai/matching/recommend", {
         "sourceType": "RESUME", "queryId": vec["resumeJava"], "targetType": "JOB", "topK": 5})
     rd1 = r1 if isinstance(r1, dict) and "code" not in r1 else {}
     rd1 = rd1 if isinstance(rd1, dict) else {}
@@ -1543,7 +1606,7 @@ def section_k(state):
                [(it.get("id"), it.get("score")) for it in it1[:5]]))
 
     # queryText 版
-    r2 = call("POST", "/api/ai/matching/recommend", AT, {
+    r2 = ai_internal("POST", "/api/ai/matching/recommend", {
         "sourceType": "RESUME", "queryText": "Java 后端开发 Spring Boot MySQL Redis 微服务 车载语音唤醒 高并发",
         "targetType": "JOB", "topK": 5})
     rd2 = r2 if isinstance(r2, dict) and "code" not in r2 else {}
@@ -1556,7 +1619,7 @@ def section_k(state):
                                              (it2[0] if it2 else {}).get("score")))
 
     # city 过滤（使用合成设计职位的唯一城市，结果确定）
-    r3 = call("POST", "/api/ai/matching/recommend", AT, {
+    r3 = ai_internal("POST", "/api/ai/matching/recommend", {
         "sourceType": "RESUME", "queryId": vec["resumeJava"], "targetType": "JOB", "topK": 10, "city": m8city})
     rd3 = r3 if isinstance(r3, dict) and "code" not in r3 else {}
     rd3 = rd3 if isinstance(rd3, dict) else {}
@@ -1569,7 +1632,7 @@ def section_k(state):
            "items=%s" % [(it.get("id"), it.get("city"), it.get("score")) for it in it3[:6]])
 
     # 不存在 queryId 且无 queryText → NONE
-    r4 = call("POST", "/api/ai/matching/recommend", AT, {
+    r4 = ai_internal("POST", "/api/ai/matching/recommend", {
         "sourceType": "RESUME", "queryId": vts + "-no-such", "targetType": "JOB", "topK": 5})
     rd4 = r4 if isinstance(r4, dict) and "code" not in r4 else {}
     rd4 = rd4 if isinstance(rd4, dict) else {}
@@ -1579,14 +1642,14 @@ def section_k(state):
            "queryMode=%s items=%s" % (rd4.get("queryMode"), rd4.get("items")))
 
     # remove 后不再命中
-    rm = call("POST", "/api/ai/matching/embed/remove", AT, {"type": "JOB", "ids": [vec["jobJava"]]})
+    rm = ai_internal("POST", "/api/ai/matching/embed/remove", {"type": "JOB", "ids": [vec["jobJava"]]})
     rmd = rm if isinstance(rm, dict) and "code" not in rm else {}
     rmd = rmd if isinstance(rmd, dict) else {}
     record("K7 POST embed/remove JOB java 职位 → deleted≥1",
            isinstance(rm, dict) and "code" not in rm and isinstance(rmd.get("deleted"), int)
            and rmd.get("deleted") >= 1,
            "deleted=%s" % rmd.get("deleted"))
-    r5 = call("POST", "/api/ai/matching/recommend", AT, {
+    r5 = ai_internal("POST", "/api/ai/matching/recommend", {
         "sourceType": "RESUME", "queryId": vec["resumeJava"], "targetType": "JOB", "topK": 5})
     rd5 = r5 if isinstance(r5, dict) and "code" not in r5 else {}
     rd5 = rd5 if isinstance(rd5, dict) else {}
@@ -1738,9 +1801,9 @@ def cleanup(state):
     # 清理合成向量（幂等）
     vec = state.get("vec_ids")
     if vec and at:
-        _try("remove 合成 JOB 向量", lambda: call("POST", "/api/ai/matching/embed/remove", at, {
+        _try("remove 合成 JOB 向量", lambda: ai_internal("POST", "/api/ai/matching/embed/remove", {
             "type": "JOB", "ids": [vec.get("jobJava"), vec.get("jobDesign")]}))
-        _try("remove 合成 RESUME 向量", lambda: call("POST", "/api/ai/matching/embed/remove", at, {
+        _try("remove 合成 RESUME 向量", lambda: ai_internal("POST", "/api/ai/matching/embed/remove", {
             "type": "RESUME", "ids": [vec.get("resumeJava"), vec.get("resumeDesign")]}))
     if not at:
         return
@@ -1788,6 +1851,7 @@ def main():
         "pA": mk_phone("138", 1), "pA2": mk_phone("138", 21),
         "pB": mk_phone("138", 2), "pC": mk_phone("138", 3),
         "pMail": mk_phone("139", 4), "pMail2": mk_phone("139", 5), "pSms": mk_phone("139", 6),
+        "pBrute": mk_phone("139", 9),
         "pReg": mk_phone("139", 7), "pReg2": mk_phone("139", 8),
         "pHr": mk_phone("137", 9), "pMember": mk_phone("137", 10), "pDraftHr": mk_phone("137", 11),
         "pAdmin": mk_phone("136", 12), "pE": mk_phone("135", 13),

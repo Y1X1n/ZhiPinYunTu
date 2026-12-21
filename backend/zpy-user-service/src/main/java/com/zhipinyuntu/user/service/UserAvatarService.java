@@ -25,8 +25,10 @@ import java.util.UUID;
  * <ul>
  *   <li>上传：jpg/jpeg/png/webp ≤ 2MB（扩展名 + 文件头魔数校验）；类型不符 60001，超限 60005，
  *       读取/存储失败 60004；存 S3 key {@code user/avatar/{uid}/{uuid}.{ext}}；</li>
- *   <li>更新 {@code avatar_url = /api/user/files/public/user/avatar/{uid}/{uuid}.{ext}}；</li>
- *   <li>公开读取：仅允许 {@code user/avatar/} 前缀，其余或缺失统一 10002「文件不存在」。</li>
+ *   <li>更新 {@code avatar_url = /api/user/files/public/user/avatar/{uid}/{uuid}.{ext}}；
+ *       成功后 best-effort 删除旧头像 S3 对象（失败仅记日志）；</li>
+ *   <li>公开读取：仅允许 {@code user/avatar/} 前缀、前缀后非空、拒绝 {@code \} / {@code ..} / 控制字符、
+ *       扩展名仅 jpg/jpeg/png/webp，其余或对象缺失统一 10002「文件不存在」。</li>
  * </ul>
  *
  * @author zhipinyuntu
@@ -43,10 +45,7 @@ public class UserAvatarService {
     /** 头像公开访问路径前缀（写入 avatar_url）。 */
     public static final String PUBLIC_URL_PREFIX = "/api/user/files/public/";
 
-    private static final String DEFAULT_CONTENT_TYPE = "application/octet-stream";
-
-    private static final Map<String, String> ALLOWED_TYPES = Map.of(
-            "jpg", "image/jpeg",
+    private static final Map<String, String> ALLOWED_TYPES = Map.of(            "jpg", "image/jpeg",
             "jpeg", "image/jpeg",
             "png", "image/png",
             "webp", "image/webp");
@@ -103,7 +102,15 @@ public class UserAvatarService {
             throw new BizException(UserErrorCode.FILE_UPLOAD_FAILED);
         }
         String avatarUrl = PUBLIC_URL_PREFIX + key;
+        String oldKey = keyFromAvatarUrl(user.avatarUrl());
         userRepository.updateAvatar(uid, avatarUrl);
+        if (oldKey != null && !oldKey.equals(key)) {
+            try {
+                s3StorageClient.delete(oldKey);
+            } catch (RuntimeException ex) {
+                log.warn("删除旧头像对象失败: uid={}, key={}, error={}", uid, oldKey, ex.getClass().getSimpleName());
+            }
+        }
         return userRepository.findById(uid)
                 .map(UserResponse::from)
                 .orElseThrow(() -> new BizException(CommonErrorCode.UNAUTHENTICATED));
@@ -111,23 +118,74 @@ public class UserAvatarService {
 
     /**
      * 读取公开头像文件（M8 {@code GET /api/user/files/public/{*key}}）：
-     * 仅允许 {@code user/avatar/} 前缀，否则或对象缺失统一 10002「文件不存在」。
+     * 仅允许 {@code user/avatar/} 前缀且前缀后必须有内容，拒绝 {@code \}、{@code ..}、控制字符，
+     * 扩展名仅允许 jpg/jpeg/png/webp；否则或对象缺失统一 10002「文件不存在」。
      */
     public PublicFile loadPublicFile(String rawKey) {
         String key = rawKey == null ? "" : rawKey.trim();
         while (key.startsWith("/")) {
             key = key.substring(1);
         }
-        if (!key.startsWith(KEY_PREFIX) || key.contains("..")) {
-            throw new BizException(CommonErrorCode.PARAM_INVALID, "文件不存在");
+        if (!key.startsWith(KEY_PREFIX) || key.length() <= KEY_PREFIX.length()
+                || key.contains("..") || key.contains("\\") || hasControlChar(key)) {
+            throw fileNotFound();
+        }
+        String ext = extension(key);
+        String contentType = ext == null ? null : ALLOWED_TYPES.get(ext);
+        if (contentType == null) {
+            throw fileNotFound();
         }
         byte[] data;
         try {
             data = s3StorageClient.get(key);
         } catch (StorageException ex) {
-            throw new BizException(CommonErrorCode.PARAM_INVALID, "文件不存在");
+            throw fileNotFound();
         }
-        return new PublicFile(data, contentType(extension(key)));
+        if (data == null || data.length == 0) {
+            throw fileNotFound();
+        }
+        return new PublicFile(data, contentType);
+    }
+
+    /**
+     * 从公开头像 URL（{@code /api/user/files/public/user/avatar/...}）反推 S3 key；
+     * 非本站头像 URL 或非法 key（前缀 / 路径字符 / 扩展名不合法）返回 null。
+     */
+    public static String keyFromAvatarUrl(String avatarUrl) {
+        if (avatarUrl == null) {
+            return null;
+        }
+        String url = avatarUrl.trim();
+        if (!url.startsWith(PUBLIC_URL_PREFIX)) {
+            return null;
+        }
+        String key = url.substring(PUBLIC_URL_PREFIX.length());
+        while (key.startsWith("/")) {
+            key = key.substring(1);
+        }
+        if (!key.startsWith(KEY_PREFIX) || key.length() <= KEY_PREFIX.length()
+                || key.contains("..") || key.contains("\\") || hasControlChar(key)) {
+            return null;
+        }
+        String ext = extension(key);
+        if (ext == null || !ALLOWED_TYPES.containsKey(ext)) {
+            return null;
+        }
+        return key;
+    }
+
+    private static BizException fileNotFound() {
+        return new BizException(CommonErrorCode.PARAM_INVALID, "文件不存在");
+    }
+
+    private static boolean hasControlChar(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (Character.isISOControl(ch) || ch == 0x7F) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -153,13 +211,6 @@ public class UserAvatarService {
             return null;
         }
         return fileName.substring(idx + 1).toLowerCase(Locale.ROOT);
-    }
-
-    private static String contentType(String ext) {
-        if (ext == null) {
-            return DEFAULT_CONTENT_TYPE;
-        }
-        return ALLOWED_TYPES.getOrDefault(ext, DEFAULT_CONTENT_TYPE);
     }
 
     /**

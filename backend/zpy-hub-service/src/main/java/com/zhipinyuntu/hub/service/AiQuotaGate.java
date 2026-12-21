@@ -13,7 +13,9 @@ import java.util.concurrent.locks.ReentrantLock;
  *   <li>总并发不超过 {@code maxTotal}（{@code zpy.ai-max-concurrency}，默认 3）；</li>
  *   <li>批量匹配（低优先级，{@code MATCH_EVALUATE}）另受 {@code maxBatch}（{@code zpy.batch-max-concurrency}，默认 1）限制；</li>
  *   <li>面试类（高优先级，{@code INTERVIEW_QUESTIONS} / {@code INTERVIEW_EVALUATE}）只受总并发限制；</li>
- *   <li>释放时优先唤醒高优先级等待者：先 {@code signalAll} 高优先级条件；仅当仍有富余总槽位且批量槽位可用时才唤醒低优先级等待者。</li>
+ *   <li>释放时优先唤醒高优先级等待者：先 {@code signalAll} 高优先级条件；仅当仍有富余总槽位且批量槽位可用时
+ *       才按 {@code min(availableTotal - waitingHigh, maxBatch - activeLow)} 个逐个唤醒低优先级等待者；</li>
+ *   <li>等待者在超时 / 中断退出后（仍在锁内）递减等待计数并重新评估唤醒，避免空闲槽位丢失唤醒。</li>
  * </ul>
  *
  * <p>基于公平模式 {@link ReentrantLock} + 高/低两个 {@link Condition} 实现：等待者按 FIFO 重新竞争锁，
@@ -89,6 +91,7 @@ public class AiQuotaGate {
                     return false;
                 }
                 waitingHigh++;
+                boolean acquired = false;
                 try {
                     for (;;) {
                         long remaining = deadline - System.nanoTime();
@@ -103,11 +106,16 @@ public class AiQuotaGate {
                         }
                         if (activeHigh + activeLow < maxTotal) {
                             activeHigh++;
+                            acquired = true;
                             return true;
                         }
                     }
                 } finally {
                     waitingHigh--;
+                    if (!acquired) {
+                        // 超时 / 中断退出：可能仍有空闲槽位，重新评估并通知另一优先级等待者
+                        signalWaiters();
+                    }
                 }
             }
             if (activeHigh + activeLow < maxTotal && activeLow < maxBatch) {
@@ -118,6 +126,7 @@ public class AiQuotaGate {
                 return false;
             }
             waitingLow++;
+            boolean acquired = false;
             try {
                 for (;;) {
                     long remaining = deadline - System.nanoTime();
@@ -132,11 +141,15 @@ public class AiQuotaGate {
                     }
                     if (activeHigh + activeLow < maxTotal && activeLow < maxBatch) {
                         activeLow++;
+                        acquired = true;
                         return true;
                     }
                 }
             } finally {
                 waitingLow--;
+                if (!acquired) {
+                    signalWaiters();
+                }
             }
         } finally {
             lock.unlock();
@@ -167,7 +180,7 @@ public class AiQuotaGate {
         }
     }
 
-    /** 释放后按优先级唤醒等待者：高优先级优先；仅在总槽位有富余且批量槽位可用时唤醒低优先级。 */
+    /** 释放后按优先级唤醒等待者：高优先级优先；低优先级仅按实际可用槽位数逐个唤醒（避免惊群与抢占）。 */
     private void signalWaiters() {
         int availableTotal = maxTotal - (activeHigh + activeLow);
         if (availableTotal <= 0) {
@@ -175,14 +188,20 @@ public class AiQuotaGate {
         }
         if (waitingHigh > 0) {
             highCondition.signalAll();
-            // 高优先级等待者全部拿到槽位后仍有空位，且批量槽位可用，才同时唤醒低优先级等待者
-            if (waitingLow > 0 && availableTotal > waitingHigh && activeLow < maxBatch) {
-                lowCondition.signalAll();
+            // 高优先级等待者全部拿到槽位后仍有空位，且批量槽位可用，才按剩余槽位数逐个唤醒低优先级等待者
+            if (waitingLow > 0) {
+                signalLow(Math.min(availableTotal - waitingHigh, maxBatch - activeLow));
             }
             return;
         }
-        if (waitingLow > 0 && activeLow < maxBatch) {
-            lowCondition.signalAll();
+        if (waitingLow > 0) {
+            signalLow(Math.min(availableTotal, maxBatch - activeLow));
+        }
+    }
+
+    private void signalLow(int count) {
+        for (int i = 0; i < count; i++) {
+            lowCondition.signal();
         }
     }
 

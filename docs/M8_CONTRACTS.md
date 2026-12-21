@@ -416,3 +416,25 @@ CREATE INDEX idx_dist_callbacks_channel ON job_svc.dist_callbacks (channel_id, c
 - 构建自测命令：Java `cd /e/My_project/ZhiPinYunTu/backend && export JAVA_HOME=/e/Develop/JDK17 && /c/Users/yixin/.m2/wrapper/dists/apache-maven-3.9.9-bin/33b4b2b4/apache-maven-3.9.9/bin/mvn -q -pl <module> test`；前端 `cd /e/My_project/ZhiPinYunTu/frontend && pnpm --filter <app> build`；AI 自测可临时 uvicorn 端口 8210（AI-1）/ 8211（AI-2），测完停止。
 - 各服务新增环境变量默认值均可缺省（本地不配置时：邮件/短信通道"未配置"明确报错；向量模型缺失返回 503），不得在启动时因缺省环境变量崩溃。
 - **不改** docs、README、.env、已有契约文档；不 git commit/push；不重启正跑着的服务（8200/8101-8109/18080/5173/5174/5175 与 Docker 不动）。AI-2 例外：允许在 `ai-service/.venv` pip install 与下载模型到 `ai-service/models/`。
+
+---
+
+## 15. 审查修复补记（OCR 审查 6fa0caf 后，2026-12-22）
+
+对提交 `6fa0caf` 做 OCR 审查（172 个生产文件，4 分片并行），核实 3 High + 21 Medium 问题后全部修复：
+
+- **AI 向量路由内部鉴权**：`/api/ai/matching/embed`、`/embed/remove`、`/recommend` 现要求请求头 `X-Internal-Token` 等于 `INTERNAL_TOKEN`（默认 `zpy-internal-dev-token`，设置项 `settings.internal_token`），缺失/不符 → HTTP 403 `{"code":"FORBIDDEN","message":"无权限访问该功能","requirement":"AI-MTC-01|AI-MTC-03"}`；网关 JWT 不再足够。业务调用方 `job-service AiVectorClient`、`resume-service AiClient` 直连 8200 并携带同值 Token（`zpy.internal-token`）。e2e_m8 的 K 场景改为直连 AI + 内部 Token，并新增 K0a/K0b/K0c 三项 403 负向断言。
+- **验证码安全**：错误尝试计数改为独立事务（`VerificationAttemptRecorder`，`REQUIRES_NEW`）提交，错 5 次真正失效；验证码消费改为原子 `UPDATE ... SET used=TRUE WHERE id=? AND used=FALSE`（影响 0 行即 20009）；发码改为独立事务内 `pg_advisory_xact_lock(hashtext(target:scene))` 串行化「冷却校验 → 写入占位 → 提交」，发送失败 `revokeCode` 撤销后仍抛 21011。e2e_m8 新增 B17 连续 5 次错码 / B18 正确码也失效断言。
+- **密码策略**：`PasswordPolicy.requireValid`（8–64 字符且 UTF-8 ≤72 字节，否则 10002）统一接入注册、重置密码、修改密码、管理员创建/重置与初始化。
+- **头像隐私与公开文件**：换头像与账号注销时 best-effort 删除旧 S3 对象；公开读取收紧为仅 `user/avatar/` 前缀、前缀后非空、拒绝 `\`/`..`/控制字符、扩展名白名单 jpg/jpeg/png/webp。
+- **警告通知**：`warnUser` 的 Kafka 通知改为事务提交后（afterCommit）发送，失败仅日志。
+- **通知服务**：偏好查询异常 fail-open（默认启用继续发站内信）；邮件/短信分发改为有界线程池异步（`dispatchAsync`，2 线程 / 队列 200 / 拒绝丢弃记日志 / `@PreDestroy` 关闭）；失败日志只记异常类名，不输出邮箱/手机号明文。
+- **CSV 导出（ADM-ANA-03）**：audit-logs 文本列对以 `=`、`+`、`-`、`@`、`\t`、`\r` 开头的值前置 `'` 中和公式注入（overview 数值与 BOM/转义逻辑不变）。
+- **渠道 Webhook SSRF**：新增 `WebhookUrlGuard`（解析全部 A/AAAA 并拒绝 loopback/私网/链路本地/CGNAT/0/8/198.18/15/组播/IPv6 ULA/IPv4-mapped/不可解析地址），创建/更新校验 + 每次推送前复检；被拒记 FAILED delivery 不抛异常；`channelWebhookRestClient` 关闭重定向。新增 `zpy.channel.allow-private-hosts`（env `CHANNEL_ALLOW_PRIVATE_HOSTS`，默认 `false`；**本地模拟接收端验收需设 true**，重启脚本已带）。事件分页改为数据库 `UNION ALL ... ORDER BY created_at DESC, id DESC LIMIT/OFFSET`，深页不再全量加载。
+- **job-service 推荐/向量**：`JobQueryService.recommend` 移除 `@Transactional`（外部调用不再占 Hikari 连接）；`ResumeClient` 保留仅含 selfEvaluation/经历/项目的 profileText 简历；过期扫描的向量删除改为 `VectorSyncService.removeAsync`（有界单线程）避免阻塞；`AiVectorClient` 携带内部 Token。
+- **resume-service**：`embedResume` 清洗 `city`/`category`（去引号/反斜杠/控制字符、截断 ≤100）并在文本为空时跳过，避免 422 后永久缺向量。
+- **hub-service `AiQuotaGate`**：高/低等待者超时或中断退出时在锁内补 `signalWaiters()`（修复丢失唤醒）；低优先级按 `min(可用总槽, 批量余量)` 逐个 `signal()`（修复 `batchMaxConcurrency>1` 时插队高优先级）。
+- **前端**：共享 `auth.ts getUser()` 与 `api/auth.ts normalizeAuthUser()` 仅在存在 `email` 键时保留（缺失仍为 `undefined`）；H5 `MeView` 与 HR `SettingsView` 保存资料时在 email 未知且表单为空时不提交 email 字段（防止误清空已绑定邮箱）；HR `CompanyView` 的求职端链接改为 `VITE_H5_BASE_URL`（dev 回退 `http://localhost:5174`，prod 回退同源）；H5 流式地址改用 `API_BASE_URL`，`20001` 改用共享 `UNAUTHENTICATED_CODE`。
+- **AI 服务小项**：`errors.py` 路径映射补 `/api/ai/matching/embed/remove`（AI-MTC-01）；`ai-service/.env.example` 增 `INTERNAL_TOKEN`；`docs/error-codes.md` 增 `FORBIDDEN` 说明。Milvus 客户端缓存改在锁内检查+重建、`_upsert` 前 `_ensure_loaded`、`queryId` 复用 `EmbedId`（1–64）。
+
+**复验结果**：后端全量单测 **1606** 全绿（user 302 / job 320 / resume 170 / notify 107 / analytics 117 / hub 98 / company 129 / application 210 / fair 69 / gateway 37 / common 47）；M8 E2E **157/157**；回归 M1+M2 35/35、M3 19/19、M4 18/18、M5 26/26、M6 18/18、M7 78/78（累计 E2E 351）；M8 UI 28/28。

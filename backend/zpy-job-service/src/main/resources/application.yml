@@ -59,6 +59,9 @@ zpy:
   resume-service-url: ${ZPY_RESUME_SERVICE_URL:http://127.0.0.1:8104}
   user-service-url: ${ZPY_USER_SERVICE_URL:http://127.0.0.1:8101}
   internal-token: ${INTERNAL_TOKEN:zpy-internal-dev-token}
+  # 渠道 Webhook SSRF 防护：默认 false 拒绝内网 / 保留地址；本地模拟接收端验收时可设 CHANNEL_ALLOW_PRIVATE_HOSTS=true
+  channel:
+    allow-private-hosts: ${CHANNEL_ALLOW_PRIVATE_HOSTS:false}
 
 management:
   endpoints:

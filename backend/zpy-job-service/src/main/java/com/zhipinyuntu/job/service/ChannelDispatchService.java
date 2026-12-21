@@ -39,7 +39,9 @@ import java.util.concurrent.Executors;
  *   <li>PING：管理端「测试推送」同步调用，固定 {@code {"event":"PING","occurredAt":ISO,"job":null}}；</li>
  *   <li>请求头：{@code X-Zpy-Event}、{@code X-Zpy-Delivery}（UUID）、{@code X-Zpy-Signature: sha256=<hex>}，
  *       其中 hex = HMAC-SHA256(secret, rawBody)；</li>
- *   <li>超时 connect 2s / read 5s；2xx → SUCCESS，否则 / 异常 → FAILED（error 截断 300）；每次写一条 dist_deliveries。</li>
+ *   <li>超时 connect 2s / read 5s；每次请求前经 {@link WebhookUrlGuard} 再次校验目标地址（防 DNS rebinding），
+ *       被拒时记一条 FAILED delivery 且不抛异常；2xx → SUCCESS，否则 / 异常 → FAILED（error 截断 300）；
+ *       每次写一条 dist_deliveries。</li>
  * </ul>
  *
  * @author zhipinyuntu
@@ -72,22 +74,25 @@ public class ChannelDispatchService {
     private final ChannelRepository channelRepository;
     private final ObjectMapper objectMapper;
     private final RestClient webhookRestClient;
+    private final WebhookUrlGuard webhookUrlGuard;
     private final Executor executor;
 
     @Autowired
     public ChannelDispatchService(ChannelRepository channelRepository, ObjectMapper objectMapper,
-                                  @Qualifier("channelWebhookRestClient") RestClient webhookRestClient) {
-        this(channelRepository, objectMapper, webhookRestClient, newDaemonPool());
+                                  @Qualifier("channelWebhookRestClient") RestClient webhookRestClient,
+                                  WebhookUrlGuard webhookUrlGuard) {
+        this(channelRepository, objectMapper, webhookRestClient, webhookUrlGuard, newDaemonPool());
     }
 
     /**
-     * 测试可见构造器：可注入同步 / 自定义 Executor。
+     * 测试可见构造器：可注入自定义 Executor 与 URL 守卫。
      */
     ChannelDispatchService(ChannelRepository channelRepository, ObjectMapper objectMapper,
-                           RestClient webhookRestClient, Executor executor) {
+                           RestClient webhookRestClient, WebhookUrlGuard webhookUrlGuard, Executor executor) {
         this.channelRepository = channelRepository;
         this.objectMapper = objectMapper;
         this.webhookRestClient = webhookRestClient;
+        this.webhookUrlGuard = webhookUrlGuard;
         this.executor = executor;
     }
 
@@ -143,11 +148,11 @@ public class ChannelDispatchService {
                 try {
                     task.run();
                 } catch (Exception ex) {
-                    log.warn("渠道分发任务异常: {}", ex.toString());
+                    log.warn("渠道分发任务异常: {}", ex.getClass().getSimpleName());
                 }
             });
         } catch (Exception ex) {
-            log.warn("提交渠道分发任务失败: {}", ex.toString());
+            log.warn("提交渠道分发任务失败: {}", ex.getClass().getSimpleName());
         }
     }
 
@@ -156,7 +161,7 @@ public class ChannelDispatchService {
         try {
             channels = channelRepository.listEnabled();
         } catch (Exception ex) {
-            log.warn("查询启用分发渠道失败 event={}: {}", event, ex.toString());
+            log.warn("查询启用分发渠道失败 event={}: {}", event, ex.getClass().getSimpleName());
             return;
         }
         if (channels == null || channels.isEmpty()) {
@@ -166,7 +171,7 @@ public class ChannelDispatchService {
         try {
             payload = buildJobPayload(job, event);
         } catch (Exception ex) {
-            log.warn("构造渠道分发载荷失败 jobId={} event={}: {}", job.id(), event, ex.toString());
+            log.warn("构造渠道分发载荷失败 jobId={} event={}: {}", job.id(), event, ex.getClass().getSimpleName());
             return;
         }
         for (Channel channel : channels) {
@@ -174,57 +179,75 @@ public class ChannelDispatchService {
                 deliver(channel, job.id(), event, payload);
             } catch (Exception ex) {
                 log.warn("渠道分发异常 channelId={} jobId={} event={}: {}",
-                        channel.id(), job.id(), event, ex.toString());
+                        channel.id(), job.id(), event, ex.getClass().getSimpleName());
             }
         }
     }
 
     /**
-     * 向单个渠道发送一次请求并写分发记录（任何异常都不向外抛出）。
+     * 向单个渠道发送一次请求并写分发记录（任何异常都不向外抛出；目标地址被 URL 守卫拒绝时记 FAILED）。
      */
     DeliveryOutcome deliver(Channel channel, long jobId, String event, String body) {
-        byte[] rawBody = body.getBytes(StandardCharsets.UTF_8);
-        String deliveryId = UUID.randomUUID().toString();
-        String signature = signatureHeader(channel.secret(), rawBody);
         DeliveryOutcome outcome;
-        try {
-            RawResponse response = webhookRestClient.post()
-                    .uri(channel.webhookUrl())
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .header(HEADER_EVENT, event)
-                    .header(HEADER_DELIVERY, deliveryId)
-                    .header(HEADER_SIGNATURE, signature)
-                    .body(rawBody)
-                    .exchange((request, res) -> {
-                        int code = res.getStatusCode().value();
-                        String text = "";
-                        try {
-                            text = new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8);
-                        } catch (Exception ignored) {
-                            // 读取响应体失败不影响状态判定
-                        }
-                        return new RawResponse(code, text);
-                    });
-            int status = response == null ? 0 : response.status();
-            if (status >= 200 && status < 300) {
-                outcome = new DeliveryOutcome(STATUS_SUCCESS, status, null);
-            } else {
-                String detail = "HTTP " + status
-                        + (response != null && response.body() != null && !response.body().isBlank()
-                        ? ": " + response.body() : "");
-                outcome = new DeliveryOutcome(STATUS_FAILED, status, truncate(detail, MAX_ERROR_LENGTH));
+        String rejected = validateTarget(channel);
+        if (rejected != null) {
+            outcome = new DeliveryOutcome(STATUS_FAILED, null, truncate(rejected, MAX_ERROR_LENGTH));
+        } else {
+            byte[] rawBody = body.getBytes(StandardCharsets.UTF_8);
+            String deliveryId = UUID.randomUUID().toString();
+            String signature = signatureHeader(channel.secret(), rawBody);
+            try {
+                RawResponse response = webhookRestClient.post()
+                        .uri(channel.webhookUrl())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header(HEADER_EVENT, event)
+                        .header(HEADER_DELIVERY, deliveryId)
+                        .header(HEADER_SIGNATURE, signature)
+                        .body(rawBody)
+                        .exchange((request, res) -> {
+                            int code = res.getStatusCode().value();
+                            String text = "";
+                            try {
+                                text = new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8);
+                            } catch (Exception ignored) {
+                                // 读取响应体失败不影响状态判定
+                            }
+                            return new RawResponse(code, text);
+                        });
+                int status = response == null ? 0 : response.status();
+                if (status >= 200 && status < 300) {
+                    outcome = new DeliveryOutcome(STATUS_SUCCESS, status, null);
+                } else {
+                    String detail = "HTTP " + status
+                            + (response != null && response.body() != null && !response.body().isBlank()
+                            ? ": " + response.body() : "");
+                    outcome = new DeliveryOutcome(STATUS_FAILED, status, truncate(detail, MAX_ERROR_LENGTH));
+                }
+            } catch (Exception ex) {
+                outcome = new DeliveryOutcome(STATUS_FAILED, null, truncate(ex.toString(), MAX_ERROR_LENGTH));
             }
-        } catch (Exception ex) {
-            outcome = new DeliveryOutcome(STATUS_FAILED, null, truncate(ex.toString(), MAX_ERROR_LENGTH));
         }
         try {
             channelRepository.insertDelivery(channel.id(), jobId, event, outcome.status(),
                     outcome.httpStatus(), outcome.error());
         } catch (Exception ex) {
             log.warn("记录渠道分发结果失败 channelId={} jobId={} event={}: {}",
-                    channel.id(), jobId, event, ex.toString());
+                    channel.id(), jobId, event, ex.getClass().getSimpleName());
         }
         return outcome;
+    }
+
+    /**
+     * 推送前再次校验目标地址（防 DNS rebinding）；被拒返回原因，通过返回 null。
+     */
+    private String validateTarget(Channel channel) {
+        try {
+            webhookUrlGuard.validate(channel.webhookUrl());
+            return null;
+        } catch (Exception ex) {
+            String message = ex.getMessage();
+            return message == null || message.isBlank() ? ex.getClass().getSimpleName() : message;
+        }
     }
 
     // ------------------------------------------------------------------ 载荷构造

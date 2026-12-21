@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -296,5 +298,52 @@ class AdminUserServiceTest {
 
         verify(adminOperationRepository).insert(ADMIN_ID, USER_ID,
                 AdminOperationRepository.ACTION_USER_WARNED, "违规内容");
+    }
+
+    @Test
+    void warnUser_withActiveTransaction_registersAfterCommitNotificationInsteadOfSendingInsideTx() {
+        User target = user(USER_ID, "13812345678", "小明", "SEEKER", "ACTIVE");
+        when(userRepository.findById(USER_ID)).thenReturn(Optional.of(target));
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.warnUser(ADMIN_ID, USER_ID, "发布虚假招聘信息");
+
+            verify(adminOperationRepository).insert(ADMIN_ID, USER_ID,
+                    AdminOperationRepository.ACTION_USER_WARNED, "发布虚假招聘信息");
+            verifyNoInteractions(eventPublisher);
+            List<TransactionSynchronization> synchronizations =
+                    TransactionSynchronizationManager.getSynchronizations();
+            assertThat(synchronizations).hasSize(1);
+
+            synchronizations.forEach(TransactionSynchronization::afterCommit);
+
+            verify(eventPublisher).notifyUser(USER_ID, "PLATFORM_WARNING", "平台违规警告",
+                    "您的账号因违规收到平台警告：发布虚假招聘信息。请遵守平台规则，多次违规将面临账号禁用等处置。");
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void warnUser_afterCommitNotificationFailure_isSwallowed() {
+        User target = user(USER_ID, "13812345678", "小明", "SEEKER", "ACTIVE");
+        when(userRepository.findById(USER_ID)).thenReturn(Optional.of(target));
+        doThrow(new IllegalStateException("kafka down"))
+                .when(eventPublisher).notifyUser(anyLong(), eq("PLATFORM_WARNING"), anyString(), anyString());
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.warnUser(ADMIN_ID, USER_ID, "违规内容");
+
+            List<TransactionSynchronization> synchronizations =
+                    TransactionSynchronizationManager.getSynchronizations();
+            assertThat(synchronizations).hasSize(1);
+            assertThatCode(() -> synchronizations.forEach(TransactionSynchronization::afterCommit))
+                    .doesNotThrowAnyException();
+
+            verify(eventPublisher).notifyUser(USER_ID, "PLATFORM_WARNING", "平台违规警告",
+                    "您的账号因违规收到平台警告：违规内容。请遵守平台规则，多次违规将面临账号禁用等处置。");
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 }

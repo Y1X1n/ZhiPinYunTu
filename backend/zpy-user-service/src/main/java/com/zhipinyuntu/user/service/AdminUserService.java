@@ -15,6 +15,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.List;
 
@@ -132,11 +134,31 @@ public class AdminUserService {
             throw new BizException(CommonErrorCode.FORBIDDEN, "不可操作管理员账号");
         }
         adminOperationRepository.insert(adminId, targetUserId, AdminOperationRepository.ACTION_USER_WARNED, reason);
-        try {
-            eventPublisher.notifyUser(targetUserId, NOTIFY_TYPE_PLATFORM_WARNING, NOTIFY_TITLE_PLATFORM_WARNING,
-                    "您的账号因违规收到平台警告：" + reason + "。请遵守平台规则，多次违规将面临账号禁用等处置。");
-        } catch (RuntimeException ex) {
-            log.warn("平台警告通知发送失败: targetUserId={}", targetUserId, ex);
+        notifyPlatformWarningAfterCommit(targetUserId, reason);
+    }
+
+    /**
+     * 平台警告站内信：有事务上下文时注册 afterCommit（避免事务回滚后仍发出通知，也避免在事务内做 Kafka 外部调用），
+     * 无事务上下文时立即执行；发送失败只记 warn 日志不影响主流程。
+     */
+    private void notifyPlatformWarningAfterCommit(long targetUserId, String reason) {
+        Runnable send = () -> {
+            try {
+                eventPublisher.notifyUser(targetUserId, NOTIFY_TYPE_PLATFORM_WARNING, NOTIFY_TITLE_PLATFORM_WARNING,
+                        "您的账号因违规收到平台警告：" + reason + "。请遵守平台规则，多次违规将面临账号禁用等处置。");
+            } catch (RuntimeException ex) {
+                log.warn("平台警告通知发送失败: targetUserId={}", targetUserId, ex);
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    send.run();
+                }
+            });
+        } else {
+            send.run();
         }
     }
 

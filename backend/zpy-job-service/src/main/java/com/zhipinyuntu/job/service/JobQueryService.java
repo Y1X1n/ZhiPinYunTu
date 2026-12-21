@@ -116,8 +116,10 @@ public class JobQueryService {
      * 求职者推荐（JS-JOB-01 + M8_CONTRACTS §5.3 混合召回）：
      * 向量命中（按相似度顺序取 PUBLISHED 卡片）→ 既有意向/ES 匹配（去重）→ 最新职位补齐到 limit；
      * 有向量命中 strategy=VECTOR_MATCH，否则维持 INTENT_MATCH / LATEST；无简历或向量失败时行为与现状一致。
+     *
+     * <p>刻意不加 {@code @Transactional}：方法只读非原子，内部包含外部 HTTP（resume-service / AI 向量服务）+
+     * ES + DB 查询，无需事务；避免外部调用期间长时间占用 Hikari 连接。</p>
      */
-    @Transactional(readOnly = true)
     public RecommendResponse recommend(String authorization, int limitParam) {
         int limit = limitParam < 1 ? DEFAULT_RECOMMEND_LIMIT : Math.min(limitParam, PageResult.MAX_PAGE_SIZE);
         Optional<ResumeClient.ResumeIntent> resume = resumeClient.fetchDefaultResumeIntent(authorization);

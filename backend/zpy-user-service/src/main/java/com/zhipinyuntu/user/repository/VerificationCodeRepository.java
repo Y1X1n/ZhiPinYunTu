@@ -64,6 +64,17 @@ public class VerificationCodeRepository {
     }
 
     /**
+     * 获取事务级 PostgreSQL 咨询锁：同一 key（{@code target + ':' + scene}）串行化，
+     * 事务结束时自动释放（用于发码占位并发控制）。
+     */
+    public void acquireAdvisoryLock(String key) {
+        jdbcClient.sql("SELECT pg_advisory_xact_lock(hashtext(:key))")
+                .param("key", key)
+                .query((rs, rowNum) -> 0)
+                .single();
+    }
+
+    /**
      * 查询同一 target + scene 的最新一条记录（不限 used / 过期；用于冷却判断）。
      */
     public Optional<VerificationCode> findLatest(String target, String scene) {
@@ -99,10 +110,20 @@ public class VerificationCodeRepository {
     }
 
     /**
-     * 标记单条验证码已使用。
+     * 原子标记单条验证码已使用（仅 {@code used = FALSE} 时生效），返回受影响行数：
+     * 0 表示已被并发请求消费或已失效。
      */
-    public int markUsed(long id) {
-        return jdbcClient.sql("UPDATE user_svc.verification_codes SET used = TRUE WHERE id = :id")
+    public int markUsedIfUnused(long id) {
+        return jdbcClient.sql("UPDATE user_svc.verification_codes SET used = TRUE WHERE id = :id AND used = FALSE")
+                .param("id", id)
+                .update();
+    }
+
+    /**
+     * 删除单条验证码记录（发码失败撤销占位，确保可立即重试且不受 60s 冷却影响）。
+     */
+    public int deleteById(long id) {
+        return jdbcClient.sql("DELETE FROM user_svc.verification_codes WHERE id = :id")
                 .param("id", id)
                 .update();
     }

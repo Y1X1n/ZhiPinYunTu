@@ -68,6 +68,7 @@ public class AuthService {
         if (!UserRole.SEEKER.name().equals(role) && !UserRole.HR.name().equals(role)) {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "角色仅支持 SEEKER 或 HR");
         }
+        PasswordPolicy.requireValid(request.password());
         String phone = request.phone().trim();
         if (userRepository.existsByPhone(phone)) {
             throw new BizException(CommonErrorCode.PHONE_ALREADY_REGISTERED);

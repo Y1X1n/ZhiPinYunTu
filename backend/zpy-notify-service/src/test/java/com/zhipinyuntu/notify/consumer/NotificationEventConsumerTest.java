@@ -69,7 +69,7 @@ class NotificationEventConsumerTest {
         verify(preferenceService).isEnabled(42L, NotificationCategory.COMPANY);
         verify(notificationService).createFromEvent("evt-1", 42L, "COMPANY_AUDIT", "企业认证通过",
                 "某某科技 的企业认证已通过审核");
-        verify(channelDispatcher).dispatch(42L, "COMPANY_AUDIT", "企业认证通过", "某某科技 的企业认证已通过审核");
+        verify(channelDispatcher).dispatchAsync(42L, "COMPANY_AUDIT", "企业认证通过", "某某科技 的企业认证已通过审核");
     }
 
     @Test
@@ -119,12 +119,13 @@ class NotificationEventConsumerTest {
     void onEvent_dispatchThrows_loggedAndSwallowed() {
         when(notificationService.createFromEvent("evt-6", 42L, "SYSTEM_ALERT", "标题", "内容")).thenReturn(true);
         org.mockito.Mockito.doThrow(new RuntimeException("smtp down"))
-                .when(channelDispatcher).dispatch(42L, "SYSTEM_ALERT", "标题", "内容");
+                .when(channelDispatcher).dispatchAsync(42L, "SYSTEM_ALERT", "标题", "内容");
 
         assertThatCode(() -> consumer.onEvent(envelope("evt-6", 42L, "SYSTEM_ALERT", "标题", "内容")))
                 .doesNotThrowAnyException();
 
         verify(notificationService).createFromEvent("evt-6", 42L, "SYSTEM_ALERT", "标题", "内容");
+        verify(channelDispatcher).dispatchAsync(42L, "SYSTEM_ALERT", "标题", "内容");
     }
 
     @Test
@@ -138,7 +139,7 @@ class NotificationEventConsumerTest {
         consumer.onEvent(message);
 
         verify(notificationService).createFromEvent("evt-2", 7L, "JOB_REVIEW", "职位审核通过", null);
-        verify(channelDispatcher).dispatch(7L, "JOB_REVIEW", "职位审核通过", null);
+        verify(channelDispatcher).dispatchAsync(7L, "JOB_REVIEW", "职位审核通过", null);
     }
 
     @Test
@@ -193,14 +194,29 @@ class NotificationEventConsumerTest {
     }
 
     @Test
-    void onEvent_preferenceLookupException_loggedAndSwallowed() {
+    void onEvent_preferenceLookupException_failsOpenAndContinuesInAppAndChannels() {
         when(preferenceService.isEnabled(42L, NotificationCategory.SYSTEM))
                 .thenThrow(new RuntimeException("db down"));
+        when(notificationService.createFromEvent("evt-7", 42L, "PLATFORM_WARNING", "警告", "内容"))
+                .thenReturn(true);
 
         assertThatCode(() -> consumer.onEvent(envelope("evt-7", 42L, "PLATFORM_WARNING", "警告", "内容")))
                 .doesNotThrowAnyException();
 
-        verifyNoInteractions(notificationService);
+        verify(notificationService).createFromEvent("evt-7", 42L, "PLATFORM_WARNING", "警告", "内容");
+        verify(channelDispatcher).dispatchAsync(42L, "PLATFORM_WARNING", "警告", "内容");
+    }
+
+    @Test
+    void onEvent_preferenceLookupException_duplicateEventStillSkipped() {
+        when(preferenceService.isEnabled(42L, NotificationCategory.SYSTEM))
+                .thenThrow(new RuntimeException("db down"));
+        when(notificationService.createFromEvent("evt-8", 42L, "PLATFORM_WARNING", "警告", "内容"))
+                .thenReturn(false);
+
+        assertThatCode(() -> consumer.onEvent(envelope("evt-8", 42L, "PLATFORM_WARNING", "警告", "内容")))
+                .doesNotThrowAnyException();
+
         verifyNoInteractions(channelDispatcher);
     }
 }

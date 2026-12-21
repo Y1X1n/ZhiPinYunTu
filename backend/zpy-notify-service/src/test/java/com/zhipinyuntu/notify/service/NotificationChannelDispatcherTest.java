@@ -1,5 +1,8 @@
 package com.zhipinyuntu.notify.service;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.zhipinyuntu.notify.client.UserContactClient;
 import com.zhipinyuntu.notify.domain.NotificationCategory;
 import org.junit.jupiter.api.BeforeEach;
@@ -8,8 +11,15 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
+import org.springframework.mail.MailSendException;
 
+import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -17,13 +27,15 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
  * NotificationChannelDispatcher 单测：未配置跳过（不查联系方式）、分类排除、邮箱/手机号为空跳过、
- * 邮件/短信发送分支、发送失败相互隔离且不向外抛出、脱敏与模板。
+ * 邮件/短信发送分支、发送失败相互隔离且不向外抛出、脱敏与模板、异步分发（有界线程池 / 异常与拒绝不抛出）、
+ * 失败日志不泄露明文邮箱 / 手机号。
  */
 @ExtendWith(MockitoExtension.class)
 class NotificationChannelDispatcherTest {
@@ -239,5 +251,149 @@ class NotificationChannelDispatcherTest {
         assertThat(NotificationChannelDispatcher.maskPhone("12345")).isEqualTo("1****5");
         assertThat(NotificationChannelDispatcher.maskPhone("1234")).isEqualTo("****");
         assertThat(NotificationChannelDispatcher.maskPhone(null)).isEmpty();
+    }
+
+    // ------------------------------------------------------------------ 异步分发
+
+    @Test
+    void dispatchAsync_delegatesToDispatchOnExecutor() {
+        NotificationChannelDispatcher direct = new NotificationChannelDispatcher(
+                mailSender, smsSender, userContactClient, Runnable::run);
+        when(mailSender.isConfigured()).thenReturn(true);
+        when(mailSender.isExcluded(NotificationCategory.APPLICATION)).thenReturn(false);
+        when(smsSender.isConfigured()).thenReturn(false);
+        when(userContactClient.findContact(USER_ID)).thenReturn(Optional.of(
+                new UserContactClient.UserContact("seeker@example.com", null, "张三")));
+
+        direct.dispatchAsync(USER_ID, "APPLICATION_STATUS", TITLE, CONTENT);
+
+        verify(mailSender).send("seeker@example.com", "[智聘云图] " + TITLE, MAIL_TEXT);
+    }
+
+    @Test
+    void dispatchAsync_runsOnWorkerThreadAndCompletes() throws Exception {
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        NotificationChannelDispatcher async = new NotificationChannelDispatcher(
+                mailSender, smsSender, userContactClient, pool);
+        try {
+            when(mailSender.isConfigured()).thenReturn(true);
+            when(mailSender.isExcluded(NotificationCategory.APPLICATION)).thenReturn(false);
+            when(smsSender.isConfigured()).thenReturn(false);
+            when(userContactClient.findContact(USER_ID)).thenReturn(Optional.of(
+                    new UserContactClient.UserContact("seeker@example.com", null, "张三")));
+
+            async.dispatchAsync(USER_ID, "APPLICATION_STATUS", TITLE, CONTENT);
+
+            verify(mailSender, timeout(2_000)).send("seeker@example.com", "[智聘云图] " + TITLE, MAIL_TEXT);
+        } finally {
+            async.shutdown();
+            assertThat(pool.isShutdown()).isTrue();
+        }
+    }
+
+    @Test
+    void dispatchAsync_executorRejects_loggedAndDroppedWithoutThrowing() {
+        NotificationChannelDispatcher rejecting = new NotificationChannelDispatcher(
+                mailSender, smsSender, userContactClient,
+                command -> {
+                    throw new RejectedExecutionException("queue full");
+                });
+
+        assertThatCode(() -> rejecting.dispatchAsync(USER_ID, "APPLICATION_STATUS", TITLE, CONTENT))
+                .doesNotThrowAnyException();
+
+        verifyNoInteractions(userContactClient);
+        verify(mailSender, never()).send(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void dispatchAsync_workerTaskFailure_swallowed() {
+        NotificationChannelDispatcher direct = new NotificationChannelDispatcher(
+                mailSender, smsSender, userContactClient, Runnable::run);
+        when(mailSender.isConfigured()).thenReturn(true);
+        when(mailSender.isExcluded(NotificationCategory.APPLICATION)).thenReturn(false);
+        when(smsSender.isConfigured()).thenReturn(false);
+        when(userContactClient.findContact(USER_ID)).thenThrow(new RuntimeException("boom"));
+
+        assertThatCode(() -> direct.dispatchAsync(USER_ID, "APPLICATION_STATUS", TITLE, CONTENT))
+                .doesNotThrowAnyException();
+    }
+
+    // ------------------------------------------------------------------ 失败日志脱敏
+
+    @Test
+    void mailFailureLog_doesNotLeakPlaintextAddressOrExceptionMessage() {
+        Logger logger = (Logger) LoggerFactory.getLogger(NotificationChannelDispatcher.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            when(mailSender.isConfigured()).thenReturn(true);
+            when(mailSender.isExcluded(NotificationCategory.APPLICATION)).thenReturn(false);
+            when(smsSender.isConfigured()).thenReturn(false);
+            when(userContactClient.findContact(USER_ID)).thenReturn(Optional.of(
+                    new UserContactClient.UserContact("seeker@example.com", null, "张三")));
+            doThrow(new MailSendException("Mail server connection failed; to: seeker@example.com"))
+                    .when(mailSender).send(anyString(), anyString(), anyString());
+
+            dispatcher.dispatch(USER_ID, "APPLICATION_STATUS", TITLE, CONTENT);
+
+            List<String> messages = appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+            assertThat(messages).anyMatch(msg -> msg.contains("邮件通知发送失败") && msg.contains("MailSendException"));
+            assertThat(messages).noneMatch(msg -> msg.contains("seeker@example.com"));
+            assertThat(messages).anyMatch(msg -> msg.contains("se***@example.com"));
+        } finally {
+            logger.detachAppender(appender);
+        }
+    }
+
+    @Test
+    void smsFailureLog_doesNotLeakPlaintextPhoneOrExceptionMessage() {
+        Logger logger = (Logger) LoggerFactory.getLogger(NotificationChannelDispatcher.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            when(mailSender.isConfigured()).thenReturn(false);
+            when(smsSender.isConfigured()).thenReturn(true);
+            when(userContactClient.findContact(USER_ID)).thenReturn(Optional.of(
+                    new UserContactClient.UserContact(null, "13800138000", "张三")));
+            doThrow(new IllegalStateException("webhook rejected phone 13800138000"))
+                    .when(smsSender).send(anyString(), anyString(), anyString());
+
+            dispatcher.dispatch(USER_ID, "APPLICATION_STATUS", TITLE, CONTENT);
+
+            List<String> messages = appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+            assertThat(messages).anyMatch(msg -> msg.contains("短信通知发送失败")
+                    && msg.contains("IllegalStateException"));
+            assertThat(messages).noneMatch(msg -> msg.contains("13800138000"));
+            assertThat(messages).anyMatch(msg -> msg.contains("138****8000"));
+        } finally {
+            logger.detachAppender(appender);
+        }
+    }
+
+    @Test
+    void contactLookupFailureLog_doesNotLeakExceptionMessageWithAddress() {
+        Logger logger = (Logger) LoggerFactory.getLogger(NotificationChannelDispatcher.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            when(mailSender.isConfigured()).thenReturn(true);
+            when(mailSender.isExcluded(NotificationCategory.APPLICATION)).thenReturn(false);
+            when(smsSender.isConfigured()).thenReturn(false);
+            when(userContactClient.findContact(USER_ID))
+                    .thenThrow(new RuntimeException("user lookup failed for seeker@example.com"));
+
+            assertThatCode(() -> dispatcher.dispatch(USER_ID, "APPLICATION_STATUS", TITLE, CONTENT))
+                    .doesNotThrowAnyException();
+
+            List<String> messages = appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+            assertThat(messages).anyMatch(msg -> msg.contains("通知通道分发异常"));
+            assertThat(messages).noneMatch(msg -> msg.contains("seeker@example.com"));
+        } finally {
+            logger.detachAppender(appender);
+        }
     }
 }

@@ -91,7 +91,7 @@ export function getUser(): AuthUser | null {
     if (!isUserRole(role)) {
       return null;
     }
-    return {
+    const user: AuthUser = {
       id: typeof parsed.id === 'number' ? parsed.id : Number(parsed.id) || 0,
       phone: typeof parsed.phone === 'string' ? parsed.phone : '',
       nickname: typeof parsed.nickname === 'string' ? parsed.nickname : null,
@@ -99,6 +99,12 @@ export function getUser(): AuthUser | null {
       role,
       status: typeof parsed.status === 'string' ? parsed.status : '',
     };
+    // 仅当存储对象中存在 email 键（string 或 null）才保留；缺键时保持 undefined
+    // （页面以 email === undefined 判断"尚未从服务端加载"）。非法类型忽略。
+    if ('email' in parsed && (typeof parsed.email === 'string' || parsed.email === null)) {
+      user.email = parsed.email;
+    }
+    return user;
   } catch {
     return null;
   }

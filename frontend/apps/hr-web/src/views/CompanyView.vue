@@ -17,7 +17,8 @@ import { formatDateTime, getErrorMessage } from '../utils/format';
  *   简介 ≤2000、地址 ≤300、规模 COMPANY_SCALE_OPTIONS、行业 / 城市来自公共字典）
  *   → PUT /api/company/companies/mine/homepage（仅提交 logoUrl/description/address/scale/industry/city 6 个字段）；
  * - 右侧主页预览卡（Logo / 企业名 / 行业 · 规模 · 城市 / 地址 / 简介）+「在求职端查看」链接
- *   `{origin}/h5/companies/{id}` 新窗口打开。
+ *   `{H5 base}/h5/companies/{id}` 新窗口打开（H5 base 优先 VITE_H5_BASE_URL，未配置时 DEV 用
+ *   http://localhost:5174，生产回退 window.location.origin）。
  */
 const ALLOWED_LOGO_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp'];
 const MAX_LOGO_SIZE = 2 * 1024 * 1024;
@@ -163,12 +164,24 @@ const previewTags = computed(() =>
 const previewAddress = computed(() => form.address.trim());
 const previewDescription = computed(() => form.description.trim());
 const showLogoPreview = computed(() => form.logoUrl.trim().length > 0 && !logoPreviewBroken.value);
+/** H5 应聘端 base URL：优先 VITE_H5_BASE_URL（去尾部 /）；DEV 未配置回退 5174；生产回退当前源 */
+function resolveH5BaseUrl(): string {
+  const configured = import.meta.env.VITE_H5_BASE_URL;
+  if (typeof configured === 'string' && configured.trim()) {
+    return configured.trim().replace(/\/+$/, '');
+  }
+  if (import.meta.env.DEV) {
+    return 'http://localhost:5174';
+  }
+  return window.location.origin;
+}
+
 const h5HomepageUrl = computed(() => {
   const id = company.value?.id;
   if (id === undefined || id === null) {
     return '';
   }
-  return `${window.location.origin}/h5/companies/${id}`;
+  return `${resolveH5BaseUrl()}/h5/companies/${id}`;
 });
 
 watch(

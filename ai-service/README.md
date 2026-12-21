@@ -76,6 +76,7 @@ cp .env.example .env        # 填入 DEEPSEEK_API_KEY 等；本地开发可留�
 | `EMBEDDING_MODEL_DIR` | 空 | **M8 新增**：本地 embedding 模型目录；空时用 `{ai-service}/models/bge-small-zh-v1.5`（运行 `scripts/download_embedding_model.py` 从 `HF_ENDPOINT`（默认 hf-mirror）下载） |
 | `MILVUS_URI` | `http://127.0.0.1:19530` | **M8 新增**：Milvus 服务地址（本地 compose 容器 `zpy-milvus`） |
 | `MILVUS_TOKEN` | 空 | **M8 新增**：Milvus Token（本地未开启鉴权时为空） |
+| `INTERNAL_TOKEN` | `zpy-internal-dev-token` | **M8 审查修复**：向量写/召回内部接口（`/api/ai/matching/embed`、`/embed/remove`、`/recommend`）校验请求头 `X-Internal-Token`，缺失/不符 403 `FORBIDDEN`；job/resume 服务直连调用已携带同值 |
 
 语音能力（AI-VOC-01/02）复用 `DEEPSEEK_API_KEY` 与 `DEEPSEEK_BASE_URL`：ASR 调用 `{DEEPSEEK_BASE_URL}/v1/tools/asr`，
 TTS 调用 `{DEEPSEEK_BASE_URL}/v1/tools/tts`，无独立环境变量（PRD D21）。
@@ -116,6 +117,9 @@ TTS 调用 `{DEEPSEEK_BASE_URL}/v1/tools/tts`，无独立环境变量（PRD D21�
   于 M8 以本地 ONNX `bge-small-zh-v1.5` + Milvus 落地（PRD D22，更新 D19），全部接口均已实现，无 501 占位。
 - AI-QA-02（上下文接入）并入 `/api/ai/qa/chat`（及 `/stream`）的可选 `context` 字段；AI-VOC-03（工具能力适配层）为内部模块
   （`app/services/asr.py` / `tts.py` / `embedding.py` / `milvus_store.py`），不单独暴露 HTTP 接口。
+- **内部鉴权（M8 审查修复）**：`/api/ai/matching/embed`、`/embed/remove`、`/recommend` 读写共享 Milvus，要求请求头
+  `X-Internal-Token` 等于 `INTERNAL_TOKEN`（默认 `zpy-internal-dev-token`），否则 HTTP 403 `{"code":"FORBIDDEN",...}`；
+  业务侧 job-service / resume-service 直连 8200 并携带该头，外部仅持网关 JWT 调用会被拒绝。
 
 ## 5. M1 已实现接口说明
 

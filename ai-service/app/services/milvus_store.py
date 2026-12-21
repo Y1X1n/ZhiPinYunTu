@@ -59,7 +59,8 @@ CREATE_TIMEOUT_SECONDS = 20.0
 # 过滤值中禁止出现的字符（引号 / 反斜杠 / 换行等），防止 Milvus 表达式注入
 _FORBIDDEN_FILTER_CHARS = ('"', "\\", "\n", "\r", "\x00")
 
-_client_lock = threading.Lock()
+# 可重入锁：_get_client 在锁内调用 _discard_client 关闭旧连接（RLock 避免自锁死锁）
+_client_lock = threading.RLock()
 _client: Any | None = None
 _client_key: tuple[str, str] | None = None
 
@@ -97,21 +98,28 @@ def _status_field_for(entity_type: str) -> str:
 
 
 def _discard_client() -> None:
-    """丢弃缓存的连接（失败后下次调用重新连接，避免坏连接持续失败）。"""
+    """丢弃缓存的连接（失败后下次调用重新连接，避免坏连接持续失败）。
+
+    在锁内清空缓存并关闭旧连接（``_client_lock`` 为 RLock，允许在 ``_get_client`` 的锁内重入调用）。
+    """
     global _client, _client_key
     with _client_lock:
         client = _client
         _client = None
         _client_key = None
-    if client is not None:
-        try:
-            client.close()
-        except Exception:  # noqa: BLE001 - 关闭失败不影响主流程
-            pass
+        if client is not None:
+            try:
+                client.close()
+            except Exception:  # noqa: BLE001 - 关闭失败不影响主流程
+                pass
 
 
 def _get_client(trace_id: str | None) -> Any:
-    """返回（必要时创建）进程级缓存的 MilvusClient；token 仅非空时传入。"""
+    """返回（必要时创建）进程级缓存的 MilvusClient；token 仅非空时传入。
+
+    整个「检查缓存 → 关闭旧连接 → 建连 → 写回缓存」在锁内完成，避免多线程（``asyncio.to_thread``）
+    并发重复建连 / 连接泄漏 / 互相覆盖；建连失败统一映射 503 ``MILVUS_UNAVAILABLE``。
+    """
     global _client, _client_key
     settings = get_settings()
     key = (settings.milvus_uri.strip(), settings.milvus_token.strip())
@@ -119,29 +127,28 @@ def _get_client(trace_id: str | None) -> Any:
         if _client is not None and _client_key == key:
             return _client
 
-    # 配置变化：关闭旧连接后重建
-    _discard_client()
-    try:
-        from pymilvus import MilvusClient
+        # 配置变化或连接失效：锁内关闭旧连接后重建（RLock 可重入）
+        _discard_client()
+        try:
+            from pymilvus import MilvusClient
 
-        kwargs: dict[str, Any] = {"uri": key[0] or "http://127.0.0.1:19530"}
-        if key[1]:
-            kwargs["token"] = key[1]
-        client = MilvusClient(timeout=DEFAULT_TIMEOUT_SECONDS, **kwargs)
-    except Exception as exc:  # noqa: BLE001 - 连接失败统一映射 503
-        logger.warning(
-            "milvus_connect_failed requirement=%s traceId=%s uri=%s errorType=%s",
-            REQUIREMENT,
-            trace_id or "-",
-            key[0] or "-",
-            type(exc).__name__,
-        )
-        raise _unavailable(trace_id) from None
+            kwargs: dict[str, Any] = {"uri": key[0] or "http://127.0.0.1:19530"}
+            if key[1]:
+                kwargs["token"] = key[1]
+            client = MilvusClient(timeout=DEFAULT_TIMEOUT_SECONDS, **kwargs)
+        except Exception as exc:  # noqa: BLE001 - 连接失败统一映射 503
+            logger.warning(
+                "milvus_connect_failed requirement=%s traceId=%s uri=%s errorType=%s",
+                REQUIREMENT,
+                trace_id or "-",
+                key[0] or "-",
+                type(exc).__name__,
+            )
+            raise _unavailable(trace_id) from None
 
-    with _client_lock:
         _client = client
         _client_key = key
-    return client
+        return client
 
 
 def _invoke(op: str, trace_id: str | None, callback: Callable[[Any], T]) -> T:
@@ -324,6 +331,8 @@ def upsert_resumes(records: Sequence[dict[str, Any]], *, trace_id: str | None = 
 
 def _upsert(client: Any, entity_type: str, rows: list[dict[str, Any]], trace_id: str | None) -> int:
     name = _ensure_collection(client, entity_type, trace_id)
+    # 集合已存在但未加载（如 Milvus 重启 / 集合被卸载）时先加载，与 delete / get / search 一致
+    _ensure_loaded(client, name)
     result = client.upsert(collection_name=name, data=rows, timeout=WRITE_TIMEOUT_SECONDS)
     if isinstance(result, dict):
         upserted = result.get("upsert_count")

@@ -22,7 +22,8 @@ import java.util.Map;
  * </ul>
  *
  * <p>CSV 规则：UTF-8 BOM（{@code \uFEFF}）开头；字段含逗号 / 双引号 / 换行时以双引号包裹并将内部双引号转义为
- * {@code ""}；行分隔 {@code \n}。</p>
+ * {@code ""}；行分隔 {@code \n}。{@code audit-logs} 的文本列（类型 / 对象类型 / 摘要 / 详情）在转义前做
+ * 公式注入中和：以 {@code = + - @ \\t \\r} 开头的值前置单引号 {@code '}（overview 指标行不受影响）。</p>
  *
  * @author zhipinyuntu
  */
@@ -135,12 +136,12 @@ public class AnalyticsExportService {
             }
             ArrayList<String> cells = new ArrayList<>(7);
             cells.add(item.createdAt() == null ? "" : TIME_FMT.format(item.createdAt()));
-            cells.add(nullToEmpty(item.logType()));
+            cells.add(neutralizeFormula(nullToEmpty(item.logType())));
             cells.add(item.actorId() == null ? "" : String.valueOf(item.actorId()));
-            cells.add(nullToEmpty(item.targetType()));
+            cells.add(neutralizeFormula(nullToEmpty(item.targetType())));
             cells.add(String.valueOf(item.targetId()));
-            cells.add(nullToEmpty(item.summary()));
-            cells.add(nullToEmpty(item.detail()));
+            cells.add(neutralizeFormula(nullToEmpty(item.summary())));
+            cells.add(neutralizeFormula(nullToEmpty(item.detail())));
             appendRow(sb, cells);
         }
         return new CsvFile("zpy-audit-logs-" + timestamp() + ".csv", withBom(sb));
@@ -185,6 +186,21 @@ public class AnalyticsExportService {
             return value;
         }
         return "\"" + value.replace("\"", "\"\"") + "\"";
+    }
+
+    /**
+     * CSV 公式注入中和（仅用于 audit-logs 文本列，overview 纯数值指标行不受影响）：
+     * 以 {@code = + - @}、制表符或回车开头的值前置单引号 {@code '}；空值保持为空。
+     */
+    static String neutralizeFormula(String value) {
+        if (value == null || value.isEmpty()) {
+            return value;
+        }
+        char first = value.charAt(0);
+        if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r') {
+            return "'" + value;
+        }
+        return value;
     }
 
     private static String nullToEmpty(String value) {

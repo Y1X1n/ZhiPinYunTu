@@ -40,7 +40,7 @@ function toUserId(value: unknown): number {
 }
 
 function normalizeAuthUser(record: Record<string, unknown>): AuthUser {
-  return {
+  const user: AuthUser = {
     id: toUserId(record.id ?? record.userId),
     phone: typeof record.phone === 'string' ? record.phone : '',
     nickname: typeof record.nickname === 'string' ? record.nickname : null,
@@ -48,6 +48,11 @@ function normalizeAuthUser(record: Record<string, unknown>): AuthUser {
     role: record.role as UserRole,
     status: typeof record.status === 'string' ? record.status : '',
   };
+  // 仅当响应对象存在 email 键时设置（string → 字符串，其它 → null）；缺键保持 undefined
+  if ('email' in record) {
+    user.email = typeof record.email === 'string' ? record.email : null;
+  }
+  return user;
 }
 
 /**

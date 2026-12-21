@@ -6,6 +6,7 @@ import com.zhipinyuntu.user.domain.UserRole;
 import com.zhipinyuntu.user.domain.UserStatus;
 import com.zhipinyuntu.user.repository.AdminRoleRepository;
 import com.zhipinyuntu.user.repository.UserRepository;
+import com.zhipinyuntu.user.service.PasswordPolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -73,6 +74,7 @@ public class AdminUserInitializer implements CommandLineRunner {
         if (superAdminRoleId == null) {
             log.warn("未找到内置 SUPER_ADMIN 角色（V3 迁移未执行？），默认管理员将不带角色绑定");
         }
+        PasswordPolicy.requireValid(adminPassword);
         try {
             long id = userRepository.insert(phone, passwordHasher.hash(adminPassword), ADMIN_NICKNAME, null,
                     UserRole.ADMIN.name(), UserStatus.ACTIVE.name(), superAdminRoleId);

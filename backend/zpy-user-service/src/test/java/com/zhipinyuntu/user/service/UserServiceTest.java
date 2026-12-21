@@ -2,7 +2,10 @@ package com.zhipinyuntu.user.service;
 
 import com.zhipinyuntu.common.auth.PasswordHasher;
 import com.zhipinyuntu.common.error.BizException;
+import com.zhipinyuntu.common.storage.S3StorageClient;
+import com.zhipinyuntu.common.storage.StorageException;
 import com.zhipinyuntu.user.domain.User;
+import com.zhipinyuntu.user.dto.ChangePasswordRequest;
 import com.zhipinyuntu.user.dto.DeactivateRequest;
 import com.zhipinyuntu.user.dto.InternalUserContactResponse;
 import com.zhipinyuntu.user.dto.InternalUserResponse;
@@ -22,10 +25,12 @@ import java.time.Instant;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -47,11 +52,14 @@ class UserServiceTest {
     @Mock
     private PasswordHasher passwordHasher;
 
+    @Mock
+    private S3StorageClient s3StorageClient;
+
     private UserService service;
 
     @BeforeEach
     void setUp() {
-        service = new UserService(userRepository, passwordHasher);
+        service = new UserService(userRepository, passwordHasher, s3StorageClient);
     }
 
     private static User user() {
@@ -300,6 +308,37 @@ class UserServiceTest {
         ArgumentCaptor<String> phoneCaptor = ArgumentCaptor.forClass(String.class);
         verify(userRepository).deactivate(eq(11L), phoneCaptor.capture(), eq("$2a$10$randomhash"));
         assertThat(phoneCaptor.getValue()).matches("del_11_\\d{13,}");
+        // 外部头像 URL 不是本站对象存储 key：不触发删除
+        verify(s3StorageClient, never()).delete(anyString());
+    }
+
+    @Test
+    void deactivate_success_deletesCurrentAvatarObjectBestEffort() {
+        User withAvatar = user(11L, "13912345678", null,
+                "/api/user/files/public/user/avatar/11/a.png", "HR", "ACTIVE");
+        when(userRepository.findById(11L)).thenReturn(Optional.of(withAvatar));
+        when(passwordHasher.matches("Passw0rd!", "$2a$10$hash")).thenReturn(true);
+        when(passwordHasher.hash(anyString())).thenReturn("$2a$10$randomhash");
+
+        service.deactivate(11L, new DeactivateRequest("Passw0rd!"));
+
+        verify(userRepository).deactivate(eq(11L), anyString(), eq("$2a$10$randomhash"));
+        verify(s3StorageClient).delete("user/avatar/11/a.png");
+    }
+
+    @Test
+    void deactivate_avatarDeleteFailure_stillSucceeds() {
+        User withAvatar = user(11L, "13912345678", null,
+                "/api/user/files/public/user/avatar/11/a.png", "HR", "ACTIVE");
+        when(userRepository.findById(11L)).thenReturn(Optional.of(withAvatar));
+        when(passwordHasher.matches("Passw0rd!", "$2a$10$hash")).thenReturn(true);
+        when(passwordHasher.hash(anyString())).thenReturn("$2a$10$randomhash");
+        doThrow(new StorageException("s3 down")).when(s3StorageClient).delete("user/avatar/11/a.png");
+
+        assertThatCode(() -> service.deactivate(11L, new DeactivateRequest("Passw0rd!")))
+                .doesNotThrowAnyException();
+
+        verify(userRepository).deactivate(eq(11L), anyString(), eq("$2a$10$randomhash"));
     }
 
     @Test
@@ -310,5 +349,46 @@ class UserServiceTest {
         assertThatThrownBy(() -> service.deactivate(11L, new DeactivateRequest("Passw0rd!")))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20005));
         verifyNoInteractions(passwordHasher);
+    }
+
+    // ------------------------------------------------------------------ 修改密码（M8 / 密码策略）
+
+    @Test
+    void changePassword_wrongOldPassword_throws20004WithoutValidatingNewOrUpdating() {
+        when(userRepository.findById(11L)).thenReturn(Optional.of(user()));
+        when(passwordHasher.matches("wrong", "$2a$10$hash")).thenReturn(false);
+
+        assertThatThrownBy(() -> service.changePassword(11L, new ChangePasswordRequest("wrong", "short")))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20004));
+        verify(userRepository, never()).updatePasswordHash(anyLong(), anyString());
+        verify(passwordHasher, never()).hash(anyString());
+    }
+
+    @Test
+    void changePassword_invalidNewPassword_throws10002BeforeHashing() {
+        when(userRepository.findById(11L)).thenReturn(Optional.of(user()));
+        when(passwordHasher.matches("Passw0rd!", "$2a$10$hash")).thenReturn(true);
+
+        for (String pwd : new String[]{"short", "p".repeat(65), "密".repeat(25), null}) {
+            assertThatThrownBy(() -> service.changePassword(11L, new ChangePasswordRequest("Passw0rd!", pwd)))
+                    .as("newPassword %s", pwd)
+                    .isInstanceOfSatisfying(BizException.class, ex -> {
+                        assertThat(ex.getCode()).isEqualTo(10002);
+                        assertThat(ex.getMessage()).isEqualTo("密码长度需为 8-64 位");
+                    });
+        }
+        verify(userRepository, never()).updatePasswordHash(anyLong(), anyString());
+        verify(passwordHasher, never()).hash(anyString());
+    }
+
+    @Test
+    void changePassword_success_updatesPasswordHash() {
+        when(userRepository.findById(11L)).thenReturn(Optional.of(user()));
+        when(passwordHasher.matches("Passw0rd!", "$2a$10$hash")).thenReturn(true);
+        when(passwordHasher.hash("NewPass123")).thenReturn("$2a$10$newhash");
+
+        service.changePassword(11L, new ChangePasswordRequest("Passw0rd!", "NewPass123"));
+
+        verify(userRepository).updatePasswordHash(11L, "$2a$10$newhash");
     }
 }

@@ -95,4 +95,5 @@
 | `TTS_TEXT_REJECTED` | 50005 | 文本不可读或未通过内容审核（HTTP 422） |
 | `EMBEDDING_NOT_CONFIGURED` | —（HTTP 503，部署配置问题） | 本地向量模型未安装（AI-MTC-01/03，M8） |
 | `MILVUS_UNAVAILABLE` | —（HTTP 503，下游不可用） | 向量检索服务暂不可用（Milvus 连接 / 查询失败，AI-MTC-01/03，M8） |
+| `FORBIDDEN` | —（HTTP 403） | 向量写/召回内部接口缺少有效 `X-Internal-Token`（AI-MTC-01/03，M8 审查修复） |
 | `NOT_IMPLEMENTED` | 50099 | 骨架占位（仅开发期返回 HTTP 501；M8 后 AI 服务已无 501 占位） |

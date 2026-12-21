@@ -41,8 +41,6 @@ public class AccountRecoveryService {
     private static final Logger log = LoggerFactory.getLogger(AccountRecoveryService.class);
 
     private static final Pattern PHONE_PATTERN = Pattern.compile("^1[3-9]\\d{9}$");
-    private static final int PASSWORD_MIN = 8;
-    private static final int PASSWORD_MAX = 64;
     private static final String MAIL_SUBJECT_RESET = "智聘云图 · 重置密码验证码";
     private static final String MAIL_SUBJECT_REGISTER = "智聘云图 · 注册验证码";
 
@@ -113,9 +111,7 @@ public class AccountRecoveryService {
             throw new BizException(UserErrorCode.ACCOUNT_NOT_FOUND);
         }
         String newPassword = request.newPassword();
-        if (newPassword == null || newPassword.length() < PASSWORD_MIN || newPassword.length() > PASSWORD_MAX) {
-            throw new BizException(CommonErrorCode.PARAM_INVALID, "密码长度需为 8-64 位");
-        }
+        PasswordPolicy.requireValid(newPassword);
         String code = request.code() == null ? "" : request.code().trim();
         if (code.isEmpty()) {
             throw new BizException(UserErrorCode.VERIFICATION_CODE_INVALID);
@@ -131,19 +127,20 @@ public class AccountRecoveryService {
         if (!mailClient.configured()) {
             throw new BizException(UserErrorCode.MAIL_NOT_CONFIGURED);
         }
-        verificationCodeService.checkCooldown(target, scene);
-        String code = verificationCodeService.generateCode();
+        // 先占位（独立短事务：咨询锁 + 冷却校验 + 插入哈希）并提交，再执行外部 SMTP 发送
+        VerificationCodeService.ReservedCode reserved = verificationCodeService.reserveCode(
+                target, VerificationCodeService.CHANNEL_EMAIL, scene);
         String subject = VerificationCodeService.SCENE_REGISTER.equals(scene)
                 ? MAIL_SUBJECT_REGISTER : MAIL_SUBJECT_RESET;
-        String text = buildMailText(code, scene);
+        String text = buildMailText(reserved.code(), scene);
         try {
             mailClient.send(target, subject, text);
         } catch (RuntimeException ex) {
+            revokeQuietly(reserved.id(), scene, target);
             log.warn("验证码邮件发送失败 scene={} target={} error={}", scene,
                     VerificationCodeService.maskTarget(target), ex.getClass().getSimpleName());
             throw new BizException(UserErrorCode.CODE_SEND_FAILED);
         }
-        verificationCodeService.saveCode(target, VerificationCodeService.CHANNEL_EMAIL, scene, code);
         log.info("验证码已发送 scene={} channel={} target={} uid={}", scene,
                 VerificationCodeService.CHANNEL_EMAIL, VerificationCodeService.maskTarget(target), user.id());
         return new SendCodeResponse(VerificationCodeService.CHANNEL_EMAIL,
@@ -154,20 +151,33 @@ public class AccountRecoveryService {
         if (!smsClient.configured()) {
             throw new BizException(UserErrorCode.SMS_NOT_CONFIGURED);
         }
-        verificationCodeService.checkCooldown(target, scene);
-        String code = verificationCodeService.generateCode();
+        // 先占位（独立短事务：咨询锁 + 冷却校验 + 插入哈希）并提交，再执行外部短信发送
+        VerificationCodeService.ReservedCode reserved = verificationCodeService.reserveCode(
+                target, VerificationCodeService.CHANNEL_SMS, scene);
         try {
-            smsClient.sendCode(phone, code, scene);
+            smsClient.sendCode(phone, reserved.code(), scene);
         } catch (RuntimeException ex) {
+            revokeQuietly(reserved.id(), scene, target);
             log.warn("验证码短信发送失败 scene={} phone={} error={}", scene,
                     VerificationCodeService.maskTarget(target), ex.getClass().getSimpleName());
             throw new BizException(UserErrorCode.CODE_SEND_FAILED);
         }
-        verificationCodeService.saveCode(target, VerificationCodeService.CHANNEL_SMS, scene, code);
         log.info("验证码已发送 scene={} channel={} target={}", scene,
                 VerificationCodeService.CHANNEL_SMS, VerificationCodeService.maskTarget(target));
         return new SendCodeResponse(VerificationCodeService.CHANNEL_SMS,
                 (int) VerificationCodeService.EXPIRE_SECONDS, (int) VerificationCodeService.COOLDOWN_SECONDS);
+    }
+
+    /**
+     * 发送失败后撤销占位（best-effort）：撤销失败仅记日志，仍按 21011 返回。
+     */
+    private void revokeQuietly(long reservationId, String scene, String target) {
+        try {
+            verificationCodeService.revokeCode(reservationId);
+        } catch (RuntimeException ex) {
+            log.warn("撤销验证码占位失败 scene={} target={} error={}", scene,
+                    VerificationCodeService.maskTarget(target), ex.getClass().getSimpleName());
+        }
     }
 
     private Optional<User> findResetAccount(String target, boolean emailAccount) {

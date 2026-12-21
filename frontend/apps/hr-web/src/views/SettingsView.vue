@@ -15,7 +15,7 @@ import {
   updateProfile,
   uploadAvatar,
 } from '../api';
-import type { NotificationCategory, NotificationPreferenceItem } from '../api';
+import type { NotificationCategory, NotificationPreferenceItem, UpdateProfilePayload } from '../api';
 import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { getErrorMessage } from '../utils/format';
 
@@ -174,11 +174,16 @@ async function onSaveProfile(): Promise<void> {
   }
   profileSaving.value = true;
   try {
-    // email 传空串表示清空（后端置为 null）；仅提交 nickname / email
-    const updated = await updateProfile({
-      nickname: profileForm.nickname.trim(),
-      email: profileForm.email.trim(),
-    });
+    // email 传空串表示清空（后端置为 null）；仅提交 nickname / email。
+    // 资料尚未从服务端加载成功（email === undefined）且表单为空时不提交 email 字段，
+    // 避免加载失败时误清空服务端已绑定邮箱；此时表单填了非空邮箱则提交以完成绑定。
+    const nickname = profileForm.nickname.trim();
+    const email = profileForm.email.trim();
+    const payload: UpdateProfilePayload = { nickname };
+    if (profile.value?.email !== undefined || email) {
+      payload.email = email;
+    }
+    const updated = await updateProfile(payload);
     applyProfile(updated, true);
     ElMessage.success('个人资料已保存');
   } catch (err) {

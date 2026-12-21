@@ -30,18 +30,21 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class AiClientTest {
 
+    private static final String INTERNAL_TOKEN = "test-internal-token";
+
     private HttpServer server;
     private AiClient aiClient;
     private final AtomicReference<String> lastBody = new AtomicReference<>();
     private final AtomicReference<String> lastContentType = new AtomicReference<>();
     private final AtomicReference<String> lastPath = new AtomicReference<>();
+    private final AtomicReference<String> lastInternalToken = new AtomicReference<>();
 
     @BeforeEach
     void setUp() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.start();
         String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
-        aiClient = new AiClient(baseUrl);
+        aiClient = new AiClient(baseUrl, INTERNAL_TOKEN);
     }
 
     @AfterEach
@@ -53,6 +56,7 @@ class AiClientTest {
         server.createContext(path, exchange -> {
             lastPath.set(exchange.getRequestURI().getPath());
             lastContentType.set(exchange.getRequestHeaders().getFirst("Content-Type"));
+            lastInternalToken.set(exchange.getRequestHeaders().getFirst("X-Internal-Token"));
             lastBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json; charset=utf-8");
@@ -127,7 +131,7 @@ class AiClientTest {
 
     @Test
     void unreachableAiService_mapsTo41003And41004() {
-        AiClient down = new AiClient("http://127.0.0.1:1");
+        AiClient down = new AiClient("http://127.0.0.1:1", INTERNAL_TOKEN);
         assertThatThrownBy(() -> down.diagnose(Map.of()))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(41003));
         assertThatThrownBy(() -> down.parseResume(new byte[]{1}, "resume.pdf", null))
@@ -166,6 +170,7 @@ class AiClientTest {
 
         assertThat(lastPath.get()).isEqualTo("/api/ai/matching/embed");
         assertThat(lastContentType.get()).startsWith("application/json");
+        assertThat(lastInternalToken.get()).isEqualTo(INTERNAL_TOKEN);
         JsonNode root = new ObjectMapper().readTree(lastBody.get());
         JsonNode item = root.get("items").get(0);
         assertThat(item.get("id").asText()).isEqualTo("res-1");
@@ -193,12 +198,70 @@ class AiClientTest {
     }
 
     @Test
+    void embedResume_sanitizesCityAndCategory_removesQuotesBackslashControlAndTruncates() throws Exception {
+        respond("/api/ai/matching/embed", 200, "{\"count\":1}");
+        ResumeDocument doc = resumeDoc("res-clean", "OPEN_TO_RECOMMEND");
+        doc.getIntent().setExpectedCity("  \"上\\海\"\n\t市  ");
+        doc.getIntent().setExpectedCategory("Java\"开发\\工程师\r\n" + "岗".repeat(120));
+
+        aiClient.embedResume(doc);
+
+        JsonNode item = new ObjectMapper().readTree(lastBody.get()).get("items").get(0);
+        assertThat(item.get("city").asText()).isEqualTo("上 海 市");
+        String category = item.get("category").asText();
+        assertThat(category).hasSize(AiClient.MAX_SCALAR_FIELD_LENGTH);
+        assertThat(category).startsWith("Java 开发 工程师 岗");
+        assertThat(category).doesNotContain("\"", "\\", "\n", "\r", "\t");
+        assertThat(lastInternalToken.get()).isEqualTo(INTERNAL_TOKEN);
+    }
+
+    @Test
+    void embedResume_blankAfterSanitize_omitsCityAndCategoryFields() throws Exception {
+        respond("/api/ai/matching/embed", 200, "{\"count\":1}");
+        ResumeDocument doc = resumeDoc("res-blank-fields", "OPEN_TO_RECOMMEND");
+        doc.getIntent().setExpectedCity(" \"\"\\\n\t ");
+        doc.getIntent().setExpectedCategory("   ");
+
+        aiClient.embedResume(doc);
+
+        JsonNode item = new ObjectMapper().readTree(lastBody.get()).get("items").get(0);
+        assertThat(item.has("city")).isFalse();
+        assertThat(item.has("category")).isFalse();
+        assertThat(item.get("text").asText()).isNotBlank();
+    }
+
+    @Test
+    void embedResume_blankText_skipsRequestWithoutCallingAi() {
+        respond("/api/ai/matching/embed", 200, "{\"count\":1}");
+        ResumeDocument doc = new ResumeDocument();
+        doc.setId("res-empty");
+        doc.setVisibility("OPEN_TO_RECOMMEND");
+        doc.setSkills(List.of("   "));
+        doc.setSelfEvaluation(" \n\t ");
+
+        aiClient.embedResume(doc);
+
+        assertThat(lastPath.get()).isNull();
+        assertThat(lastInternalToken.get()).isNull();
+    }
+
+    @Test
+    void sanitizeScalarField_handlesNullBlankQuotesControlsAndLength() {
+        assertThat(AiClient.sanitizeScalarField(null)).isNull();
+        assertThat(AiClient.sanitizeScalarField("   ")).isNull();
+        assertThat(AiClient.sanitizeScalarField(" \"\\\n\r\t ")).isNull();
+        assertThat(AiClient.sanitizeScalarField("  上海  ")).isEqualTo("上海");
+        assertThat(AiClient.sanitizeScalarField("a\"b\\c\nd\te")).isEqualTo("a b c d e");
+        assertThat(AiClient.sanitizeScalarField("长".repeat(150))).hasSize(AiClient.MAX_SCALAR_FIELD_LENGTH);
+    }
+
+    @Test
     void embedResume_swallowsUpstreamErrorAndUnreachable() {
         respond("/api/ai/matching/embed", 503,
                 "{\"code\":\"MILVUS_UNAVAILABLE\",\"message\":\"向量检索服务暂不可用\",\"requirement\":\"AI-MTC-01\"}");
         assertThatCode(() -> aiClient.embedResume(resumeDoc("res-1", "OPEN_TO_RECOMMEND")))
                 .doesNotThrowAnyException();
-        AiClient down = new AiClient("http://127.0.0.1:1");
+        AiClient down = new AiClient("http://127.0.0.1:1", INTERNAL_TOKEN);
         assertThatCode(() -> down.embedResume(resumeDoc("res-1", "OPEN_TO_RECOMMEND")))
                 .doesNotThrowAnyException();
     }
@@ -211,6 +274,7 @@ class AiClientTest {
 
         assertThat(lastPath.get()).isEqualTo("/api/ai/matching/embed/remove");
         assertThat(lastContentType.get()).startsWith("application/json");
+        assertThat(lastInternalToken.get()).isEqualTo(INTERNAL_TOKEN);
         assertThat(lastBody.get()).contains("\"type\":\"RESUME\"").contains("\"ids\":[\"res-1\"]");
     }
 
@@ -218,7 +282,7 @@ class AiClientTest {
     void removeResume_swallowsUpstreamErrorAndUnreachable() {
         respond("/api/ai/matching/embed/remove", 503, "{\"code\":\"MILVUS_UNAVAILABLE\"}");
         assertThatCode(() -> aiClient.removeResume("res-1")).doesNotThrowAnyException();
-        AiClient down = new AiClient("http://127.0.0.1:1");
+        AiClient down = new AiClient("http://127.0.0.1:1", INTERNAL_TOKEN);
         assertThatCode(() -> down.removeResume("res-1")).doesNotThrowAnyException();
     }
 
@@ -234,6 +298,7 @@ class AiClientTest {
         assertThat(ids).containsExactly("res-1", "res-2");
         assertThat(lastPath.get()).isEqualTo("/api/ai/matching/recommend");
         assertThat(lastContentType.get()).startsWith("application/json");
+        assertThat(lastInternalToken.get()).isEqualTo(INTERNAL_TOKEN);
         assertThat(lastBody.get())
                 .contains("\"sourceType\":\"JOB\"")
                 .contains("\"queryId\":\"100\"")
@@ -265,7 +330,7 @@ class AiClientTest {
 
     @Test
     void recommendResumes_unreachable_returnsEmpty() {
-        AiClient down = new AiClient("http://127.0.0.1:1");
+        AiClient down = new AiClient("http://127.0.0.1:1", INTERNAL_TOKEN);
         assertThat(down.recommendResumes("100", "Java", 6)).isEmpty();
     }
 

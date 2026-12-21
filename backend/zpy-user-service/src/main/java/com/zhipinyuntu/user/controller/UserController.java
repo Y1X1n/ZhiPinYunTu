@@ -1,6 +1,5 @@
 package com.zhipinyuntu.user.controller;
 
-import com.zhipinyuntu.common.auth.PublicApi;
 import com.zhipinyuntu.common.auth.UserContext;
 import com.zhipinyuntu.common.result.Result;
 import com.zhipinyuntu.user.dto.ChangePasswordRequest;

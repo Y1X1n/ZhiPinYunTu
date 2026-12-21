@@ -139,6 +139,18 @@ class NotificationSmsSenderTest {
         NotificationSmsSender sender = sender(true, webhookUrl, "tok");
 
         assertThatThrownBy(() -> sender.send("13800138000", "标题", "内容"))
-                .isInstanceOf(IllegalStateException.class);
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageNotContaining("13800138000");
+    }
+
+    @Test
+    void send_failureMessages_doNotContainPlaintextPhone() {
+        responseStatus.set(500);
+        NotificationSmsSender sender = sender(true, webhookUrl, "tok");
+
+        assertThatThrownBy(() -> sender.send("13800138000", "标题", "内容"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("500")
+                .hasMessageNotContaining("13800138000");
     }
 }

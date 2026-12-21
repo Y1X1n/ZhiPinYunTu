@@ -439,6 +439,8 @@ class AdminAccountServiceTest {
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
         assertThatThrownBy(() -> service.createAdmin(OPERATOR_ID, new CreateAdminRequest("13800001111", "小王", "p".repeat(65), 2L)))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
+        assertThatThrownBy(() -> service.createAdmin(OPERATOR_ID, new CreateAdminRequest("13800001111", "小王", "密".repeat(25), 2L)))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
         assertThatThrownBy(() -> service.createAdmin(OPERATOR_ID, new CreateAdminRequest("13800001111", "名".repeat(65), "Passw0rd!", 2L)))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
         assertThatThrownBy(() -> service.createAdmin(OPERATOR_ID, new CreateAdminRequest("13800001111", "小王", "Passw0rd!", null)))
@@ -616,10 +618,13 @@ class AdminAccountServiceTest {
 
     @Test
     void resetPassword_invalidPassword_throws10002() {
-        for (String pwd : new String[]{null, "", "1234567", "p".repeat(65)}) {
+        for (String pwd : new String[]{null, "", "1234567", "p".repeat(65), "密".repeat(25)}) {
             assertThatThrownBy(() -> service.resetPassword(OPERATOR_ID, 5L, new ResetAdminPasswordRequest(pwd)))
                     .as("password %s", pwd)
-                    .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
+                    .isInstanceOfSatisfying(BizException.class, ex -> {
+                        assertThat(ex.getCode()).isEqualTo(10002);
+                        assertThat(ex.getMessage()).isEqualTo("密码长度需为 8-64 位");
+                    });
         }
         verifyNoInteractions(userRepository, adminRoleRepository, passwordHasher);
     }

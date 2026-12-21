@@ -3,6 +3,7 @@ package com.zhipinyuntu.user.service;
 import com.zhipinyuntu.common.auth.PasswordHasher;
 import com.zhipinyuntu.common.error.BizException;
 import com.zhipinyuntu.common.error.CommonErrorCode;
+import com.zhipinyuntu.common.storage.S3StorageClient;
 import com.zhipinyuntu.user.domain.User;
 import com.zhipinyuntu.user.domain.UserStatus;
 import com.zhipinyuntu.user.dto.ChangePasswordRequest;
@@ -14,6 +15,8 @@ import com.zhipinyuntu.user.dto.UpdateProfileRequest;
 import com.zhipinyuntu.user.dto.UserResponse;
 import com.zhipinyuntu.user.error.UserErrorCode;
 import com.zhipinyuntu.user.repository.UserRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,6 +34,8 @@ import java.util.regex.Pattern;
 @Service
 public class UserService {
 
+    private static final Logger log = LoggerFactory.getLogger(UserService.class);
+
     private static final Pattern PHONE_PATTERN = Pattern.compile("^1[3-9]\\d{9}$");
     private static final Pattern EMAIL_PATTERN =
             Pattern.compile("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$");
@@ -38,10 +43,13 @@ public class UserService {
 
     private final UserRepository userRepository;
     private final PasswordHasher passwordHasher;
+    private final S3StorageClient s3StorageClient;
 
-    public UserService(UserRepository userRepository, PasswordHasher passwordHasher) {
+    public UserService(UserRepository userRepository, PasswordHasher passwordHasher,
+                       S3StorageClient s3StorageClient) {
         this.userRepository = userRepository;
         this.passwordHasher = passwordHasher;
+        this.s3StorageClient = s3StorageClient;
     }
 
     /**
@@ -153,10 +161,12 @@ public class UserService {
         // BCrypt 仅接受 ≤72 字节的明文：随机 UUID（36 字符）保证旧密码不可再匹配
         String randomSecret = UUID.randomUUID().toString();
         userRepository.deactivate(uid, anonymizedPhone, passwordHasher.hash(randomSecret));
+        // 注销后清理头像 S3 对象（best-effort，失败仅记日志不影响注销结果）
+        deleteAvatarQuietly(uid, user.avatarUrl());
     }
 
     /**
-     * 修改密码：旧密码不匹配返回 20004；新密码 BCrypt 存储。
+     * 修改密码：旧密码不匹配返回 20004；新密码按 {@link PasswordPolicy} 校验（10002）；BCrypt 存储。
      */
     @Transactional
     public void changePassword(long uid, ChangePasswordRequest request) {
@@ -164,7 +174,23 @@ public class UserService {
         if (!passwordHasher.matches(request.oldPassword(), user.passwordHash())) {
             throw new BizException(CommonErrorCode.INVALID_CREDENTIALS);
         }
+        PasswordPolicy.requireValid(request.newPassword());
         userRepository.updatePasswordHash(uid, passwordHasher.hash(request.newPassword()));
+    }
+
+    /**
+     * 注销时删除头像对象：仅处理本站公开头像 URL，失败只记日志。
+     */
+    private void deleteAvatarQuietly(long uid, String avatarUrl) {
+        String key = UserAvatarService.keyFromAvatarUrl(avatarUrl);
+        if (key == null) {
+            return;
+        }
+        try {
+            s3StorageClient.delete(key);
+        } catch (RuntimeException ex) {
+            log.warn("注销账号清理头像对象失败: uid={}, key={}, error={}", uid, key, ex.getClass().getSimpleName());
+        }
     }
 
     private User requireActiveUser(long uid) {

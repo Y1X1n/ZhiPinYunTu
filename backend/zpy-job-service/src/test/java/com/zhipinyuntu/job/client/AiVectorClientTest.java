@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
@@ -32,6 +33,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 class AiVectorClientTest {
 
     private static final String BASE_URL = "http://ai.test";
+    private static final String INTERNAL_TOKEN = "test-internal-token";
     private static final long JOB_ID = 1001L;
 
     private MockRestServiceServer server;
@@ -42,7 +44,7 @@ class AiVectorClientTest {
     void setUp() {
         RestClient.Builder builder = RestClient.builder().baseUrl(BASE_URL);
         server = MockRestServiceServer.bindTo(builder).build();
-        client = new AiVectorClient(builder.build(), objectMapper);
+        client = new AiVectorClient(builder.build(), objectMapper, INTERNAL_TOKEN);
     }
 
     private Job job(String description) {
@@ -92,6 +94,7 @@ class AiVectorClientTest {
     void embedJob_success_sendsContractBodyAndReturnsTrue() {
         server.expect(requestTo(BASE_URL + "/api/ai/matching/embed"))
                 .andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-Internal-Token", INTERNAL_TOKEN))
                 .andExpect(content().json("""
                         {"items":[{"id":"1001","type":"JOB",
                           "text":"Java后端开发工程师\\n技术 上海 3-5年 本科\\nJava,Spring Boot\\n负责后端开发",
@@ -137,6 +140,7 @@ class AiVectorClientTest {
     void removeJob_sendsContractBody() {
         server.expect(requestTo(BASE_URL + "/api/ai/matching/embed/remove"))
                 .andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-Internal-Token", INTERNAL_TOKEN))
                 .andExpect(content().json("{\"type\":\"JOB\",\"ids\":[\"1001\"]}"))
                 .andRespond(withSuccess("{\"deleted\":1}", MediaType.APPLICATION_JSON));
 
@@ -159,6 +163,7 @@ class AiVectorClientTest {
     void recommendJobs_success_parsesIdsInOrderAndDeduplicates() {
         server.expect(requestTo(BASE_URL + "/api/ai/matching/recommend"))
                 .andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-Internal-Token", INTERNAL_TOKEN))
                 .andExpect(content().json("""
                         {"sourceType":"RESUME","queryId":"resume-1","queryText":"Java 后端","targetType":"JOB",
                          "topK":6,"city":"上海"}

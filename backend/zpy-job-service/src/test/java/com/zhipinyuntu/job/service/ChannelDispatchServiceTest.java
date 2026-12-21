@@ -52,16 +52,21 @@ class ChannelDispatchServiceTest {
 
     private ChannelRepository channelRepository;
     private MockRestServiceServer server;
+    private RestClient.Builder builder;
     private ChannelDispatchService service;
+    private ChannelDispatchService strictService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @BeforeEach
     void setUp() {
         channelRepository = mock(ChannelRepository.class);
-        RestClient.Builder builder = RestClient.builder();
+        builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
-        // 测试注入同步 Executor（Runnable::run），异步分发立即在同线程执行
-        service = new ChannelDispatchService(channelRepository, objectMapper, builder.build(), Runnable::run);
+        // 测试注入同步 Executor（Runnable::run），异步分发立即在同线程执行；默认放行本地测试域名
+        service = new ChannelDispatchService(channelRepository, objectMapper, builder.build(),
+                new WebhookUrlGuard(true), Runnable::run);
+        strictService = new ChannelDispatchService(channelRepository, objectMapper, builder.build(),
+                new WebhookUrlGuard(false), Runnable::run);
     }
 
     private static Channel channel(long id, String url) {
@@ -283,6 +288,64 @@ class ChannelDispatchServiceTest {
         assertThat(outcome.httpStatus()).isEqualTo(503);
         assertThat(outcome.error()).contains("HTTP 503");
         verify(channelRepository).insertDelivery(eq(4L), eq(0L), eq("PING"), eq("FAILED"), eq(503), any());
+    }
+
+    // ------------------------------------------------------------------ SSRF 守卫（每次请求前再次校验）
+
+    @Test
+    void testPush_privateHostRejectedByGuard_recordsFailedDeliveryWithoutHttpCall() {
+        Channel channel = channel(5L, "http://127.0.0.1:18099/hook");
+
+        ChannelDispatchService.DeliveryOutcome outcome = strictService.testPush(channel);
+
+        server.verify();
+        assertThat(outcome.status()).isEqualTo("FAILED");
+        assertThat(outcome.httpStatus()).isNull();
+        assertThat(outcome.error()).isEqualTo("Webhook 地址不允许指向内网或保留地址");
+        verify(channelRepository).insertDelivery(eq(5L), eq(0L), eq("PING"), eq("FAILED"), isNull(),
+                eq("Webhook 地址不允许指向内网或保留地址"));
+    }
+
+    @Test
+    void testPush_unresolvableHostRejectedByGuard_recordsFailedDelivery() {
+        Channel channel = channel(6L, "https://zpy-nonexistent-webhook-host.invalid/hook");
+
+        ChannelDispatchService.DeliveryOutcome outcome = strictService.testPush(channel);
+
+        server.verify();
+        assertThat(outcome.status()).isEqualTo("FAILED");
+        assertThat(outcome.httpStatus()).isNull();
+        assertThat(outcome.error()).isEqualTo("Webhook 域名无法解析");
+        verify(channelRepository).insertDelivery(eq(6L), eq(0L), eq("PING"), eq("FAILED"), isNull(),
+                eq("Webhook 域名无法解析"));
+    }
+
+    @Test
+    void dispatchPublish_privateHostRejectedByGuard_recordsFailedDeliveryForEachChannel() {
+        Channel reserved = channel(1L, "http://10.0.0.8/hook");
+        Channel metadata = channel(2L, "http://169.254.169.254/latest/meta-data");
+        when(channelRepository.listEnabled()).thenReturn(List.of(reserved, metadata));
+
+        strictService.dispatchPublish(job());
+
+        server.verify();
+        verify(channelRepository).insertDelivery(eq(1L), eq(JOB_ID), eq("PUBLISH"), eq("FAILED"), isNull(),
+                eq("Webhook 地址不允许指向内网或保留地址"));
+        verify(channelRepository).insertDelivery(eq(2L), eq(JOB_ID), eq("PUBLISH"), eq("FAILED"), isNull(),
+                eq("Webhook 地址不允许指向内网或保留地址"));
+    }
+
+    @Test
+    void dispatchPublish_publicHostAllowedWithStrictGuard_sendsRequest() {
+        Channel channel = channel(1L, "http://93.184.216.34/hook");
+        when(channelRepository.listEnabled()).thenReturn(List.of(channel));
+        server.expect(requestTo("http://93.184.216.34/hook"))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+
+        strictService.dispatchPublish(job());
+
+        server.verify();
+        verify(channelRepository).insertDelivery(1L, JOB_ID, "PUBLISH", "SUCCESS", 200, null);
     }
 
     @Test

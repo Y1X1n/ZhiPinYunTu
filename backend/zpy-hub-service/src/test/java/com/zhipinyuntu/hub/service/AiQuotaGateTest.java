@@ -4,12 +4,15 @@ import com.zhipinyuntu.hub.config.HubConfig;
 import com.zhipinyuntu.hub.config.HubProperties;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -290,6 +293,139 @@ class AiQuotaGateTest {
                 .containsEntry("activeBatch", 0);
         gate.release(true);
         gate.release(true);
+        gate.release(false);
+        assertThat(gate.snapshot())
+                .containsEntry("activeTotal", 0)
+                .containsEntry("activeBatch", 0)
+                .containsEntry("waitingHigh", 0)
+                .containsEntry("waitingLow", 0);
+    }
+
+    @Test
+    void highWaiterTimesOut_lowWaiterAcquiresImmediatelyAfterRelease() throws Exception {
+        AiQuotaGate gate = new AiQuotaGate(2, 1);
+        assertThat(gate.acquire(true, 500L)).isTrue();
+        assertThat(gate.acquire(false, 500L)).isTrue();
+
+        CompletableFuture<Boolean> highWaiter = CompletableFuture.supplyAsync(() -> gate.acquire(true, 120L));
+        awaitUntil(() -> Integer.valueOf(1).equals(gate.snapshot().get("waitingHigh")));
+        CompletableFuture<Boolean> lowWaiter = CompletableFuture.supplyAsync(() -> gate.acquire(false, 5_000L));
+        awaitUntil(() -> Integer.valueOf(1).equals(gate.snapshot().get("waitingLow")));
+
+        // 高优先级等待者超时退出（不占用配额）
+        assertThat(highWaiter.get(3, TimeUnit.SECONDS)).isFalse();
+        awaitUntil(() -> Integer.valueOf(0).equals(gate.snapshot().get("waitingHigh")));
+
+        // 释放配额后低优先级等待者应立即获得，不会因高等待者退出而丢失唤醒
+        long releasedAt = System.nanoTime();
+        gate.release(false);
+        assertThat(lowWaiter.get(2, TimeUnit.SECONDS)).isTrue();
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - releasedAt);
+        assertThat(elapsedMs).isLessThan(1_000L);
+
+        gate.release(false);
+        gate.release(true);
+        assertThat(gate.snapshot())
+                .containsEntry("activeTotal", 0)
+                .containsEntry("activeBatch", 0)
+                .containsEntry("waitingHigh", 0)
+                .containsEntry("waitingLow", 0);
+    }
+
+    @Test
+    void interruptedHighWaiter_exitsCleanlyAndNextReleaseWakesLowWaiter() throws Exception {
+        AiQuotaGate gate = new AiQuotaGate(1, 1);
+        assertThat(gate.acquire(true, 500L)).isTrue();
+
+        AtomicBoolean highInterrupted = new AtomicBoolean(false);
+        Thread highThread = new Thread(() -> {
+            boolean acquired = gate.acquire(true, 5_000L);
+            if (acquired) {
+                gate.release(true);
+            }
+            highInterrupted.set(Thread.currentThread().isInterrupted());
+        }, "high-waiter");
+        highThread.start();
+        awaitUntil(() -> Integer.valueOf(1).equals(gate.snapshot().get("waitingHigh")));
+        CompletableFuture<Boolean> lowWaiter = CompletableFuture.supplyAsync(() -> gate.acquire(false, 5_000L));
+        awaitUntil(() -> Integer.valueOf(1).equals(gate.snapshot().get("waitingLow")));
+
+        highThread.interrupt();
+        highThread.join(2_000L);
+        assertThat(highThread.isAlive()).isFalse();
+        assertThat(highInterrupted.get()).isTrue();
+        awaitUntil(() -> Integer.valueOf(0).equals(gate.snapshot().get("waitingHigh")));
+
+        gate.release(true);
+        assertThat(lowWaiter.get(2, TimeUnit.SECONDS)).isTrue();
+        gate.release(false);
+        assertThat(gate.snapshot())
+                .containsEntry("activeTotal", 0)
+                .containsEntry("activeBatch", 0)
+                .containsEntry("waitingHigh", 0)
+                .containsEntry("waitingLow", 0);
+    }
+
+    @Test
+    void batchMaxThree_lowWaitersDoNotStealSlotReleasedForHighWaiter() throws Exception {
+        AiQuotaGate gate = new AiQuotaGate(2, 3);
+        // 主线程持有 1 高 + 1 低：总并发已满，批量 1/3
+        assertThat(gate.acquire(true, 500L)).isTrue();
+        assertThat(gate.acquire(false, 500L)).isTrue();
+
+        CountDownLatch highAcquired = new CountDownLatch(1);
+        CountDownLatch allowHighRelease = new CountDownLatch(1);
+        AtomicBoolean highGot = new AtomicBoolean(false);
+        CompletableFuture<Void> highWaiter = CompletableFuture.runAsync(() -> {
+            if (gate.acquire(true, 5_000L)) {
+                highGot.set(true);
+                highAcquired.countDown();
+                try {
+                    allowHighRelease.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                }
+                gate.release(true);
+            }
+        });
+        awaitUntil(() -> Integer.valueOf(1).equals(gate.snapshot().get("waitingHigh")));
+
+        int lowCount = 3;
+        CountDownLatch lowAcquired = new CountDownLatch(lowCount);
+        List<CompletableFuture<Void>> lowWaiters = new ArrayList<>();
+        for (int i = 0; i < lowCount; i++) {
+            lowWaiters.add(CompletableFuture.runAsync(() -> {
+                if (gate.acquire(false, 5_000L)) {
+                    lowAcquired.countDown();
+                    gate.release(false);
+                }
+            }));
+        }
+        awaitUntil(() -> Integer.valueOf(lowCount).equals(gate.snapshot().get("waitingLow")));
+
+        // 释放高优先级配额：只能唤醒高优先级等待者，低等待者不得抢走刚释放的槽位
+        gate.release(true);
+        assertThat(highAcquired.await(2, TimeUnit.SECONDS)).isTrue();
+        assertThat(highGot.get()).isTrue();
+        assertThat(gate.snapshot())
+                .containsEntry("activeTotal", 2)
+                .containsEntry("activeBatch", 1)
+                .containsEntry("waitingHigh", 0)
+                .containsEntry("waitingLow", lowCount);
+        assertThat(lowAcquired.getCount()).isEqualTo(lowCount);
+
+        // 高优先级释放后，低等待者按可用槽位逐个被唤醒并依次完成（批量槽位不超上限）
+        allowHighRelease.countDown();
+        assertThat(lowAcquired.await(5, TimeUnit.SECONDS)).isTrue();
+        for (CompletableFuture<Void> low : lowWaiters) {
+            low.get(2, TimeUnit.SECONDS);
+        }
+        assertThat(gate.snapshot())
+                .containsEntry("activeTotal", 1)
+                .containsEntry("activeBatch", 1)
+                .containsEntry("waitingHigh", 0)
+                .containsEntry("waitingLow", 0);
+
         gate.release(false);
         assertThat(gate.snapshot())
                 .containsEntry("activeTotal", 0)

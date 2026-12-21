@@ -17,8 +17,6 @@ import com.zhipinyuntu.job.error.JobErrorCode;
 import com.zhipinyuntu.job.repository.ChannelRepository;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -28,9 +26,11 @@ import java.util.Set;
  * 渠道分发管理与回传业务（CHN-01 / CHN-02，M8_CONTRACTS §5.2）。
  *
  * <ul>
- *   <li>渠道 CRUD（列表带统计且绝不返回 secret；新建 / 编辑校验 name / webhookUrl / secret）；</li>
+ *   <li>渠道 CRUD（列表带统计且绝不返回 secret；新建 / 编辑校验 name / webhookUrl / secret，
+ *       webhookUrl 经 {@link WebhookUrlGuard} 做 SSRF 校验）；</li>
  *   <li>测试推送 PING（同步，委托 {@link ChannelDispatchService#testPush(Channel)} 并写分发记录）；</li>
- *   <li>事件分页：dist_deliveries 与 dist_callbacks 合并后按 {@code created_at DESC, id DESC} 分页；</li>
+ *   <li>事件分页：dist_deliveries 与 dist_callbacks 在数据库侧 UNION ALL 合并后按
+ *       {@code created_at DESC, id DESC} 分页（深页 O(limit)）；</li>
  *   <li>回传：按 channelId 取渠道（不存在 40016）→ 原始 body 验签（缺失 / 不符 20003）→ 校验并写 dist_callbacks。</li>
  * </ul>
  *
@@ -48,20 +48,17 @@ public class ChannelService {
     static final int CALLBACK_COUNT_MAX = 10000;
     static final Set<String> CALLBACK_EVENTS = Set.of("VIEW", "APPLICATION", "CLICK");
 
-    private static final Comparator<ChannelEvent> EVENT_ORDER = Comparator
-            .comparing(ChannelEvent::createdAt, Comparator.nullsLast(Comparator.reverseOrder()))
-            .thenComparing(ChannelEvent::id, Comparator.reverseOrder())
-            .thenComparing(ChannelEvent::kind, Comparator.nullsLast(Comparator.reverseOrder()));
-
     private final ChannelRepository channelRepository;
     private final ChannelDispatchService channelDispatchService;
     private final ObjectMapper objectMapper;
+    private final WebhookUrlGuard webhookUrlGuard;
 
     public ChannelService(ChannelRepository channelRepository, ChannelDispatchService channelDispatchService,
-                          ObjectMapper objectMapper) {
+                          ObjectMapper objectMapper, WebhookUrlGuard webhookUrlGuard) {
         this.channelRepository = channelRepository;
         this.channelDispatchService = channelDispatchService;
         this.objectMapper = objectMapper;
+        this.webhookUrlGuard = webhookUrlGuard;
     }
 
     // ------------------------------------------------------------------ 渠道 CRUD
@@ -134,7 +131,8 @@ public class ChannelService {
     }
 
     /**
-     * 渠道事件分页：分发明细与回传记录合并后按 created_at DESC, id DESC 分页；渠道不存在 40016。
+     * 渠道事件分页：分发明细与回传记录在数据库侧 UNION ALL 合并后按 created_at DESC, id DESC 分页；
+     * 深页（offset ≥ total）直接返回空页，不扫描两表；渠道不存在 40016。
      */
     public PageResult<ChannelEvent> listEvents(long id, int pageParam, int pageSizeParam) {
         requireChannel(id);
@@ -145,22 +143,11 @@ public class ChannelService {
             return PageResult.of(0, page, pageSize, List.of());
         }
         long offset = (long) (page - 1) * pageSize;
-        long need = Math.min(offset + pageSize, total);
-        int fetch = (int) Math.min(need, Integer.MAX_VALUE);
-        List<ChannelEvent> merged = new ArrayList<>();
-        List<ChannelEvent> deliveries = channelRepository.listDeliveryEvents(id, fetch);
-        if (deliveries != null) {
-            merged.addAll(deliveries);
+        if (offset >= total) {
+            return PageResult.of(total, page, pageSize, List.of());
         }
-        List<ChannelEvent> callbacks = channelRepository.listCallbackEvents(id, fetch);
-        if (callbacks != null) {
-            merged.addAll(callbacks);
-        }
-        merged.sort(EVENT_ORDER);
-        int from = (int) Math.min(offset, merged.size());
-        int to = (int) Math.min(offset + pageSize, merged.size());
-        List<ChannelEvent> pageItems = from >= to ? List.of() : List.copyOf(merged.subList(from, to));
-        return PageResult.of(total, page, pageSize, pageItems);
+        List<ChannelEvent> items = channelRepository.listEventsPage(id, pageSize, offset);
+        return PageResult.of(total, page, pageSize, items);
     }
 
     // ------------------------------------------------------------------ 回传
@@ -221,7 +208,7 @@ public class ChannelService {
         return value;
     }
 
-    private static String validateWebhookUrl(String raw) {
+    private String validateWebhookUrl(String raw) {
         String value = raw == null ? "" : raw.trim();
         if (value.isEmpty()) {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "Webhook 地址不能为空");
@@ -229,12 +216,7 @@ public class ChannelService {
         if (value.length() > WEBHOOK_MAX_LENGTH) {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "Webhook 地址不能超过 300 个字符");
         }
-        String lower = value.toLowerCase(Locale.ROOT);
-        boolean http = lower.startsWith("http://") && value.length() > "http://".length();
-        boolean https = lower.startsWith("https://") && value.length() > "https://".length();
-        if (!http && !https) {
-            throw new BizException(CommonErrorCode.PARAM_INVALID, "Webhook 地址必须以 http:// 或 https:// 开头");
-        }
+        webhookUrlGuard.validate(value);
         return value;
     }
 

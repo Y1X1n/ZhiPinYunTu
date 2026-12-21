@@ -173,5 +173,70 @@ class AnalyticsExportServiceTest {
         assertThat(AnalyticsExportService.escapeCsv("说\"好\"")).isEqualTo("\"说\"\"好\"\"\"");
         assertThat(AnalyticsExportService.escapeCsv("行1\n行2")).isEqualTo("\"行1\n行2\"");
         assertThat(AnalyticsExportService.escapeCsv("行1\r\n行2")).isEqualTo("\"行1\r\n行2\"");
+        // escapeCsv 本身不做公式中和（overview 纯数值行不受影响）
+        assertThat(AnalyticsExportService.escapeCsv("-2")).isEqualTo("-2");
+        assertThat(AnalyticsExportService.escapeCsv("=1+1")).isEqualTo("=1+1");
+    }
+
+    @Test
+    void neutralizeFormula_prefixesDangerousLeadingCharacters() {
+        assertThat(AnalyticsExportService.neutralizeFormula(null)).isNull();
+        assertThat(AnalyticsExportService.neutralizeFormula("")).isEmpty();
+        assertThat(AnalyticsExportService.neutralizeFormula("普通文本")).isEqualTo("普通文本");
+        assertThat(AnalyticsExportService.neutralizeFormula("=HYPERLINK(\"http://x\",\"y\")"))
+                .isEqualTo("'=HYPERLINK(\"http://x\",\"y\")");
+        assertThat(AnalyticsExportService.neutralizeFormula("+1")).isEqualTo("'+1");
+        assertThat(AnalyticsExportService.neutralizeFormula("-2")).isEqualTo("'-2");
+        assertThat(AnalyticsExportService.neutralizeFormula("@cmd")).isEqualTo("'@cmd");
+        assertThat(AnalyticsExportService.neutralizeFormula("\tTAB")).isEqualTo("'\tTAB");
+        assertThat(AnalyticsExportService.neutralizeFormula("\rCR")).isEqualTo("'\rCR");
+        assertThat(AnalyticsExportService.neutralizeFormula("'已有引号")).isEqualTo("'已有引号");
+    }
+
+    @Test
+    void exportAuditLogs_neutralizesFormulaInTextCellsThenEscapesCsv() {
+        OffsetDateTime createdAt = OffsetDateTime.parse("2026-12-21T10:15:00+08:00");
+        AuditLogItem formula = new AuditLogItem("ADMIN_OP-1", "ADMIN_OP", 1L, "SYSTEM", 0L,
+                "=HYPERLINK(\"http://x\",\"y\")", "@cmd", createdAt);
+        AuditLogItem plusMinus = new AuditLogItem("ADMIN_OP-2", "ADMIN_OP", 2L, "SYSTEM", 0L,
+                "+1", "-2", createdAt);
+        AuditLogItem whitespace = new AuditLogItem("ADMIN_OP-3", "ADMIN_OP", 3L, "SYSTEM", 0L,
+                "\tTAB", "\rCR", createdAt);
+        when(auditLogService.listAuditLogsForExport(null, 5000))
+                .thenReturn(List.of(formula, plusMinus, whitespace));
+
+        String content = text(service.exportAuditLogs(null));
+
+        String[] lines = content.split("\n");
+        assertThat(lines[0]).isEqualTo("\uFEFF时间,类型,操作人ID,对象类型,对象ID,摘要,详情");
+        // 先加 ' 前缀，再按逗号 / 引号规则包裹转义
+        assertThat(lines[1]).isEqualTo("2026-12-21T10:15:00+08:00,ADMIN_OP,1,SYSTEM,0,"
+                + "\"'=HYPERLINK(\"\"http://x\"\",\"\"y\"\")\",'@cmd");
+        assertThat(lines[2]).isEqualTo("2026-12-21T10:15:00+08:00,ADMIN_OP,2,SYSTEM,0,'+1,'-2");
+        assertThat(lines[3]).isEqualTo("2026-12-21T10:15:00+08:00,ADMIN_OP,3,SYSTEM,0,'\tTAB,\"'\rCR\"");
+        assertThat(content).doesNotContain("\"=HYPERLINK").doesNotContain(",+1")
+                .doesNotContain(",-2").doesNotContain(",@cmd");
+    }
+
+    @Test
+    void exportOverview_negativeNumericValuesAreNotFormulaNeutralized() {
+        Map<String, Long> statusCounts = new LinkedHashMap<>();
+        statusCounts.put("NEG", -3L);
+        AdminDashboardResponse negative = new AdminDashboardResponse(
+                new AdminDashboardResponse.Users(0, 0, 0),
+                new AdminDashboardResponse.Companies(0, 0, 0, 0),
+                new JobStats(-5, 0, 0, 0, 0),
+                new AdminDashboardResponse.Applications(-1, statusCounts),
+                new AdminDashboardResponse.Interviews(0, 0),
+                new OfferStats(0, 0, 0, 0, 0),
+                new AdminDashboardResponse.Hub(0, 0, 0, 0, -1.0),
+                List.of());
+        when(analyticsService.adminDashboard()).thenReturn(negative);
+
+        String content = text(service.exportOverview());
+
+        assertThat(content.split("\n")).contains("jobs.total,-5", "applications.total,-1",
+                "applications.status.NEG,-3", "hub.failRate,-1.0");
+        assertThat(content).doesNotContain("'");
     }
 }

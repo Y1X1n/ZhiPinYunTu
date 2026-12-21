@@ -10,6 +10,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockMultipartFile;
@@ -18,6 +19,7 @@ import java.time.Instant;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -25,6 +27,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -98,6 +101,48 @@ class UserAvatarServiceTest {
             assertThat(keyCaptor.getValue()).matches("user/avatar/11/[0-9a-f-]{36}\\." + pair[1]);
             verify(userRepository).updateAvatar(eq(11L), anyString());
         }
+    }
+
+    @Test
+    void upload_withExistingAvatar_updatesUrlThenDeletesOldObject() {
+        User oldAvatarUser = new User(11L, "13912345678", "$2a$10$hash", "小招",
+                "/api/user/files/public/user/avatar/11/old.png", "SEEKER", "ACTIVE", null,
+                null, null, T0, T0);
+        when(userRepository.findById(11L)).thenReturn(Optional.of(oldAvatarUser), Optional.of(oldAvatarUser));
+        MockMultipartFile file = new MockMultipartFile("file", "new.png", "image/png", PNG);
+
+        service.uploadAvatar(11L, file);
+
+        ArgumentCaptor<String> urlCaptor = ArgumentCaptor.forClass(String.class);
+        InOrder order = inOrder(userRepository, s3StorageClient);
+        order.verify(userRepository).updateAvatar(eq(11L), urlCaptor.capture());
+        order.verify(s3StorageClient).delete("user/avatar/11/old.png");
+        assertThat(urlCaptor.getValue()).matches("/api/user/files/public/user/avatar/11/[0-9a-f-]{36}\\.png");
+    }
+
+    @Test
+    void upload_oldAvatarDeleteFailure_stillReturnsUpdatedUser() {
+        User oldAvatarUser = new User(11L, "13912345678", "$2a$10$hash", "小招",
+                "/api/user/files/public/user/avatar/11/old.png", "SEEKER", "ACTIVE", null,
+                null, null, T0, T0);
+        when(userRepository.findById(11L)).thenReturn(Optional.of(oldAvatarUser), Optional.of(oldAvatarUser));
+        doThrow(new StorageException("s3 down")).when(s3StorageClient).delete("user/avatar/11/old.png");
+
+        assertThatCode(() -> service.uploadAvatar(11L,
+                new MockMultipartFile("file", "new.png", "image/png", PNG)))
+                .doesNotThrowAnyException();
+        verify(userRepository).updateAvatar(eq(11L), anyString());
+    }
+
+    @Test
+    void upload_externalAvatarUrl_notDeleted() {
+        User external = new User(11L, "13912345678", "$2a$10$hash", "小招",
+                "https://cdn.example.com/a.png", "SEEKER", "ACTIVE", null, null, null, T0, T0);
+        when(userRepository.findById(11L)).thenReturn(Optional.of(external));
+
+        service.uploadAvatar(11L, new MockMultipartFile("file", "new.png", "image/png", PNG));
+
+        verify(s3StorageClient, never()).delete(anyString());
     }
 
     @Test
@@ -178,6 +223,10 @@ class UserAvatarServiceTest {
         assertThat(file.data()).isEqualTo(PNG);
         assertThat(file.contentType()).isEqualTo("image/png");
 
+        when(s3StorageClient.get("user/avatar/11/a.jpg")).thenReturn(JPEG);
+        assertThat(service.loadPublicFile("user/avatar/11/a.jpg").contentType()).isEqualTo("image/jpeg");
+        when(s3StorageClient.get("user/avatar/11/a.jpeg")).thenReturn(JPEG);
+        assertThat(service.loadPublicFile("user/avatar/11/a.jpeg").contentType()).isEqualTo("image/jpeg");
         when(s3StorageClient.get("user/avatar/11/a.webp")).thenReturn(WEBP);
         assertThat(service.loadPublicFile("user/avatar/11/a.webp").contentType()).isEqualTo("image/webp");
     }
@@ -185,7 +234,10 @@ class UserAvatarServiceTest {
     @Test
     void loadPublicFile_otherPrefixOrMissing_throws10002FileNotFound() {
         for (String key : new String[]{null, "", "/", "/company/logo/x.png", "company/logo/x.png",
-                "user/avatar/../company/cert/x.png", "/user/other/a.png"}) {
+                "user/avatar/../company/cert/x.png", "/user/other/a.png", "user/avatar/",
+                "user/avatar/11/a.gif", "user/avatar/11/a.svg", "user/avatar/11/noext",
+                "user/avatar/11/a.png/extra", "user/avatar/11\\a.png", "user/avatar/11/a\n.png",
+                "user/avatar/11/a\u0000.png"}) {
             assertThatThrownBy(() -> service.loadPublicFile(key))
                     .as("key %s", key)
                     .isInstanceOfSatisfying(BizException.class, ex -> {
@@ -194,6 +246,37 @@ class UserAvatarServiceTest {
                     });
         }
         verifyNoInteractions(s3StorageClient);
+    }
+
+    @Test
+    void loadPublicFile_emptyObject_throws10002() {
+        when(s3StorageClient.get("user/avatar/11/empty.png")).thenReturn(new byte[0]);
+
+        assertThatThrownBy(() -> service.loadPublicFile("user/avatar/11/empty.png"))
+                .isInstanceOfSatisfying(BizException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(10002);
+                    assertThat(ex.getMessage()).isEqualTo("文件不存在");
+                });
+    }
+
+    @Test
+    void keyFromAvatarUrl_derivesKeyOnlyFromValidPublicAvatarUrls() {
+        assertThat(UserAvatarService.keyFromAvatarUrl(
+                "/api/user/files/public/user/avatar/11/a.png")).isEqualTo("user/avatar/11/a.png");
+        assertThat(UserAvatarService.keyFromAvatarUrl(
+                " /api/user/files/public/user/avatar/11/a.webp ")).isEqualTo("user/avatar/11/a.webp");
+        assertThat(UserAvatarService.keyFromAvatarUrl("https://cdn/a.png")).isNull();
+        assertThat(UserAvatarService.keyFromAvatarUrl(null)).isNull();
+        assertThat(UserAvatarService.keyFromAvatarUrl(
+                "/api/user/files/public/company/logo/a.png")).isNull();
+        assertThat(UserAvatarService.keyFromAvatarUrl(
+                "/api/user/files/public/user/avatar/../company/logo/a.png")).isNull();
+        assertThat(UserAvatarService.keyFromAvatarUrl(
+                "/api/user/files/public/user/avatar/")).isNull();
+        assertThat(UserAvatarService.keyFromAvatarUrl(
+                "/api/user/files/public/user/avatar/11/a.gif")).isNull();
+        assertThat(UserAvatarService.keyFromAvatarUrl(
+                "/api/user/files/public/user/avatar/11/a\\b.png")).isNull();
     }
 
     @Test

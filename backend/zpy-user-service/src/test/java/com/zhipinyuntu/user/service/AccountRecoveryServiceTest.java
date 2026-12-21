@@ -75,22 +75,27 @@ class AccountRecoveryServiceTest {
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(code));
     }
 
+    private static VerificationCodeService.ReservedCode reserved(String code, long id) {
+        return new VerificationCodeService.ReservedCode(code, id);
+    }
+
     // ------------------------------------------------------------------ 发码：REGISTER
 
     @Test
-    void sendCode_register_smsConfigured_sendsCodeAndSaves() {
+    void sendCode_register_smsConfigured_reservesThenSendsCode() {
         when(userRepository.existsByPhone("13900000001")).thenReturn(false);
         when(smsClient.configured()).thenReturn(true);
-        when(verificationCodeService.generateCode()).thenReturn("123456");
+        when(verificationCodeService.reserveCode("13900000001", "SMS", "REGISTER"))
+                .thenReturn(reserved("123456", 71L));
 
         SendCodeResponse response = service.sendCode(new SendCodeRequest("REGISTER", " 13900000001 "));
 
         assertThat(response.channel()).isEqualTo("SMS");
         assertThat(response.expiresInSeconds()).isEqualTo(600);
         assertThat(response.cooldownSeconds()).isEqualTo(60);
-        verify(verificationCodeService).checkCooldown("13900000001", "REGISTER");
+        verify(verificationCodeService).reserveCode("13900000001", "SMS", "REGISTER");
         verify(smsClient).sendCode("13900000001", "123456", "REGISTER");
-        verify(verificationCodeService).saveCode("13900000001", "SMS", "REGISTER", "123456");
+        verify(verificationCodeService, never()).revokeCode(71L);
         verifyNoInteractions(mailClient, passwordHasher);
     }
 
@@ -123,11 +128,12 @@ class AccountRecoveryServiceTest {
     // ------------------------------------------------------------------ 发码：RESET_PASSWORD
 
     @Test
-    void sendCode_reset_email_lowercasedAndSentViaMail() {
+    void sendCode_reset_email_lowercasedReservesThenSentViaMail() {
         when(userRepository.findByEmail("user@example.com"))
                 .thenReturn(Optional.of(activeUser(11L, "13912345678", "user@example.com")));
         when(mailClient.configured()).thenReturn(true);
-        when(verificationCodeService.generateCode()).thenReturn("654321");
+        when(verificationCodeService.reserveCode("user@example.com", "EMAIL", "RESET_PASSWORD"))
+                .thenReturn(reserved("654321", 72L));
 
         SendCodeResponse response = service.sendCode(
                 new SendCodeRequest("RESET_PASSWORD", "  User@Example.COM "));
@@ -135,26 +141,27 @@ class AccountRecoveryServiceTest {
         assertThat(response.channel()).isEqualTo("EMAIL");
         assertThat(response.expiresInSeconds()).isEqualTo(600);
         assertThat(response.cooldownSeconds()).isEqualTo(60);
-        verify(verificationCodeService).checkCooldown("user@example.com", "RESET_PASSWORD");
+        verify(verificationCodeService).reserveCode("user@example.com", "EMAIL", "RESET_PASSWORD");
         ArgumentCaptor<String> textCaptor = ArgumentCaptor.forClass(String.class);
         verify(mailClient).send(eq("user@example.com"), eq("智聘云图 · 重置密码验证码"), textCaptor.capture());
         assertThat(textCaptor.getValue()).contains("654321").contains("10 分钟");
-        verify(verificationCodeService).saveCode("user@example.com", "EMAIL", "RESET_PASSWORD", "654321");
+        verify(verificationCodeService, never()).revokeCode(72L);
         verifyNoInteractions(smsClient, passwordHasher);
     }
 
     @Test
-    void sendCode_reset_phone_sentViaSms() {
+    void sendCode_reset_phone_reservesThenSentViaSms() {
         when(userRepository.findByPhone("13912345678"))
                 .thenReturn(Optional.of(activeUser(11L, "13912345678", "user@example.com")));
         when(smsClient.configured()).thenReturn(true);
-        when(verificationCodeService.generateCode()).thenReturn("111222");
+        when(verificationCodeService.reserveCode("13912345678", "SMS", "RESET_PASSWORD"))
+                .thenReturn(reserved("111222", 73L));
 
         SendCodeResponse response = service.sendCode(new SendCodeRequest("RESET_PASSWORD", "13912345678"));
 
         assertThat(response.channel()).isEqualTo("SMS");
+        verify(verificationCodeService).reserveCode("13912345678", "SMS", "RESET_PASSWORD");
         verify(smsClient).sendCode("13912345678", "111222", "RESET_PASSWORD");
-        verify(verificationCodeService).saveCode("13912345678", "SMS", "RESET_PASSWORD", "111222");
         verifyNoInteractions(mailClient);
     }
 
@@ -213,43 +220,82 @@ class AccountRecoveryServiceTest {
     }
 
     @Test
-    void sendCode_cooldown_throws20010() {
+    void sendCode_cooldown_throws20010AndDoesNotSend() {
         when(userRepository.findByPhone("13912345678"))
                 .thenReturn(Optional.of(activeUser(11L, "13912345678", null)));
         when(smsClient.configured()).thenReturn(true);
-        doThrow(new BizException(20010, "验证码发送过于频繁，请稍后再试"))
-                .when(verificationCodeService).checkCooldown("13912345678", "RESET_PASSWORD");
+        when(verificationCodeService.reserveCode("13912345678", "SMS", "RESET_PASSWORD"))
+                .thenThrow(new BizException(20010, "验证码发送过于频繁，请稍后再试"));
 
         expectCode(() -> service.sendCode(new SendCodeRequest("RESET_PASSWORD", "13912345678")), 20010);
         verify(smsClient, never()).sendCode(anyString(), anyString(), anyString());
-        verify(verificationCodeService, never()).saveCode(anyString(), anyString(), anyString(), anyString());
+        verify(verificationCodeService, never()).revokeCode(anyLong());
     }
 
     @Test
-    void sendCode_mailSendFailure_throws21011AndDoesNotSaveCode() {
+    void sendCode_mailSendFailure_revokesReservationAndThrows21011() {
         when(userRepository.findByEmail("user@example.com"))
                 .thenReturn(Optional.of(activeUser(11L, "13912345678", "user@example.com")));
         when(mailClient.configured()).thenReturn(true);
-        when(verificationCodeService.generateCode()).thenReturn("654321");
+        when(verificationCodeService.reserveCode("user@example.com", "EMAIL", "RESET_PASSWORD"))
+                .thenReturn(reserved("654321", 74L));
         doThrow(new RuntimeException("smtp down"))
                 .when(mailClient).send(eq("user@example.com"), anyString(), anyString());
 
         expectCode(() -> service.sendCode(
                 new SendCodeRequest("RESET_PASSWORD", "user@example.com")), 21011);
-        verify(verificationCodeService, never()).saveCode(anyString(), anyString(), anyString(), anyString());
+        verify(verificationCodeService).revokeCode(74L);
     }
 
     @Test
-    void sendCode_smsSendFailure_throws21011AndDoesNotSaveCode() {
+    void sendCode_smsSendFailure_throws21011AndRevokesReservation() {
         when(userRepository.findByPhone("13912345678"))
                 .thenReturn(Optional.of(activeUser(11L, "13912345678", null)));
         when(smsClient.configured()).thenReturn(true);
-        when(verificationCodeService.generateCode()).thenReturn("654321");
+        when(verificationCodeService.reserveCode("13912345678", "SMS", "RESET_PASSWORD"))
+                .thenReturn(reserved("654321", 75L));
         doThrow(new SmsClient.SmsSendException("500"))
                 .when(smsClient).sendCode("13912345678", "654321", "RESET_PASSWORD");
 
         expectCode(() -> service.sendCode(new SendCodeRequest("RESET_PASSWORD", "13912345678")), 21011);
-        verify(verificationCodeService, never()).saveCode(anyString(), anyString(), anyString(), anyString());
+        verify(verificationCodeService).revokeCode(75L);
+    }
+
+    @Test
+    void sendCode_sendFailure_revokesAndAllowsImmediateRetry() {
+        when(userRepository.findByPhone("13912345678"))
+                .thenReturn(Optional.of(activeUser(11L, "13912345678", null)));
+        when(smsClient.configured()).thenReturn(true);
+        when(verificationCodeService.reserveCode("13912345678", "SMS", "RESET_PASSWORD"))
+                .thenReturn(reserved("654321", 81L), reserved("777888", 82L));
+        doThrow(new SmsClient.SmsSendException("500"))
+                .doNothing()
+                .when(smsClient).sendCode(eq("13912345678"), anyString(), eq("RESET_PASSWORD"));
+
+        expectCode(() -> service.sendCode(new SendCodeRequest("RESET_PASSWORD", "13912345678")), 21011);
+        verify(verificationCodeService).revokeCode(81L);
+
+        SendCodeResponse retry = service.sendCode(new SendCodeRequest("RESET_PASSWORD", "13912345678"));
+
+        assertThat(retry.channel()).isEqualTo("SMS");
+        verify(smsClient).sendCode("13912345678", "777888", "RESET_PASSWORD");
+        verify(verificationCodeService, never()).revokeCode(82L);
+    }
+
+    @Test
+    void sendCode_sendFailureAndRevokeFailure_stillThrows21011() {
+        when(userRepository.findByPhone("13912345678"))
+                .thenReturn(Optional.of(activeUser(11L, "13912345678", null)));
+        when(smsClient.configured()).thenReturn(true);
+        when(verificationCodeService.reserveCode("13912345678", "SMS", "RESET_PASSWORD"))
+                .thenReturn(reserved("654321", 83L));
+        doThrow(new SmsClient.SmsSendException("500"))
+                .when(smsClient).sendCode("13912345678", "654321", "RESET_PASSWORD");
+        doThrow(new IllegalStateException("db down"))
+                .when(verificationCodeService).revokeCode(83L);
+
+        expectCode(() -> service.sendCode(new SendCodeRequest("RESET_PASSWORD", "13912345678")), 21011);
+        verify(verificationCodeService).revokeCode(83L);
     }
 
     @Test
@@ -306,7 +352,7 @@ class AccountRecoveryServiceTest {
     void resetPassword_invalidNewPassword_throws10002BeforeCodeCheck() {
         when(userRepository.findByPhone("13912345678"))
                 .thenReturn(Optional.of(activeUser(11L, "13912345678", null)));
-        for (String pwd : new String[]{null, "", "short", "p".repeat(65)}) {
+        for (String pwd : new String[]{null, "", "short", "p".repeat(65), "密".repeat(25)}) {
             expectCode(() -> service.resetPassword(
                     new ResetPasswordRequest("13912345678", "123456", pwd)), 10002);
         }

@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { showToast } from 'vant';
-import { ApiError, clearAuth, getToken, getUser, setAuth, setUser } from '@zpy/shared';
+import { ApiError, UNAUTHENTICATED_CODE, clearAuth, getToken, getUser, setAuth, setUser } from '@zpy/shared';
 import type { AuthUser, UserRole } from '@zpy/shared';
 import {
   changePassword,
@@ -14,7 +14,7 @@ import {
   updateProfile,
   uploadAvatar,
 } from '../api';
-import type { NotificationPreference } from '../api';
+import type { NotificationPreference, UpdateProfilePayload } from '../api';
 import { getErrorMessage, toText } from '../utils/format';
 
 /**
@@ -138,7 +138,7 @@ async function refreshProfile(): Promise<void> {
     const me = await getMyProfile();
     applyUser(me);
   } catch (err) {
-    if (err instanceof ApiError && (err.httpStatus === 401 || err.code === 20001)) {
+    if (err instanceof ApiError && (err.httpStatus === 401 || err.code === UNAUTHENTICATED_CODE)) {
       clearAuth();
       showToast('登录已失效，请重新登录');
       void router.replace('/h5/login');
@@ -230,8 +230,14 @@ async function saveProfile(): Promise<void> {
   }
   profileSaving.value = true;
   try {
-    // email 传空串表示清空（后端归一为 null）；非空由后端归一为小写
-    const updated = await updateProfile({ nickname, email: email.toLowerCase() });
+    // email 传空串表示清空（后端归一为 null）；非空由后端归一为小写。
+    // 本地用户尚未从服务端加载（email === undefined）且表单为空时不提交 email 字段，
+    // 避免仅改昵称时误清空服务端已绑定邮箱；此时若表单填了非空邮箱则提交以完成绑定。
+    const payload: UpdateProfilePayload = { nickname };
+    if (user.value?.email !== undefined || email) {
+      payload.email = email.toLowerCase();
+    }
+    const updated = await updateProfile(payload);
     applyUser(updated);
     profileDialogVisible.value = false;
     showToast('资料已保存');

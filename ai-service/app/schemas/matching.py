@@ -161,13 +161,17 @@ class MatchingRecommendRequest(ApiRequest):
     """AI-MTC-03 推荐输入（M8_CONTRACTS §11.2）。
 
     请求体：``{sourceType, queryId?, queryText?, targetType, topK?, city?, category?, traceId?}``；
-    校验：``sourceType != targetType``、``queryId`` 或 ``queryText`` 至少提供一个（否则 422）。
+    校验：``sourceType != targetType``、``queryId``（去空白 1-64，与 embed 的 ``EmbedId`` 一致）或
+    ``queryText`` 至少提供一个（否则 422）。
     """
 
     sourceType: EntityType = Field(description="查询主体类型（queryId 所属集合）：JOB / RESUME")
-    queryId: str | None = Field(
+    queryId: EmbedId | None = Field(
         default=None,
-        description="查询主体 id：优先从 sourceType 集合取已入库向量（取不到且给了 queryText 时回退文本向量化）",
+        description=(
+            "查询主体 id（去空白 1-64，与 Milvus 主键一致）：优先从 sourceType 集合取已入库向量"
+            "（取不到且给了 queryText 时回退文本向量化）"
+        ),
     )
     queryText: str | None = Field(default=None, description="查询文本：queryId 缺失 / 未命中时用于实时向量化")
     targetType: EntityType = Field(description="召回目标类型（检索集合，不能与 sourceType 相同）：JOB / RESUME")

@@ -444,6 +444,42 @@ class JobQueryServiceTest {
     }
 
     @Test
+    void recommend_profileOnlyIntent_skipsEsIntentSearchAndFallsBackToLatestWhenNoVectorHits() {
+        ResumeClient.ResumeIntent profileOnly = new ResumeClient.ResumeIntent(null, null, List.of(),
+                "resume-1", "自我评价：热爱后端开发");
+        when(resumeClient.fetchDefaultResumeIntent(AUTH)).thenReturn(Optional.of(profileOnly));
+        when(aiVectorClient.recommendJobs("resume-1", "自我评价：热爱后端开发", null, 6)).thenReturn(List.of());
+        List<JobCard> latest = List.of(card(2L, "最新职位A"));
+        when(jobSearchService.search(any(JobSearchQuery.class)))
+                .thenReturn(Optional.of(new JobSearchService.SearchPage(1L, latest)));
+
+        RecommendResponse result = service.recommend(AUTH, 3);
+
+        assertThat(result.strategy()).isEqualTo("LATEST");
+        assertThat(result.items()).containsExactlyElementsOf(latest);
+        verify(jobSearchService, never()).recommend(any(), any(), anyInt());
+    }
+
+    @Test
+    void recommend_profileOnlyIntent_vectorHitsStillReturned() {
+        ResumeClient.ResumeIntent profileOnly = new ResumeClient.ResumeIntent(null, null, List.of(),
+                "resume-1", "自我评价：热爱后端开发");
+        when(resumeClient.fetchDefaultResumeIntent(AUTH)).thenReturn(Optional.of(profileOnly));
+        JobCard vector1 = card(501L, "向量命中A");
+        when(aiVectorClient.recommendJobs("resume-1", "自我评价：热爱后端开发", null, 4)).thenReturn(List.of(501L));
+        when(jobRepository.listPublishedByIds(List.of(501L))).thenReturn(List.of(vector1));
+        JobCard latest = card(503L, "最新补位");
+        when(jobSearchService.search(any(JobSearchQuery.class)))
+                .thenReturn(Optional.of(new JobSearchService.SearchPage(2L, List.of(vector1, latest))));
+
+        RecommendResponse result = service.recommend(AUTH, 2);
+
+        assertThat(result.strategy()).isEqualTo("VECTOR_MATCH");
+        assertThat(result.items()).extracting(JobCard::id).containsExactly(501L, 503L);
+        verify(jobSearchService, never()).recommend(any(), any(), anyInt());
+    }
+
+    @Test
     void recommend_vectorTopK_cappedAt30AndDoubledLimit() {
         when(resumeClient.fetchDefaultResumeIntent(AUTH)).thenReturn(Optional.of(vectorIntent()));
         when(aiVectorClient.recommendJobs(any(), any(), any(), anyInt())).thenReturn(List.of());

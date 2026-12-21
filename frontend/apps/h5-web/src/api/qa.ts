@@ -1,4 +1,4 @@
-import { ApiError, clearAuth, getToken, post } from '@zpy/shared';
+import { API_BASE_URL, ApiError, UNAUTHENTICATED_CODE, clearAuth, getToken, post } from '@zpy/shared';
 import type { QaChatRequest, QaChatResult } from './types';
 
 /**
@@ -16,7 +16,7 @@ export interface StreamQaChatOptions {
   signal?: AbortSignal;
 }
 
-const STREAM_URL = '/api/ai/qa/chat/stream';
+const STREAM_URL = `${API_BASE_URL}/ai/qa/chat/stream`;
 const NETWORK_ERROR_MESSAGE = '网络异常，请检查网络连接后重试';
 const INTERRUPTED_MESSAGE = '回答中断，请重试';
 
@@ -85,7 +85,7 @@ export async function streamQaChat(
     } catch {
       // 非 JSON 错误体：保留默认文案
     }
-    if (response.status === 401 || code === 20001) {
+    if (response.status === 401 || code === UNAUTHENTICATED_CODE) {
       clearAuth();
     }
     throw new ApiError(message, code, response.status);

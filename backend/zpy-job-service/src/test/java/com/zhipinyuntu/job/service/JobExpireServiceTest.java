@@ -1,7 +1,6 @@
 package com.zhipinyuntu.job.service;
 
 import com.zhipinyuntu.job.cache.JobCache;
-import com.zhipinyuntu.job.client.AiVectorClient;
 import com.zhipinyuntu.job.domain.Job;
 import com.zhipinyuntu.job.domain.JobStatus;
 import com.zhipinyuntu.job.repository.JobRepository;
@@ -41,14 +40,14 @@ class JobExpireServiceTest {
     @Mock
     private ChannelDispatchService channelDispatchService;
     @Mock
-    private AiVectorClient aiVectorClient;
+    private VectorSyncService vectorSyncService;
 
     private JobExpireService service;
 
     @BeforeEach
     void setUp() {
         service = new JobExpireService(jobRepository, jobSearchService, jobCache,
-                channelDispatchService, aiVectorClient);
+                channelDispatchService, vectorSyncService);
     }
 
     @Test
@@ -96,8 +95,8 @@ class JobExpireServiceTest {
         JobExpireService.ExpireResult result = service.expireJobs();
 
         assertThat(result.expired()).isEqualTo(2);
-        verify(aiVectorClient).removeJob(11L);
-        verify(aiVectorClient).removeJob(12L);
+        verify(vectorSyncService).removeAsync(11L);
+        verify(vectorSyncService).removeAsync(12L);
         verify(channelDispatchService).dispatchOffline(expired11);
         verify(channelDispatchService).dispatchOffline(expired12);
     }
@@ -108,7 +107,7 @@ class JobExpireServiceTest {
 
         service.expireJobs();
 
-        verify(aiVectorClient, never()).removeJob(anyLong());
+        verify(vectorSyncService, never()).removeAsync(anyLong());
         verifyNoInteractions(channelDispatchService);
     }
 
@@ -121,7 +120,7 @@ class JobExpireServiceTest {
 
         verify(jobCache).evict(11L);
         verify(jobSearchService).delete(11L);
-        verify(aiVectorClient).removeJob(11L);
+        verify(vectorSyncService).removeAsync(11L);
         verifyNoInteractions(channelDispatchService);
     }
 

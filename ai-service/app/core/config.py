@@ -32,6 +32,13 @@ class Settings(BaseSettings):
         description="运行环境：dev 开启本地前端 CORS，其他值不开启",
     )
 
+    # ---- 服务间内部接口鉴权（X-Internal-Token，AI-MTC-01/03 向量写入 / 召回）----
+    internal_token: str = Field(
+        default="zpy-internal-dev-token",
+        validation_alias="INTERNAL_TOKEN",
+        description="内部接口鉴权 Token（请求头 X-Internal-Token，须与后端服务 zpy.internal-token 一致）",
+    )
+
     # ---- DeepSeek（LLM 与全家桶工具 API 共用同一套 Key，PRD D4）----
     deepseek_api_key: str = Field(
         default="",

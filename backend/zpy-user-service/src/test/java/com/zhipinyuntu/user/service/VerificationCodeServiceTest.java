@@ -8,9 +8,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
@@ -22,6 +26,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -29,8 +34,9 @@ import static org.mockito.Mockito.when;
 
 /**
  * VerificationCodeService 单测（M8 ACC-02 / ACC-06）：
- * 6 位数字、SHA-256 存储格式、冷却 60s（20010）、10 分钟有效期语义、错误 attempts+1（≥5 失效，20009）、
- * 成功后标记 used 并作废同 target+scene 其它未用码。
+ * 6 位数字、SHA-256 存储格式、发码占位（咨询锁 → 冷却 60s 20010 → 插入哈希并 10 分钟有效）、
+ * 撤销占位删除记录、错误 attempts+1 由独立事务记录器提交（≥5 失效，20009）、
+ * 成功后原子标记 used（并发已消费返回 0 → 20009）并作废同 target+scene 其它未用码。
  */
 @ExtendWith(MockitoExtension.class)
 class VerificationCodeServiceTest {
@@ -41,12 +47,14 @@ class VerificationCodeServiceTest {
 
     @Mock
     private VerificationCodeRepository repository;
+    @Mock
+    private VerificationAttemptRecorder attemptRecorder;
 
     private VerificationCodeService service;
 
     @BeforeEach
     void setUp() {
-        service = new VerificationCodeService(repository);
+        service = new VerificationCodeService(repository, attemptRecorder);
     }
 
     private static VerificationCode record(long id, String codeHash, Instant expiresAt, boolean used, int attempts,
@@ -59,7 +67,7 @@ class VerificationCodeServiceTest {
     @Test
     void generateCode_isSixDigits() {
         for (int i = 0; i < 200; i++) {
-            assertThat(service.generateCode()).matches("\\d{6}");
+            assertThat(service.generateCode()).matches("\\d{" + VerificationCodeService.CODE_LENGTH + "}");
         }
     }
 
@@ -76,48 +84,90 @@ class VerificationCodeServiceTest {
         assertThat(VerificationCodeService.hashCode(CODE, TARGET, "REGISTER")).isNotEqualTo(actual);
     }
 
+    // ------------------------------------------------------------------ 发码占位 / 撤销
+
     @Test
-    void saveCode_insertsHashWithTenMinuteExpiry() {
+    void reserveCode_locksTargetSceneThenChecksCooldownAndInsertsHashWithTenMinuteExpiry() {
+        when(repository.findLatest(TARGET, SCENE)).thenReturn(Optional.empty());
+        when(repository.insert(eq(TARGET), eq("EMAIL"), eq(SCENE), anyString(), any(Instant.class)))
+                .thenReturn(99L);
         Instant before = Instant.now();
 
-        service.saveCode(TARGET, "EMAIL", SCENE, CODE);
+        VerificationCodeService.ReservedCode reserved = service.reserveCode(TARGET, "EMAIL", SCENE);
 
+        assertThat(reserved.id()).isEqualTo(99L);
+        assertThat(reserved.code()).matches("\\d{6}");
+
+        InOrder order = inOrder(repository);
+        order.verify(repository).acquireAdvisoryLock(TARGET + ":" + SCENE);
+        order.verify(repository).findLatest(TARGET, SCENE);
         ArgumentCaptor<String> hashCaptor = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<Instant> expiresCaptor = ArgumentCaptor.forClass(Instant.class);
-        verify(repository).insert(eq(TARGET), eq("EMAIL"), eq(SCENE), hashCaptor.capture(),
+        order.verify(repository).insert(eq(TARGET), eq("EMAIL"), eq(SCENE), hashCaptor.capture(),
                 expiresCaptor.capture());
-        assertThat(hashCaptor.getValue()).isEqualTo(VerificationCodeService.hashCode(CODE, TARGET, SCENE));
-        assertThat(hashCaptor.getValue()).doesNotContain(CODE);
+
+        assertThat(hashCaptor.getValue())
+                .isEqualTo(VerificationCodeService.hashCode(reserved.code(), TARGET, SCENE));
+        assertThat(hashCaptor.getValue()).doesNotContain(reserved.code());
         Instant exp = expiresCaptor.getValue();
         assertThat(exp).isAfterOrEqualTo(before.plusSeconds(599));
         assertThat(exp).isBeforeOrEqualTo(Instant.now().plusSeconds(601));
     }
 
-    // ------------------------------------------------------------------ 冷却
-
     @Test
-    void checkCooldown_within60s_throws20010() {
+    void reserveCode_within60sCooldown_throws20010WithoutInserting() {
         Instant now = Instant.now();
         when(repository.findLatest(TARGET, SCENE)).thenReturn(Optional.of(
-                record(1L, "hash", now.plusSeconds(600), false, 0, now.minusSeconds(30))));
+                record(1L, "hash", now.plusSeconds(600), true, 0, now.minusSeconds(30))));
 
-        assertThatThrownBy(() -> service.checkCooldown(TARGET, SCENE))
+        assertThatThrownBy(() -> service.reserveCode(TARGET, "EMAIL", SCENE))
                 .isInstanceOfSatisfying(BizException.class, ex -> {
                     assertThat(ex.getCode()).isEqualTo(20010);
                     assertThat(ex.getMessage()).isEqualTo(UserErrorCode.CODE_SEND_TOO_FREQUENT.message());
                 });
+
+        InOrder order = inOrder(repository);
+        order.verify(repository).acquireAdvisoryLock(TARGET + ":" + SCENE);
+        order.verify(repository).findLatest(TARGET, SCENE);
+        verify(repository, never()).insert(anyString(), anyString(), anyString(), anyString(), any(Instant.class));
     }
 
     @Test
-    void checkCooldown_after60sOrNoRecord_allows() {
+    void reserveCode_after60sCooldownOrRevokedRecord_allowsNewCode() {
         Instant now = Instant.now();
         when(repository.findLatest(TARGET, SCENE)).thenReturn(Optional.of(
                 record(1L, "hash", now.minusSeconds(500), true, 0, now.minusSeconds(61))));
+        when(repository.insert(eq(TARGET), eq("EMAIL"), eq(SCENE), anyString(), any(Instant.class)))
+                .thenReturn(2L);
 
-        service.checkCooldown(TARGET, SCENE);
+        VerificationCodeService.ReservedCode reserved = service.reserveCode(TARGET, "EMAIL", SCENE);
+
+        assertThat(reserved.id()).isEqualTo(2L);
+        verify(repository).insert(eq(TARGET), eq("EMAIL"), eq(SCENE), anyString(), any(Instant.class));
 
         when(repository.findLatest(TARGET, SCENE)).thenReturn(Optional.empty());
-        service.checkCooldown(TARGET, SCENE);
+        when(repository.insert(eq(TARGET), eq("EMAIL"), eq(SCENE), anyString(), any(Instant.class)))
+                .thenReturn(3L);
+        assertThat(service.reserveCode(TARGET, "EMAIL", SCENE).id()).isEqualTo(3L);
+    }
+
+    @Test
+    void revokeCode_deletesReservedRecordSoRetryIsPossible() {
+        service.revokeCode(99L);
+
+        verify(repository).deleteById(99L);
+    }
+
+    @Test
+    void reserveAndRevoke_runInIndependentTransactions() throws Exception {
+        for (String methodName : new String[]{"reserveCode", "revokeCode"}) {
+            Method method = methodName.equals("reserveCode")
+                    ? VerificationCodeService.class.getMethod(methodName, String.class, String.class, String.class)
+                    : VerificationCodeService.class.getMethod(methodName, long.class);
+            Transactional tx = method.getAnnotation(Transactional.class);
+            assertThat(tx).as("%s @Transactional", methodName).isNotNull();
+            assertThat(tx.propagation()).isEqualTo(Propagation.REQUIRES_NEW);
+        }
     }
 
     // ------------------------------------------------------------------ 校验
@@ -128,7 +178,7 @@ class VerificationCodeServiceTest {
             assertThatThrownBy(() -> service.verifyAndConsume(TARGET, SCENE, code))
                     .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20009));
         }
-        verifyNoInteractions(repository);
+        verifyNoInteractions(repository, attemptRecorder);
     }
 
     @Test
@@ -137,7 +187,8 @@ class VerificationCodeServiceTest {
 
         assertThatThrownBy(() -> service.verifyAndConsume(TARGET, SCENE, CODE))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20009));
-        verify(repository, never()).markUsed(anyLong());
+        verify(repository, never()).markUsedIfUnused(anyLong());
+        verifyNoInteractions(attemptRecorder);
     }
 
     @Test
@@ -149,12 +200,13 @@ class VerificationCodeServiceTest {
 
         assertThatThrownBy(() -> service.verifyAndConsume(TARGET, SCENE, CODE))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20009));
+        verifyNoInteractions(attemptRecorder);
         verify(repository, never()).incrementAttempts(anyLong());
-        verify(repository, never()).markUsed(anyLong());
+        verify(repository, never()).markUsedIfUnused(anyLong());
     }
 
     @Test
-    void verifyAndConsume_wrongCode_incrementsAttemptsAndThrows20009() {
+    void verifyAndConsume_wrongCode_recordsFailureThroughIndependentRecorderAndThrows20009() {
         Instant now = Instant.now();
         when(repository.findLatestUnusedUnexpired(TARGET, SCENE)).thenReturn(Optional.of(
                 record(7L, VerificationCodeService.hashCode(CODE, TARGET, SCENE), now.plusSeconds(300),
@@ -162,23 +214,43 @@ class VerificationCodeServiceTest {
 
         assertThatThrownBy(() -> service.verifyAndConsume(TARGET, SCENE, "000000"))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20009));
-        verify(repository).incrementAttempts(7L);
-        verify(repository, never()).markUsed(anyLong());
+
+        verify(attemptRecorder).recordFailure(7L);
+        verify(repository, never()).incrementAttempts(anyLong());
+        verify(repository, never()).markUsedIfUnused(anyLong());
         verify(repository, never()).markAllUsed(anyString(), anyString());
     }
 
     @Test
-    void verifyAndConsume_success_marksUsedAndInvalidatesOtherCodes() {
+    void verifyAndConsume_success_atomicallyMarksUsedAndInvalidatesOtherCodes() {
         Instant now = Instant.now();
         when(repository.findLatestUnusedUnexpired(TARGET, SCENE)).thenReturn(Optional.of(
                 record(7L, VerificationCodeService.hashCode(CODE, TARGET, SCENE), now.plusSeconds(300),
                         false, 2, now.minusSeconds(10))));
+        when(repository.markUsedIfUnused(7L)).thenReturn(1);
 
         service.verifyAndConsume(TARGET, SCENE, " " + CODE + " ");
 
-        verify(repository).markUsed(7L);
+        verify(repository).markUsedIfUnused(7L);
         verify(repository).markAllUsed(TARGET, SCENE);
         verify(repository, never()).incrementAttempts(anyLong());
+        verifyNoInteractions(attemptRecorder);
+    }
+
+    @Test
+    void verifyAndConsume_successButConcurrentlyConsumed_throws20009WithoutInvalidatingOthers() {
+        Instant now = Instant.now();
+        when(repository.findLatestUnusedUnexpired(TARGET, SCENE)).thenReturn(Optional.of(
+                record(7L, VerificationCodeService.hashCode(CODE, TARGET, SCENE), now.plusSeconds(300),
+                        false, 0, now.minusSeconds(10))));
+        when(repository.markUsedIfUnused(7L)).thenReturn(0);
+
+        assertThatThrownBy(() -> service.verifyAndConsume(TARGET, SCENE, CODE))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(20009));
+
+        verify(repository).markUsedIfUnused(7L);
+        verify(repository, never()).markAllUsed(anyString(), anyString());
+        verifyNoInteractions(attemptRecorder);
     }
 
     @Test

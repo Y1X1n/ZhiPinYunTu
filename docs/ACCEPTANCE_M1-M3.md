@@ -164,6 +164,14 @@
 - 截图（14 张，`docs/acceptance/screenshots/`）：`admin_users_warn.png`、`admin_logs_m8.png`、`admin_analytics_m8.png`、`admin_settings_channels.png`、`admin_settings_channel_dialog.png`、`hr_company.png`、`hr_settings.png`、`hr_forgot.png`、`hr_analytics_m8.png`、`h5_login_m8.png`、`h5_me_m8.png`、`h5_assistant_stream.png`、`h5_job_share_sheet.png`、`h5_job_share.png`。
 - 运行说明：本地以 `m8_channel_sink.py` 模拟 SMTP / SMS / 渠道接收端（消息落 `%TEMP%/zpy_m8_sink.jsonl`），生产配置真实环境变量即可；`ai-service/models/bge-small-zh-v1.5` 由 `ai-service/scripts/download_embedding_model.py` 下载（不入库）。
 
+## 3.8 代码审查与修复（OCR 审查 6fa0caf，2026-12-22 追加）
+
+- 使用 `ocr review --commit 6fa0caf`（4 分片并行，172 个生产文件；测试/文档自动跳过）审查 M8 提交；原始 58 条评论（critical 1 / high 2 / medium 24 / low 31）逐条对照源码核实、去重后确认 **3 High + 21 Medium** 问题，用户要求「全部修掉」后全部修复（详细说明见 `docs/M8_CONTRACTS.md` §15）。
+- **High**：① 共享 `getUser()/normalizeAuthUser()` 丢 `email` + H5 资料未加载时改昵称误清空邮箱；② `/api/ai/matching/embed|embed/remove|recommend` 仅靠网关任意 JWT 可调 → 改为 `X-Internal-Token` 内部鉴权（job/resume 客户端携带）；③ 验证码错误尝试计数被调用方事务回滚导致「错 5 次失效」无效 → 独立 `REQUIRES_NEW` 事务提交。
+- **Medium**：验证码原子消费/发码咨询锁占位防冷却竞态、密码 UTF-8 ≤72 字节、换头像/注销删除旧 S3 头像并收紧公开读取、警告通知 afterCommit、偏好查询 fail-open、通知分发异步线程池+日志脱敏、audit-logs CSV 公式注入中和、渠道 Webhook `WebhookUrlGuard`（私网/重定向拒绝，`CHANNEL_ALLOW_PRIVATE_HOSTS` 本地放行）、事件分页 SQL 合并、推荐去 `@Transactional`、过期向量异步删除、ResumeClient profile-only 简历、简历向量字段清洗、`AiQuotaGate` 丢失唤醒/优先级反转、Milvus 客户端锁/upsert load、`queryId` 限长、HR 企业主页 H5 地址可配置、H5 流式地址常量。
+- **复验**：后端全量 `mvn install` 单测 **1606** 全绿（较 M8 首验 +73）；**M8 E2E 157/157**（较 §3.7 新增 K0a/K0b/K0c 向量接口 403 越权断言、B17/B18 验证码错 5 次失效断言，K 场景改直连 AI + 内部 Token、并用唯一语义 token 稳定向量排名）；回归 M1+M2 35/35、M3 19/19、M4 18/18、M5 26/26、M6 18/18、M7 78/78（累计 E2E **351** 项）；**M8 UI 28/28**（前端修复后复跑，截图无视觉变化）。
+- 集成期注意：本地模拟渠道接收端（127.0.0.1:18081）需 `CHANNEL_ALLOW_PRIVATE_HOSTS=true`（重启脚本已配置）；M8 E2E 的 K 场景需 `X-Internal-Token: zpy-internal-dev-token` 直连 8200。
+
 ## 4. 明确未完成 / 延期项（如实记录，M8 后更新）
 
 | 项 | 状态 | 原因/说明 |

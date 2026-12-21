@@ -56,10 +56,14 @@ class ChannelServiceTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
     private ChannelService service;
+    private ChannelService strictService;
 
     @BeforeEach
     void setUp() {
-        service = new ChannelService(channelRepository, channelDispatchService, objectMapper);
+        service = new ChannelService(channelRepository, channelDispatchService, objectMapper,
+                new WebhookUrlGuard(true));
+        strictService = new ChannelService(channelRepository, channelDispatchService, objectMapper,
+                new WebhookUrlGuard(false));
     }
 
     private static Channel channel(long id, boolean enabled) {
@@ -166,6 +170,47 @@ class ChannelServiceTest {
         verifyNoInteractions(channelRepository);
     }
 
+    @Test
+    void createChannel_privateOrReservedWebhookHost_throws10002WithoutInsert() {
+        for (String url : List.of("http://127.0.0.1:8080/hook", "http://localhost/hook",
+                "http://10.0.0.5/hook", "http://192.168.1.10/hook", "http://169.254.169.254/hook",
+                "http://[::1]/hook", "http://[fc00::1]/hook")) {
+            assertThatThrownBy(() -> strictService.createChannel(
+                    new ChannelUpsertRequest("渠道", url, "secret-123", null)))
+                    .as("url %s", url)
+                    .isInstanceOfSatisfying(BizException.class, ex -> {
+                        assertThat(ex.getCode()).isEqualTo(10002);
+                        assertThat(ex.getMessage()).isEqualTo("Webhook 地址不允许指向内网或保留地址");
+                    });
+        }
+        verifyNoInteractions(channelRepository);
+    }
+
+    @Test
+    void createChannel_unresolvableWebhookHost_throws10002WithoutInsert() {
+        assertThatThrownBy(() -> strictService.createChannel(
+                new ChannelUpsertRequest("渠道", "https://zpy-nonexistent-webhook-host.invalid/hook",
+                        "secret-123", null)))
+                .isInstanceOfSatisfying(BizException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(10002);
+                    assertThat(ex.getMessage()).isEqualTo("Webhook 域名无法解析");
+                });
+        verifyNoInteractions(channelRepository);
+    }
+
+    @Test
+    void createChannel_publicWebhookHost_allowedEvenWithStrictGuard() {
+        Channel saved = new Channel(9L, "公网渠道", "https://93.184.216.34/hook", "secret-123", true, null, null);
+        when(channelRepository.insert("公网渠道", "https://93.184.216.34/hook", "secret-123", true))
+                .thenReturn(Optional.of(saved));
+
+        ChannelView view = strictService.createChannel(
+                new ChannelUpsertRequest("公网渠道", "https://93.184.216.34/hook", "secret-123", null));
+
+        assertThat(view.id()).isEqualTo(9L);
+        assertThat(view.webhookUrl()).isEqualTo("https://93.184.216.34/hook");
+    }
+
     // ------------------------------------------------------------------ update
 
     @Test
@@ -232,6 +277,23 @@ class ChannelServiceTest {
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
         assertThatThrownBy(() -> service.updateChannel(1L, new ChannelUpsertRequest(" ", null, null, null)))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
+        verify(channelRepository, never()).update(anyLong(), any(), any(), any(), anyBoolean());
+    }
+
+    @Test
+    void updateChannel_privateWebhookHost_throws10002WithoutUpdate() {
+        Channel existing = channel(1L, true);
+        when(channelRepository.findById(1L)).thenReturn(Optional.of(existing));
+
+        for (String url : List.of("http://127.0.0.1/hook", "http://10.1.2.3/hook", "http://[::1]/hook")) {
+            assertThatThrownBy(() -> strictService.updateChannel(1L,
+                    new ChannelUpsertRequest(null, url, null, null)))
+                    .as("url %s", url)
+                    .isInstanceOfSatisfying(BizException.class, ex -> {
+                        assertThat(ex.getCode()).isEqualTo(10002);
+                        assertThat(ex.getMessage()).isEqualTo("Webhook 地址不允许指向内网或保留地址");
+                    });
+        }
         verify(channelRepository, never()).update(anyLong(), any(), any(), any(), anyBoolean());
     }
 
@@ -315,12 +377,11 @@ class ChannelServiceTest {
         assertThat(result.page()).isEqualTo(1);
         assertThat(result.pageSize()).isEqualTo(100);
         assertThat(result.items()).isEmpty();
-        verify(channelRepository, never()).listDeliveryEvents(anyLong(), anyInt());
-        verify(channelRepository, never()).listCallbackEvents(anyLong(), anyInt());
+        verify(channelRepository, never()).listEventsPage(anyLong(), anyInt(), anyLong());
     }
 
     @Test
-    void listEvents_mergesDeliveriesAndCallbacksByCreatedAtDescThenIdDesc() {
+    void listEvents_usesDatabaseMergedPageWithLimitAndOffset() {
         OffsetDateTime base = OffsetDateTime.of(2026, 12, 21, 10, 0, 0, 0, OffsetDateTime.now().getOffset());
         ChannelEvent delivery3 = new ChannelEvent("DELIVERY", 3L, "PUBLISH", 100L, "SUCCESS", 200, null,
                 base.plusMinutes(3));
@@ -333,8 +394,8 @@ class ChannelServiceTest {
         when(channelRepository.findById(1L)).thenReturn(Optional.of(channel(1L, true)));
         when(channelRepository.countDeliveries(1L)).thenReturn(2L);
         when(channelRepository.countCallbacks(1L)).thenReturn(2L);
-        when(channelRepository.listDeliveryEvents(eq(1L), anyInt())).thenReturn(List.of(delivery3, delivery1));
-        when(channelRepository.listCallbackEvents(eq(1L), anyInt())).thenReturn(List.of(callback4, callback2));
+        when(channelRepository.listEventsPage(1L, 2, 0L)).thenReturn(List.of(callback4, delivery3));
+        when(channelRepository.listEventsPage(1L, 2, 2L)).thenReturn(List.of(callback2, delivery1));
 
         PageResult<ChannelEvent> page1 = service.listEvents(1L, 1, 2);
         PageResult<ChannelEvent> page2 = service.listEvents(1L, 2, 2);
@@ -342,33 +403,48 @@ class ChannelServiceTest {
         assertThat(page1.total()).isEqualTo(4);
         assertThat(page1.page()).isEqualTo(1);
         assertThat(page1.pageSize()).isEqualTo(2);
-        assertThat(page1.items()).extracting(ChannelEvent::kind, ChannelEvent::id)
-                .containsExactly(org.assertj.core.groups.Tuple.tuple("CALLBACK", 4L),
-                        org.assertj.core.groups.Tuple.tuple("DELIVERY", 3L));
-        assertThat(page2.items()).extracting(ChannelEvent::kind, ChannelEvent::id)
-                .containsExactly(org.assertj.core.groups.Tuple.tuple("CALLBACK", 2L),
-                        org.assertj.core.groups.Tuple.tuple("DELIVERY", 1L));
-        // 第 1 页请求 2 条、第 2 页请求 4 条
-        verify(channelRepository).listDeliveryEvents(1L, 2);
-        verify(channelRepository).listDeliveryEvents(1L, 4);
+        assertThat(page1.items()).containsExactly(callback4, delivery3);
+        assertThat(page2.total()).isEqualTo(4);
+        assertThat(page2.page()).isEqualTo(2);
+        assertThat(page2.items()).containsExactly(callback2, delivery1);
+        verify(channelRepository).listEventsPage(1L, 2, 0L);
+        verify(channelRepository).listEventsPage(1L, 2, 2L);
     }
 
     @Test
-    void listEvents_sameTimestamp_idDescWins() {
+    void listEvents_sameTimestamp_idDescWinsFromDatabaseOrdering() {
         OffsetDateTime base = OffsetDateTime.of(2026, 12, 21, 10, 0, 0, 0, OffsetDateTime.now().getOffset());
         ChannelEvent delivery10 = new ChannelEvent("DELIVERY", 10L, "PUBLISH", 100L, "SUCCESS", 200, null, base);
         ChannelEvent callback9 = new ChannelEvent("CALLBACK", 9L, "VIEW", 100L, null, null, null, base);
         when(channelRepository.findById(1L)).thenReturn(Optional.of(channel(1L, true)));
         when(channelRepository.countDeliveries(1L)).thenReturn(1L);
         when(channelRepository.countCallbacks(1L)).thenReturn(1L);
-        when(channelRepository.listDeliveryEvents(eq(1L), anyInt())).thenReturn(List.of(delivery10));
-        when(channelRepository.listCallbackEvents(eq(1L), anyInt())).thenReturn(List.of(callback9));
+        when(channelRepository.listEventsPage(1L, 10, 0L)).thenReturn(List.of(delivery10, callback9));
 
         PageResult<ChannelEvent> result = service.listEvents(1L, 1, 10);
 
         assertThat(result.items()).extracting(ChannelEvent::kind, ChannelEvent::id)
                 .containsExactly(org.assertj.core.groups.Tuple.tuple("DELIVERY", 10L),
                         org.assertj.core.groups.Tuple.tuple("CALLBACK", 9L));
+    }
+
+    @Test
+    void listEvents_deepPageBeyondTotal_returnsEmptyPageWithoutTableScan() {
+        when(channelRepository.findById(1L)).thenReturn(Optional.of(channel(1L, true)));
+        when(channelRepository.countDeliveries(1L)).thenReturn(3L);
+        when(channelRepository.countCallbacks(1L)).thenReturn(2L);
+
+        PageResult<ChannelEvent> beyond = service.listEvents(1L, 50, 10);
+        PageResult<ChannelEvent> exactBoundary = service.listEvents(1L, 2, 5);
+
+        assertThat(beyond.total()).isEqualTo(5);
+        assertThat(beyond.page()).isEqualTo(50);
+        assertThat(beyond.pageSize()).isEqualTo(10);
+        assertThat(beyond.items()).isEmpty();
+        assertThat(exactBoundary.total()).isEqualTo(5);
+        assertThat(exactBoundary.page()).isEqualTo(2);
+        assertThat(exactBoundary.items()).isEmpty();
+        verify(channelRepository, never()).listEventsPage(anyLong(), anyInt(), anyLong());
     }
 
     // ------------------------------------------------------------------ callback

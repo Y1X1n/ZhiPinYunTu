@@ -1,5 +1,6 @@
 package com.zhipinyuntu.resume.client;
 
+import com.zhipinyuntu.common.auth.AuthInterceptor;
 import com.zhipinyuntu.common.error.BizException;
 import com.zhipinyuntu.resume.domain.Education;
 import com.zhipinyuntu.resume.domain.Experience;
@@ -35,8 +36,9 @@ import java.util.Map;
  * 日志只记录状态与异常摘要，不记录简历正文。</p>
  *
  * <p>向量相关（{@link #embedResume} / {@link #removeResume} / {@link #recommendResumes}）：使用短超时 RestClient
- * （连接 1s / 读取 8s）；任何失败（连接 / 超时 / 非 2xx / 返回结构不合法）一律吞掉并记日志，返回 void / 空列表，
- * 不阻塞主流程。</p>
+ * （连接 1s / 读取 8s），并携带请求头 {@code X-Internal-Token}（AI 服务校验 {@code INTERNAL_TOKEN}，
+ * 缺失 / 不符 403）；任何失败（连接 / 超时 / 非 2xx / 返回结构不合法）一律吞掉并记日志，返回 void / 空列表，
+ * 不阻塞主流程。日志不打印内部 Token。</p>
  *
  * @author zhipinyuntu
  */
@@ -56,6 +58,8 @@ public class AiClient {
 
     /** 简历向量文本最大长度（M8 契约 §6：截断 1500）。 */
     static final int MAX_EMBED_TEXT_LENGTH = 1_500;
+    /** 向量标量字段（city / category）最大长度（AI 服务 ShortField 校验 ≤100）。 */
+    static final int MAX_SCALAR_FIELD_LENGTH = 100;
 
     private static final ParameterizedTypeReference<Map<String, Object>> MAP_TYPE =
             new ParameterizedTypeReference<>() {
@@ -63,8 +67,10 @@ public class AiClient {
 
     private final RestClient restClient;
     private final RestClient vectorRestClient;
+    private final String internalToken;
 
-    public AiClient(@Value("${zpy.ai-service-url:http://127.0.0.1:8200}") String baseUrl) {
+    public AiClient(@Value("${zpy.ai-service-url:http://127.0.0.1:8200}") String baseUrl,
+                    @Value("${zpy.internal-token:zpy-internal-dev-token}") String internalToken) {
         this.restClient = RestClient.builder()
                 .baseUrl(baseUrl)
                 .requestFactory(requestFactory(CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS))
@@ -73,6 +79,7 @@ public class AiClient {
                 .baseUrl(baseUrl)
                 .requestFactory(requestFactory(VECTOR_CONNECT_TIMEOUT_MS, VECTOR_READ_TIMEOUT_MS))
                 .build();
+        this.internalToken = internalToken == null ? "" : internalToken;
     }
 
     private static SimpleClientHttpRequestFactory requestFactory(int connectTimeoutMs, int readTimeoutMs) {
@@ -164,7 +171,10 @@ public class AiClient {
      *
      * <p>text = skills + expectedCategory + expectedCity + selfEvaluation +
      * experiences(title/company/description) + projects(name/description) +
-     * educations(school/major/degree)，截断 1500 字符。任何失败吞掉并记日志，不阻塞主流程。</p>
+     * educations(school/major/degree)，截断 1500 字符；去空白后为空则跳过不调用。
+     * city / category 先经 {@link #sanitizeScalarField(String)} 清洗（移除引号 / 反斜杠 / 控制字符、
+     * 截断 ≤100，清洗后为空则不发该字段），避免 AI schema 422 导致该简历永远不入向量。
+     * 任何失败吞掉并记日志，不阻塞主流程。</p>
      *
      * @param doc 简历文档（id 为空时跳过）
      */
@@ -174,22 +184,30 @@ public class AiClient {
         }
         String id = doc.getId();
         try {
+            String text = buildResumeText(doc);
+            if (text == null || text.isBlank()) {
+                log.debug("简历向量文本为空，跳过写入 id={}", id);
+                return;
+            }
             Intent intent = doc.getIntent();
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("id", id);
             item.put("type", "RESUME");
-            item.put("text", buildResumeText(doc));
+            item.put("text", text);
             if (intent != null) {
-                if (intent.getExpectedCity() != null) {
-                    item.put("city", intent.getExpectedCity());
+                String city = sanitizeScalarField(intent.getExpectedCity());
+                if (city != null) {
+                    item.put("city", city);
                 }
-                if (intent.getExpectedCategory() != null) {
-                    item.put("category", intent.getExpectedCategory());
+                String category = sanitizeScalarField(intent.getExpectedCategory());
+                if (category != null) {
+                    item.put("category", category);
                 }
             }
             item.put("visibility", ResumeVisibility.normalize(doc.getVisibility()));
             vectorRestClient.post()
                     .uri("/api/ai/matching/embed")
+                    .header(AuthInterceptor.INTERNAL_TOKEN_HEADER, internalToken)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of("items", List.of(item)))
                     .retrieve()
@@ -197,6 +215,45 @@ public class AiClient {
         } catch (Exception ex) {
             log.warn("简历向量写入失败（忽略）id={}: {}", id, ex.toString());
         }
+    }
+
+    /**
+     * 清洗向量标量字段（city / category）：双引号、反斜杠与控制字符（含换行 / 制表）替换为空格，
+     * 合并连续空白并去首尾，截断至 ≤{@value #MAX_SCALAR_FIELD_LENGTH} 字符；
+     * 清洗后为空返回 {@code null}（调用方不发送该字段）。
+     */
+    static String sanitizeScalarField(String value) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        boolean pendingSpace = false;
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            boolean illegal = ch == '"' || ch == '\\' || Character.isISOControl(ch);
+            char out = illegal ? ' ' : ch;
+            if (out == ' ' || Character.isWhitespace(out)) {
+                pendingSpace = sb.length() > 0;
+                continue;
+            }
+            if (pendingSpace) {
+                sb.append(' ');
+                pendingSpace = false;
+            }
+            sb.append(out);
+        }
+        if (sb.length() == 0) {
+            return null;
+        }
+        String cleaned = sb.toString();
+        if (cleaned.length() > MAX_SCALAR_FIELD_LENGTH) {
+            cleaned = cleaned.substring(0, MAX_SCALAR_FIELD_LENGTH);
+            if (Character.isHighSurrogate(cleaned.charAt(cleaned.length() - 1))) {
+                cleaned = cleaned.substring(0, cleaned.length() - 1);
+            }
+            cleaned = cleaned.trim();
+        }
+        return cleaned.isEmpty() ? null : cleaned;
     }
 
     /**
@@ -212,6 +269,7 @@ public class AiClient {
         try {
             vectorRestClient.post()
                     .uri("/api/ai/matching/embed/remove")
+                    .header(AuthInterceptor.INTERNAL_TOKEN_HEADER, internalToken)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of("type", "RESUME", "ids", List.of(id)))
                     .retrieve()
@@ -244,6 +302,7 @@ public class AiClient {
             payload.put("topK", topK);
             Map<String, Object> body = vectorRestClient.post()
                     .uri("/api/ai/matching/recommend")
+                    .header(AuthInterceptor.INTERNAL_TOKEN_HEADER, internalToken)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(payload)
                     .retrieve()

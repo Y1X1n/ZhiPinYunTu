@@ -187,6 +187,20 @@ class AuthServiceTest {
     }
 
     @Test
+    void register_passwordOver72Utf8BytesOrInvalidLength_throws10002BeforeCodeAndHash() {
+        for (String password : new String[]{"short", "p".repeat(65), "密".repeat(25)}) {
+            assertThatThrownBy(() -> authServiceRequireCode.register(
+                    new RegisterRequest("13900000001", password, "SEEKER", null, "123456")))
+                    .as("password %s", password)
+                    .isInstanceOfSatisfying(BizException.class, ex -> {
+                        assertThat(ex.getCode()).isEqualTo(10002);
+                        assertThat(ex.getMessage()).isEqualTo("密码长度需为 8-64 位");
+                    });
+        }
+        verifyNoInteractions(userRepository, verificationCodeService, passwordHasher);
+    }
+
+    @Test
     void register_requireCodeOff_registersWithoutVerificationCode() {
         when(userRepository.existsByPhone("13900000001")).thenReturn(false);
         when(passwordHasher.hash("Passw0rd!")).thenReturn("$2a$10$newhash");

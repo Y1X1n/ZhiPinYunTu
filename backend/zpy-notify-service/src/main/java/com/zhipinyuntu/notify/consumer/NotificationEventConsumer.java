@@ -18,10 +18,11 @@ import org.springframework.stereotype.Component;
  * {@code {eventId, eventType, occurredAt, traceId, payload:{userId,type,title,content}}}：</p>
  * <ol>
  *   <li>先按 {@link NotificationCategory#classify(String)} 归类并查询用户偏好：{@code enabled=false}
- *       → 跳过（不写站内信、不发邮件/短信，记 info 日志）并直接返回；</li>
+ *       → 跳过（不写站内信、不发邮件/短信，记 info 日志）并直接返回；偏好查询异常时 fail-close：
+ *       记 warn 日志并按「默认启用」继续写站内信（不因偏好表抖动丢通知）；</li>
  *   <li>启用 → 插入 {@code notifications}（{@code event_id=eventId}，重复 eventId 忽略；{@code channel=IN_APP}）；</li>
- *   <li>站内信首次写入成功 → best-effort 调用 {@link NotificationChannelDispatcher} 分发邮件/短信
- *       （异常全部捕获记日志，不影响消费）。</li>
+ *   <li>站内信首次写入成功 → best-effort 调用 {@link NotificationChannelDispatcher#dispatchAsync}
+ *       异步分发邮件/短信（不阻塞消费线程；异常全部捕获记日志，不影响消费）。</li>
  * </ol>
  *
  * <p>消费异常只记日志不抛出（避免 Kafka 容器无限重试 / 阻塞后续消息）。</p>
@@ -84,7 +85,16 @@ public class NotificationEventConsumer {
             return;
         }
         NotificationCategory category = NotificationCategory.classify(type);
-        if (!preferenceService.isEnabled(userId, category)) {
+        boolean enabled;
+        try {
+            enabled = preferenceService.isEnabled(userId, category);
+        } catch (Exception ex) {
+            // 偏好表抖动时 fail-close：按默认启用继续写站内信，避免丢失通知
+            log.warn("查询通知偏好失败，按默认启用继续处理: eventId={} userId={} category={} error={}",
+                    eventId, userId, category, ex.getClass().getSimpleName());
+            enabled = true;
+        }
+        if (!enabled) {
             log.info("用户已关闭该分类通知，跳过: eventId={} userId={} type={} category={}",
                     eventId, userId, type, category);
             return;
@@ -96,10 +106,10 @@ public class NotificationEventConsumer {
         }
         log.info("已写入站内信: eventId={} userId={} type={} category={}", eventId, userId, type, category);
         try {
-            channelDispatcher.dispatch(userId, type, title, content);
+            channelDispatcher.dispatchAsync(userId, type, title, content);
         } catch (Exception ex) {
             log.warn("通知通道分发异常（已忽略）: eventId={} userId={} type={} error={}",
-                    eventId, userId, type, ex.toString());
+                    eventId, userId, type, ex.getClass().getSimpleName());
         }
     }
 
