@@ -1,5 +1,6 @@
 package com.zhipinyuntu.analytics.controller;
 
+import com.zhipinyuntu.common.auth.AdminPermissions;
 import com.zhipinyuntu.common.auth.AuthUser;
 import com.zhipinyuntu.common.auth.UserContext;
 import com.zhipinyuntu.common.error.BizException;
@@ -31,6 +32,22 @@ final class Roles {
      */
     static AuthUser requireAdmin() {
         return requireRole(ROLE_ADMIN);
+    }
+
+    /**
+     * 要求当前登录用户为 ADMIN 且拥有指定权限点（M7_CONTRACTS §0.3），返回当前用户；
+     * 非 ADMIN 或缺少权限点抛出 20003（缺权限点消息为「无权限访问该功能」）。
+     */
+    static AuthUser requireAdmin(String permission) {
+        return AdminPermissions.requireUser(permission);
+    }
+
+    /**
+     * 要求当前登录用户为 ADMIN 且拥有任一指定权限点（M7_CONTRACTS §0.3），返回当前用户；
+     * 非 ADMIN 或均无权限抛出 20003（缺权限点消息为「无权限访问该功能」）。
+     */
+    static AuthUser requireAnyAdmin(String... permissions) {
+        return AdminPermissions.requireAnyUser(permissions);
     }
 
     private static AuthUser requireRole(String role) {

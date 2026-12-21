@@ -43,3 +43,4 @@ export * from './chat';
 export * from './qa';
 export * from './fair';
 export * from './report';
+export * from './announcement';

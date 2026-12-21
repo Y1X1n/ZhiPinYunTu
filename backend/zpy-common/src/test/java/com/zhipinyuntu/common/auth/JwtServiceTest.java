@@ -102,4 +102,39 @@ class JwtServiceTest {
         assertThatThrownBy(() -> new JwtService("too-short", 1)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new JwtService(SECRET, 0)).isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void createToken_withPermissions_roundTripsPermsClaim() {
+        IssuedToken issued = jwtService.createToken(1L, "ADMIN",
+                java.util.List.of("dashboard:view", "review:content"));
+        AuthUser user = jwtService.parse(issued.token());
+
+        assertThat(user.uid()).isEqualTo(1L);
+        assertThat(user.role()).isEqualTo("ADMIN");
+        assertThat(user.permissions()).containsExactly("dashboard:view", "review:content");
+        assertThat(user.hasPermission("review:content")).isTrue();
+        assertThat(user.hasPermission("system:manage")).isFalse();
+    }
+
+    @Test
+    void createToken_withoutPermissions_leavesPermissionsNullAndUnrestricted() {
+        AuthUser user = jwtService.parse(jwtService.createToken(2L, "ADMIN").token());
+
+        assertThat(user.permissions()).isNull();
+        assertThat(user.hasPermission("system:manage")).isTrue();
+    }
+
+    @Test
+    void createToken_withWildcardPermission_allowsEveryPermission() {
+        AuthUser user = jwtService.parse(jwtService.createToken(1L, "ADMIN", java.util.List.of("*")).token());
+
+        assertThat(user.hasPermission("admin:manage")).isTrue();
+        assertThat(user.hasPermission("anything:else")).isTrue();
+    }
+
+    @Test
+    void createToken_withoutPermissions_equalsLegacyTwoArgAuthUser() {
+        AuthUser user = jwtService.parse(jwtService.createToken(99L, "HR").token());
+        assertThat(user).isEqualTo(new AuthUser(99L, "HR"));
+    }
 }

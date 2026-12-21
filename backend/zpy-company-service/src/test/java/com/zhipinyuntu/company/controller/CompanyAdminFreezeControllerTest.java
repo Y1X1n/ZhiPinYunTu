@@ -115,4 +115,34 @@ class CompanyAdminFreezeControllerTest {
         assertThat(result.data()).isSameAs(expected);
         verify(companyFreezeService).unfreeze(7L);
     }
+
+    @Test
+    void freezeAndUnfreeze_adminWithoutAuditCompanyPermission_throws20003WithMessage() {
+        UserContext.set(new AuthUser(1L, "ADMIN", List.of("fair:manage", "log:view")));
+
+        assertThatThrownBy(() -> controller.freeze(7L, new FreezeRequest("验收测试")))
+                .isInstanceOfSatisfying(BizException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(20003);
+                    assertThat(ex.getMessage()).isEqualTo("无权限访问该功能");
+                });
+        assertThatThrownBy(() -> controller.unfreeze(7L))
+                .isInstanceOfSatisfying(BizException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(20003);
+                    assertThat(ex.getMessage()).isEqualTo("无权限访问该功能");
+                });
+        verifyNoInteractions(companyFreezeService);
+    }
+
+    @Test
+    void freeze_adminWithAuditCompanyPermission_delegatesReason() {
+        UserContext.set(new AuthUser(1L, "ADMIN", List.of("audit:company")));
+        CompanyResponse expected = response(true);
+        when(companyFreezeService.freeze(7L, "验收测试")).thenReturn(expected);
+
+        Result<CompanyResponse> result = controller.freeze(7L, new FreezeRequest("验收测试"));
+
+        assertThat(result.code()).isZero();
+        assertThat(result.data()).isSameAs(expected);
+        verify(companyFreezeService).freeze(7L, "验收测试");
+    }
 }

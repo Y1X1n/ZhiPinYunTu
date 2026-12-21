@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import type { FormInstance, FormRules } from 'element-plus';
@@ -16,10 +16,12 @@ import type {
   JobProfile,
   JobStatus,
   JobUpdatePayload,
+  PublicDicts,
   WorkType,
 } from '../api';
 import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { JOB_STATUS_LABEL, JOB_STATUS_TAG, WORK_TYPE_OPTIONS } from '../constants/labels';
+import { createEmptyDicts, loadDictOptions } from '../utils/dicts';
 import { formatWeight, getErrorMessage, toDateInputValue, trimOrNull } from '../utils/format';
 
 /**
@@ -80,6 +82,8 @@ const rejectReason = ref<string | null>(null);
 const description = ref('');
 const profile = ref<JobProfile | null>(null);
 const formRef = ref<FormInstance>();
+/** 公共数据字典选项（加载失败时为空，el-select allow-create 仍可自由输入） */
+const dicts = reactive<PublicDicts>(createEmptyDicts());
 
 const form = reactive<JobFormState>({
   title: '',
@@ -411,6 +415,13 @@ function onReload(): void {
     void loadJob(id);
   }
 }
+
+onMounted(() => {
+  // 字典加载失败静默降级（空选项），不阻塞表单
+  void loadDictOptions().then((options) => {
+    Object.assign(dicts, options);
+  });
+});
 </script>
 
 <template>
@@ -470,16 +481,39 @@ function onReload(): void {
             </el-col>
             <el-col :span="12">
               <el-form-item label="职位类别" prop="category">
-                <el-input
+                <el-select
                   v-model="form.category"
                   placeholder="如：技术 / 产品 / 设计"
-                  maxlength="50"
-                />
+                  filterable
+                  allow-create
+                  default-first-option
+                  clearable
+                  value-on-clear=""
+                  class="full-width"
+                >
+                  <el-option
+                    v-for="item in dicts.job_category"
+                    :key="item"
+                    :label="item"
+                    :value="item"
+                  />
+                </el-select>
               </el-form-item>
             </el-col>
             <el-col :span="8">
               <el-form-item label="工作城市" prop="city">
-                <el-input v-model="form.city" placeholder="如：上海" maxlength="50" />
+                <el-select
+                  v-model="form.city"
+                  placeholder="如：上海"
+                  filterable
+                  allow-create
+                  default-first-option
+                  clearable
+                  value-on-clear=""
+                  class="full-width"
+                >
+                  <el-option v-for="item in dicts.city" :key="item" :label="item" :value="item" />
+                </el-select>
               </el-form-item>
             </el-col>
             <el-col :span="8">
@@ -553,20 +587,44 @@ function onReload(): void {
             </el-col>
             <el-col :span="12">
               <el-form-item label="经验要求" prop="experience">
-                <el-input
+                <el-select
                   v-model="form.experience"
                   placeholder="如：3-5年 / 不限"
-                  maxlength="50"
-                />
+                  filterable
+                  allow-create
+                  default-first-option
+                  clearable
+                  value-on-clear=""
+                  class="full-width"
+                >
+                  <el-option
+                    v-for="item in dicts.experience"
+                    :key="item"
+                    :label="item"
+                    :value="item"
+                  />
+                </el-select>
               </el-form-item>
             </el-col>
             <el-col :span="12">
               <el-form-item label="学历要求" prop="education">
-                <el-input
+                <el-select
                   v-model="form.education"
                   placeholder="如：本科 / 不限"
-                  maxlength="50"
-                />
+                  filterable
+                  allow-create
+                  default-first-option
+                  clearable
+                  value-on-clear=""
+                  class="full-width"
+                >
+                  <el-option
+                    v-for="item in dicts.education"
+                    :key="item"
+                    :label="item"
+                    :value="item"
+                  />
+                </el-select>
               </el-form-item>
             </el-col>
             <el-col :span="12">

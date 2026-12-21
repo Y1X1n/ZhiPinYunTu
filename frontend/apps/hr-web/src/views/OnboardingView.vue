@@ -9,9 +9,16 @@ import {
   submitCompanyCert,
   uploadQualFile,
 } from '../api';
-import type { CertStatus, Company, CompanyUpsertPayload, QualFile } from '../api';
+import type {
+  CertStatus,
+  Company,
+  CompanyUpsertPayload,
+  PublicDicts,
+  QualFile,
+} from '../api';
 import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { CERT_STATUS_LABEL, CERT_STATUS_TAG, COMPANY_SCALE_OPTIONS } from '../constants/labels';
+import { createEmptyDicts, loadDictOptions } from '../utils/dicts';
 import { formatDateTime, getErrorMessage, trimOrNull } from '../utils/format';
 
 /**
@@ -48,6 +55,8 @@ const uploading = ref(false);
 const company = ref<Company | null>(null);
 const qualFiles = ref<QualFile[]>([]);
 const formRef = ref<FormInstance>();
+/** 公共数据字典选项（加载失败时为空，el-select allow-create 仍可自由输入） */
+const dicts = reactive<PublicDicts>(createEmptyDicts());
 
 const form = reactive<CompanyFormState>({
   name: '',
@@ -222,6 +231,10 @@ function goJobs(): void {
 
 onMounted(() => {
   void loadCompany();
+  // 字典加载失败静默降级（空选项），不阻塞表单
+  void loadDictOptions().then((options) => {
+    Object.assign(dicts, options);
+  });
 });
 </script>
 
@@ -330,11 +343,23 @@ onMounted(() => {
             </el-col>
             <el-col :span="12">
               <el-form-item label="行业" prop="industry">
-                <el-input
+                <el-select
                   v-model="form.industry"
                   placeholder="如：互联网 / 金融 / 制造业"
-                  maxlength="100"
-                />
+                  filterable
+                  allow-create
+                  default-first-option
+                  clearable
+                  value-on-clear=""
+                  class="full-width"
+                >
+                  <el-option
+                    v-for="item in dicts.industry"
+                    :key="item"
+                    :label="item"
+                    :value="item"
+                  />
+                </el-select>
               </el-form-item>
             </el-col>
             <el-col :span="12">
@@ -356,7 +381,18 @@ onMounted(() => {
             </el-col>
             <el-col :span="12">
               <el-form-item label="城市" prop="city">
-                <el-input v-model="form.city" placeholder="如：上海" maxlength="50" />
+                <el-select
+                  v-model="form.city"
+                  placeholder="如：上海"
+                  filterable
+                  allow-create
+                  default-first-option
+                  clearable
+                  value-on-clear=""
+                  class="full-width"
+                >
+                  <el-option v-for="item in dicts.city" :key="item" :label="item" :value="item" />
+                </el-select>
               </el-form-item>
             </el-col>
             <el-col :span="12">

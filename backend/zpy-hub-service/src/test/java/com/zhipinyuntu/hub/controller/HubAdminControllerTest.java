@@ -74,4 +74,29 @@ class HubAdminControllerTest {
         assertThat(result.code()).isZero();
         assertThat(result.data()).isSameAs(expected);
     }
+
+    @Test
+    void listTasks_adminWithoutLogViewPermission_throws20003WithMessage() {
+        UserContext.set(new AuthUser(1L, "ADMIN", List.of("audit:company")));
+
+        assertThatThrownBy(() -> controller.listTasks(null, null, null, 1, 10))
+                .isInstanceOfSatisfying(BizException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(20003);
+                    assertThat(ex.getMessage()).isEqualTo("无权限访问该功能");
+                });
+
+        verifyNoInteractions(hubTaskAdminService);
+    }
+
+    @Test
+    void listTasks_adminWithLogViewPermission_delegatesToService() {
+        UserContext.set(new AuthUser(1L, "ADMIN", List.of("log:view")));
+        PageResult<HubTaskItem> expected = PageResult.of(0L, 1, 10, List.of());
+        when(hubTaskAdminService.listTasks(null, null, null, 1, 10)).thenReturn(expected);
+
+        Result<PageResult<HubTaskItem>> result = controller.listTasks(null, null, null, 1, 10);
+
+        assertThat(result.code()).isZero();
+        assertThat(result.data()).isSameAs(expected);
+    }
 }

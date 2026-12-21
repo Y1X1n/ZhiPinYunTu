@@ -537,3 +537,20 @@ export interface FavoriteJobItem {
   status?: string | null;
   favoritedAt?: string | null;
 }
+
+/* ============================== 平台公告（M7 §2.3） ============================== */
+
+/** 公告类型：NOTICE 公告 / BANNER 横幅 */
+export type AnnouncementType = 'NOTICE' | 'BANNER';
+
+/** 生效公告（GET /api/user/announcements/active 返回项） */
+export interface ActiveAnnouncement {
+  id: EntityId;
+  title: string;
+  content: string;
+  type: AnnouncementType;
+  /** 站内链接以 `/` 开头，站外链接以 `http://` / `https://` 开头 */
+  linkUrl?: string | null;
+  startAt?: string | null;
+  endAt?: string | null;
+}

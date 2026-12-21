@@ -2,12 +2,15 @@ package com.zhipinyuntu.job.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.zhipinyuntu.common.error.BizException;
 import com.zhipinyuntu.common.error.CommonErrorCode;
 import com.zhipinyuntu.common.result.PageResult;
 import com.zhipinyuntu.job.cache.JobCache;
 import com.zhipinyuntu.job.client.AiClient;
 import com.zhipinyuntu.job.client.CompanyClient;
+import com.zhipinyuntu.job.client.RiskClient;
 import com.zhipinyuntu.job.domain.Job;
 import com.zhipinyuntu.job.domain.JobReview;
 import com.zhipinyuntu.job.domain.JobStatus;
@@ -25,8 +28,12 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * 职位 HR 侧业务（HR-JOB-01 ~ HR-JOB-04，M1_CONTRACTS §4）。
@@ -57,10 +64,11 @@ public class JobService {
     private final JobSearchService jobSearchService;
     private final JobCache jobCache;
     private final ObjectMapper objectMapper;
+    private final RiskClient riskClient;
 
     public JobService(JobRepository jobRepository, JobReviewRepository reviewRepository,
                       CompanyClient companyClient, AiClient aiClient, JobSearchService jobSearchService,
-                      JobCache jobCache, ObjectMapper objectMapper) {
+                      JobCache jobCache, ObjectMapper objectMapper, RiskClient riskClient) {
         this.jobRepository = jobRepository;
         this.reviewRepository = reviewRepository;
         this.companyClient = companyClient;
@@ -68,6 +76,7 @@ public class JobService {
         this.jobSearchService = jobSearchService;
         this.jobCache = jobCache;
         this.objectMapper = objectMapper;
+        this.riskClient = riskClient;
     }
 
     /**
@@ -143,6 +152,11 @@ public class JobService {
      *
      * <p>归属按企业（同企业成员可提交，跨企业 20003）。AI 合规检查失败时降级：riskLevel=null、hitItems=[]、
      * summary 标注降级，仍进入人工审核队列。</p>
+     *
+     * <p>M7_CONTRACTS §3.1：提交前经 {@link RiskClient} 取 user-service 风控规则做本地敏感词检测（title + 换行 +
+     * description 大小写不敏感包含匹配，按词去重）：{@code blockOnHigh=true} 且命中 HIGH 敏感词 → 40015 直接拒绝
+     * （不调用 AI、不改职位状态、不写 job_reviews）；否则照旧调用 AI-CRC-01 并合并本地命中（hitItems 追加、
+     * riskLevel 取两者最高、summary 追加本地命中说明）；风控规则获取失败降级为不检测。</p>
      */
     @Transactional
     public JobDetailResponse submit(long uid, String authorization, long id) {
@@ -162,19 +176,46 @@ public class JobService {
         if (description.isEmpty()) {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "职位描述不能为空，请先补全职位描述");
         }
+        // M7_CONTRACTS §3.1 第 2~3 步：本地敏感词检测（风控规则获取失败时降级为不检测）
+        List<RiskClient.SensitiveWord> localHits = List.of();
+        Optional<RiskClient.RiskRules> rules = riskClient.fetchRules();
+        if (rules.isPresent() && rules.get().sensitiveEnabled()) {
+            localHits = matchSensitiveWords(job.title(), description, rules.get().words());
+            if (rules.get().blockOnHigh()) {
+                List<String> blocked = localHits.stream()
+                        .filter(hit -> "HIGH".equals(hit.level()))
+                        .map(RiskClient.SensitiveWord::word)
+                        .toList();
+                if (!blocked.isEmpty()) {
+                    // 高风险敏感词拦截：不调用 AI、不改状态、不写 job_reviews
+                    throw new BizException(JobErrorCode.JOB_SENSITIVE_BLOCKED,
+                            "职位内容包含高风险敏感词（" + String.join("、", blocked) + "），请修改后重试");
+                }
+            }
+        }
+        // M7_CONTRACTS §3.1 第 4 步：照旧调用 AI-CRC-01（成功/降级逻辑不变）
         Optional<AiClient.ComplianceResult> compliance =
                 aiClient.checkCompliance(job.title(), description, job.companyName());
+        // M7_CONTRACTS §3.1 第 5 步：合并 AI 与本地结果
         String riskLevel;
         JsonNode hitItems;
         String summary;
         if (compliance.isPresent()) {
-            riskLevel = compliance.get().riskLevel();
-            hitItems = compliance.get().hitItems();
-            summary = compliance.get().summary();
+            riskLevel = maxRiskLevel(compliance.get().riskLevel(), highestLocalLevel(localHits));
+            hitItems = mergeHitItems(compliance.get().hitItems(), localHits);
+            String aiSummary = compliance.get().summary();
+            if (localHits.isEmpty()) {
+                summary = aiSummary;
+            } else {
+                String localNote = "；本地敏感词检测命中 " + localHits.size() + " 项";
+                summary = (aiSummary == null || aiSummary.isBlank()) ? localNote.substring(1) : aiSummary + localNote;
+            }
         } else {
-            riskLevel = null;
-            hitItems = objectMapper.createArrayNode();
-            summary = COMPLIANCE_DEGRADED_SUMMARY;
+            riskLevel = highestLocalLevel(localHits);
+            hitItems = mergeHitItems(objectMapper.createArrayNode(), localHits);
+            summary = localHits.isEmpty()
+                    ? COMPLIANCE_DEGRADED_SUMMARY
+                    : COMPLIANCE_DEGRADED_SUMMARY + "（本地敏感词命中 " + localHits.size() + " 项）";
         }
         jobRepository.updateStatus(id, JobStatus.REVIEWING.name(), null);
         long reviewId = reviewRepository.insert(id, riskLevel, hitItems, summary);
@@ -312,6 +353,113 @@ public class JobService {
         if (salaryMin != null && salaryMax != null && salaryMin > salaryMax) {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "薪资下限不能大于薪资上限");
         }
+    }
+
+    // ------------------------------------------------------------------ M7 本地敏感词检测（契约 §3.1）
+
+    /**
+     * 本地敏感词匹配：对 {@code title + "\n" + description} 做大小写不敏感包含匹配，按词去重（保留词库顺序）。
+     */
+    private static List<RiskClient.SensitiveWord> matchSensitiveWords(String title, String description,
+                                                                      List<RiskClient.SensitiveWord> words) {
+        if (words == null || words.isEmpty()) {
+            return List.of();
+        }
+        String text = ((title == null ? "" : title) + "\n" + (description == null ? "" : description))
+                .toLowerCase(Locale.ROOT);
+        List<RiskClient.SensitiveWord> hits = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (RiskClient.SensitiveWord word : words) {
+            if (word == null || word.word() == null || word.word().isBlank()) {
+                continue;
+            }
+            String key = word.word().toLowerCase(Locale.ROOT);
+            if (seen.add(key) && text.contains(key)) {
+                hits.add(word);
+            }
+        }
+        return hits;
+    }
+
+    /**
+     * 本地命中项中的最高风险等级（LOW &lt; MEDIUM &lt; HIGH）；无命中返回 null。
+     */
+    private static String highestLocalLevel(List<RiskClient.SensitiveWord> localHits) {
+        String highest = null;
+        for (RiskClient.SensitiveWord hit : localHits) {
+            if (highest == null || riskRank(hit.level()) > riskRank(highest)) {
+                highest = hit.level();
+            }
+        }
+        return highest;
+    }
+
+    /**
+     * 合并风险等级：取 AI 等级与本地最高等级的较大者（AI 降级为 null 时取本地最高；两者皆无 → null）。
+     */
+    private static String maxRiskLevel(String aiLevel, String localHighest) {
+        if (localHighest == null) {
+            return aiLevel;
+        }
+        if (aiLevel == null) {
+            return localHighest;
+        }
+        return riskRank(aiLevel) >= riskRank(localHighest) ? aiLevel : localHighest;
+    }
+
+    private static int riskRank(String level) {
+        if (level == null) {
+            return 0;
+        }
+        return switch (level.trim().toUpperCase(Locale.ROOT)) {
+            case "HIGH" -> 3;
+            case "MEDIUM" -> 2;
+            case "LOW" -> 1;
+            default -> 0;
+        };
+    }
+
+    /**
+     * 合并命中项：本地命中追加到 AI hitItems（AI 降级时基于空数组）；与 AI 已有 keyword（忽略大小写）重复的不追加。
+     */
+    private JsonNode mergeHitItems(JsonNode aiHitItems, List<RiskClient.SensitiveWord> localHits) {
+        if (localHits.isEmpty()) {
+            return aiHitItems;
+        }
+        ArrayNode merged = objectMapper.createArrayNode();
+        Set<String> existingKeywords = new HashSet<>();
+        if (aiHitItems != null && aiHitItems.isArray()) {
+            for (JsonNode item : aiHitItems) {
+                merged.add(item);
+                if (item != null && item.isObject()) {
+                    String keyword = item.path("keyword").asText("");
+                    if (!keyword.isBlank()) {
+                        existingKeywords.add(keyword.toLowerCase(Locale.ROOT));
+                    }
+                }
+            }
+        }
+        for (RiskClient.SensitiveWord hit : localHits) {
+            String key = hit.word().toLowerCase(Locale.ROOT);
+            if (!existingKeywords.add(key)) {
+                continue;
+            }
+            ObjectNode item = objectMapper.createObjectNode();
+            item.put("category", hit.category());
+            item.put("keyword", hit.word());
+            item.put("reason", "命中平台敏感词库（" + levelLabel(hit.level()) + "）");
+            merged.add(item);
+        }
+        return merged;
+    }
+
+    private static String levelLabel(String level) {
+        return switch (level == null ? "" : level.trim().toUpperCase(Locale.ROOT)) {
+            case "HIGH" -> "高风险";
+            case "MEDIUM" -> "中风险";
+            case "LOW" -> "低风险";
+            default -> "低风险";
+        };
     }
 
     private static String trimToNull(String value) {

@@ -64,6 +64,27 @@ class JobAdminControllerTest {
     }
 
     @Test
+    void expireScan_adminWithoutReviewContentPermission_throws20003() {
+        UserContext.set(new AuthUser(1L, "ADMIN", java.util.List.of("dashboard:view")));
+        assertThatThrownBy(() -> controller.expireScan())
+                .isInstanceOfSatisfying(BizException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(20003);
+                    assertThat(ex.getMessage()).isEqualTo("无权限访问该功能");
+                });
+        verifyNoInteractions(jobExpireService, jobAuditService);
+    }
+
+    @Test
+    void expireScan_adminWithReviewContentPermission_allowed() {
+        UserContext.set(new AuthUser(1L, "ADMIN", java.util.List.of("review:content")));
+        JobExpireService.ExpireResult expected = new JobExpireService.ExpireResult(0, List.of());
+        when(jobExpireService.expireJobs()).thenReturn(expected);
+
+        assertThat(controller.expireScan().data()).isSameAs(expected);
+        verify(jobExpireService).expireJobs();
+    }
+
+    @Test
     void expireScan_admin_delegatesAndReturnsExpiredJobIds() {
         UserContext.set(new AuthUser(1L, "ADMIN"));
         JobExpireService.ExpireResult expected = new JobExpireService.ExpireResult(2, List.of(11L, 12L));

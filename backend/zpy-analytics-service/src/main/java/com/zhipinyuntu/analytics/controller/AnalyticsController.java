@@ -68,7 +68,7 @@ public class AnalyticsController {
      */
     @GetMapping("/admin/dashboard")
     public Result<AdminDashboardResponse> adminDashboard() {
-        Roles.requireAdmin();
+        Roles.requireAnyAdmin("dashboard:view", "analytics:view");
         return Result.ok(analyticsService.adminDashboard());
     }
 
@@ -77,7 +77,7 @@ public class AnalyticsController {
      */
     @PostMapping("/admin/insight")
     public Result<InsightResponse> adminInsight() {
-        Roles.requireAdmin();
+        Roles.requireAdmin("analytics:view");
         return Result.ok(analyticsService.adminInsight());
     }
 
@@ -91,7 +91,7 @@ public class AnalyticsController {
             @RequestParam(value = "type", required = false) String type,
             @RequestParam(value = "page", required = false, defaultValue = "1") int page,
             @RequestParam(value = "pageSize", required = false, defaultValue = "10") int pageSize) {
-        Roles.requireAdmin();
+        Roles.requireAdmin("log:view");
         return Result.ok(auditLogService.listAuditLogs(type, page, pageSize));
     }
 }

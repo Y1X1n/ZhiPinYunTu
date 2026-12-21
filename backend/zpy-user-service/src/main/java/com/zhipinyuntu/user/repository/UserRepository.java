@@ -7,13 +7,16 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.Types;
 import java.time.OffsetDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
  * 用户数据访问（PostgreSQL，schema {@code user_svc}，表 {@code users}）。
  *
- * <p>使用 Spring {@link JdbcClient}（参数化 SQL，无 JPA / MyBatis）；表结构由 Flyway 管理。</p>
+ * <p>使用 Spring {@link JdbcClient}（参数化 SQL，无 JPA / MyBatis）；表结构由 Flyway 管理。
+ * M7 ADM-USR-03：{@code admin_role_id} 列（仅 ADMIN 使用）与管理员过滤查询。</p>
  *
  * @author zhipinyuntu
  */
@@ -21,7 +24,7 @@ import java.util.Optional;
 public class UserRepository {
 
     private static final String COLUMNS =
-            "id, phone, password_hash, nickname, avatar_url, role, status, created_at, updated_at";
+            "id, phone, password_hash, nickname, avatar_url, role, status, admin_role_id, created_at, updated_at";
 
     private static final RowMapper<User> ROW_MAPPER = (rs, rowNum) -> new User(
             rs.getLong("id"),
@@ -31,6 +34,7 @@ public class UserRepository {
             rs.getString("avatar_url"),
             rs.getString("role"),
             rs.getString("status"),
+            rs.getObject("admin_role_id", Long.class),
             rs.getObject("created_at", OffsetDateTime.class).toInstant(),
             rs.getObject("updated_at", OffsetDateTime.class).toInstant());
 
@@ -71,14 +75,24 @@ public class UserRepository {
     }
 
     /**
-     * 新增用户并返回自增 id。手机号重复时由唯一约束 {@code uk_users_phone} 抛出
-     * {@code DuplicateKeyException}（由 service 转换为 20006）。
+     * 新增普通用户（{@code admin_role_id = null}），等价于
+     * {@code insert(phone, passwordHash, nickname, avatarUrl, role, status, null)}。
      */
     public long insert(String phone, String passwordHash, String nickname, String avatarUrl,
                        String role, String status) {
+        return insert(phone, passwordHash, nickname, avatarUrl, role, status, null);
+    }
+
+    /**
+     * 新增用户并返回自增 id（M7：可同时绑定管理员角色）。手机号重复时由唯一约束 {@code uk_users_phone} 抛出
+     * {@code DuplicateKeyException}（由 service 转换为 20006）。
+     */
+    public long insert(String phone, String passwordHash, String nickname, String avatarUrl,
+                       String role, String status, Long adminRoleId) {
         Long id = jdbcClient.sql("""
-                        INSERT INTO user_svc.users (phone, password_hash, nickname, avatar_url, role, status)
-                        VALUES (:phone, :passwordHash, :nickname, :avatarUrl, :role, :status)
+                        INSERT INTO user_svc.users
+                            (phone, password_hash, nickname, avatar_url, role, status, admin_role_id)
+                        VALUES (:phone, :passwordHash, :nickname, :avatarUrl, :role, :status, :adminRoleId)
                         RETURNING id
                         """)
                 .param("phone", phone)
@@ -87,6 +101,7 @@ public class UserRepository {
                 .param("avatarUrl", avatarUrl, Types.VARCHAR)
                 .param("role", role)
                 .param("status", status)
+                .param("adminRoleId", adminRoleId, Types.BIGINT)
                 .query(Long.class)
                 .single();
         if (id == null) {
@@ -119,6 +134,50 @@ public class UserRepository {
     }
 
     /**
+     * 更新管理员的角色绑定（M7 ADM-USR-02），返回受影响行数。
+     */
+    public int updateAdminRole(long id, Long adminRoleId) {
+        return jdbcClient.sql("""
+                        UPDATE user_svc.users
+                        SET admin_role_id = :adminRoleId, updated_at = now()
+                        WHERE id = :id
+                        """)
+                .param("id", id)
+                .param("adminRoleId", adminRoleId, Types.BIGINT)
+                .update();
+    }
+
+    /**
+     * 统计引用指定角色的 ADMIN 账号数（角色删除前校验，M7 ADM-USR-03）。
+     */
+    public long countByRole(long adminRoleId) {
+        Long count = jdbcClient.sql("""
+                        SELECT COUNT(*) FROM user_svc.users
+                        WHERE role = 'ADMIN' AND admin_role_id = :adminRoleId
+                        """)
+                .param("adminRoleId", adminRoleId)
+                .query(Long.class)
+                .single();
+        return count == null ? 0L : count;
+    }
+
+    /**
+     * 按角色分组统计 ADMIN 账号数（角色列表 userCount）：返回 admin_role_id → 管理员数。
+     */
+    public Map<Long, Long> countByRoleGroup() {
+        Map<Long, Long> counts = new HashMap<>();
+        jdbcClient.sql("""
+                        SELECT admin_role_id, COUNT(*) AS cnt FROM user_svc.users
+                        WHERE role = 'ADMIN' AND admin_role_id IS NOT NULL
+                        GROUP BY admin_role_id
+                        """)
+                .query((rs, rowNum) -> Map.entry(rs.getLong("admin_role_id"), rs.getLong("cnt")))
+                .list()
+                .forEach(entry -> counts.put(entry.getKey(), entry.getValue()));
+        return counts;
+    }
+
+    /**
      * 管理端用户过滤总数（ADM-USR-01）：role / status 精确过滤（null 不过滤），
      * keywordPattern 非 null 时对 phone / nickname 做 ILIKE（模式已由 service 转义并包裹 {@code %...%}）。
      */
@@ -141,6 +200,31 @@ public class UserRepository {
                 .param("limit", limit)
                 .param("offset", offset);
         spec = bindFilter(spec, role, status, keywordPattern);
+        return spec.query(ROW_MAPPER).list();
+    }
+
+    /**
+     * 管理员账号过滤总数（M7 ADM-USR-02）：仅 role=ADMIN；status / roleId 精确过滤（null 不过滤），
+     * keywordPattern 非 null 时对 phone / nickname 做 ILIKE。
+     */
+    public long countAdmins(String status, Long roleId, String keywordPattern) {
+        JdbcClient.StatementSpec spec = jdbcClient.sql(
+                "SELECT COUNT(*) FROM user_svc.users" + adminFilterWhere(status, roleId, keywordPattern));
+        spec = bindAdminFilter(spec, status, roleId, keywordPattern);
+        Long count = spec.query(Long.class).single();
+        return count == null ? 0L : count;
+    }
+
+    /**
+     * 管理员账号过滤分页查询（仅 role=ADMIN；created_at DESC，同时间按 id DESC）。
+     */
+    public List<User> findAdmins(String status, Long roleId, String keywordPattern, int limit, long offset) {
+        JdbcClient.StatementSpec spec = jdbcClient.sql("SELECT " + COLUMNS + " FROM user_svc.users"
+                        + adminFilterWhere(status, roleId, keywordPattern)
+                        + " ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset")
+                .param("limit", limit)
+                .param("offset", offset);
+        spec = bindAdminFilter(spec, status, roleId, keywordPattern);
         return spec.query(ROW_MAPPER).list();
     }
 
@@ -180,6 +264,35 @@ public class UserRepository {
         }
         if (status != null) {
             spec = spec.param("status", status);
+        }
+        if (keywordPattern != null) {
+            spec = spec.param("keyword", keywordPattern);
+        }
+        return spec;
+    }
+
+    private static String adminFilterWhere(String status, Long roleId, String keywordPattern) {
+        StringBuilder where = new StringBuilder(" WHERE role = 'ADMIN'");
+        if (status != null) {
+            where.append(" AND status = :status");
+        }
+        if (roleId != null) {
+            where.append(" AND admin_role_id = :roleId");
+        }
+        if (keywordPattern != null) {
+            where.append(" AND (phone ILIKE :keyword ESCAPE '\\'"
+                    + " OR COALESCE(nickname, '') ILIKE :keyword ESCAPE '\\')");
+        }
+        return where.toString();
+    }
+
+    private static JdbcClient.StatementSpec bindAdminFilter(JdbcClient.StatementSpec spec, String status,
+                                                            Long roleId, String keywordPattern) {
+        if (status != null) {
+            spec = spec.param("status", status);
+        }
+        if (roleId != null) {
+            spec = spec.param("roleId", roleId);
         }
         if (keywordPattern != null) {
             spec = spec.param("keyword", keywordPattern);

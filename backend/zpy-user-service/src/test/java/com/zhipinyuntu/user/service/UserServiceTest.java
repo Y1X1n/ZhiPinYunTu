@@ -42,7 +42,7 @@ class UserServiceTest {
 
     private static User user() {
         Instant now = Instant.parse("2026-12-20T02:00:00Z");
-        return new User(11L, "13912345678", "$2a$10$hash", "小招", null, "HR", "ACTIVE", now, now);
+        return new User(11L, "13912345678", "$2a$10$hash", "小招", null, "HR", "ACTIVE", null, now, now);
     }
 
     @Test

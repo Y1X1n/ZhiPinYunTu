@@ -21,7 +21,8 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <ul>
  *   <li>{@code POST /api/job/jobs/{id}/report}：登录任意角色（未登录由 AuthInterceptor 返回 401 / 20001）；</li>
- *   <li>{@code GET /api/job/admin/reports} 与 {@code POST /api/job/admin/reports/{id}/handle}：role=ADMIN（否则 20003）。</li>
+ *   <li>{@code GET /api/job/admin/reports} 与 {@code POST /api/job/admin/reports/{id}/handle}：role=ADMIN 且具备权限点
+ *       {@code report:handle}（M7_CONTRACTS §0.1 / §3.2；否则 20003）。</li>
  * </ul>
  *
  * @author zhipinyuntu
@@ -56,7 +57,7 @@ public class JobReportController {
             @RequestParam(value = "status", required = false) String status,
             @RequestParam(value = "page", required = false, defaultValue = "1") int page,
             @RequestParam(value = "pageSize", required = false, defaultValue = "10") int pageSize) {
-        Roles.requireAdmin();
+        Roles.requireAdmin("report:handle");
         return Result.ok(jobReportService.listReports(status, page, pageSize));
     }
 
@@ -67,7 +68,7 @@ public class JobReportController {
     @PostMapping("/admin/reports/{id}/handle")
     public Result<ReportView> handle(@PathVariable("id") long id,
                                      @RequestBody HandleReportRequest request) {
-        long adminUid = Roles.requireAdmin();
+        long adminUid = Roles.requireAdmin("report:handle");
         return Result.ok(jobReportService.handle(adminUid, id, request.action(), request.offlineJob(),
                 request.note()));
     }

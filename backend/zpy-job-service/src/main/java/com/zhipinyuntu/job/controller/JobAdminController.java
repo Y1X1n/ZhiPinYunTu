@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 管理端职位内容风控审核接口（ADM-CRC-01 ~ ADM-CRC-03，M1_CONTRACTS §4 `/api/job/admin`）。
  *
- * <p>全部要求 role=ADMIN（不符合 20003）。</p>
+ * <p>全部要求 role=ADMIN 且具备权限点 {@code review:content}（M7_CONTRACTS §0.1 / §3.2；不符合 20003）。</p>
  *
  * @author zhipinyuntu
  */
@@ -46,7 +46,7 @@ public class JobAdminController {
             @RequestParam(value = "page", required = false, defaultValue = "1") int page,
             @RequestParam(value = "pageSize", required = false, defaultValue = "10") int pageSize,
             @RequestParam(value = "keyword", required = false) String keyword) {
-        Roles.requireAdmin();
+        Roles.requireAdmin("review:content");
         return Result.ok(jobAuditService.listReviews(status, page, pageSize, keyword));
     }
 
@@ -55,7 +55,7 @@ public class JobAdminController {
      */
     @GetMapping("/jobs/{id}")
     public Result<JobDetailResponse> getJob(@PathVariable("id") long id) {
-        Roles.requireAdmin();
+        Roles.requireAdmin("review:content");
         return Result.ok(jobAuditService.getAdminJob(id));
     }
 
@@ -64,7 +64,7 @@ public class JobAdminController {
      */
     @PostMapping("/reviews/{jobId}/approve")
     public Result<JobDetailResponse> approve(@PathVariable("jobId") long jobId) {
-        long adminUid = Roles.requireAdmin();
+        long adminUid = Roles.requireAdmin("review:content");
         return Result.ok(jobAuditService.approve(adminUid, jobId));
     }
 
@@ -74,7 +74,7 @@ public class JobAdminController {
     @PostMapping("/reviews/{jobId}/reject")
     public Result<JobDetailResponse> reject(@PathVariable("jobId") long jobId,
                                             @Valid @RequestBody RejectRequest request) {
-        long adminUid = Roles.requireAdmin();
+        long adminUid = Roles.requireAdmin("review:content");
         return Result.ok(jobAuditService.reject(adminUid, jobId, request.reason()));
     }
 
@@ -85,7 +85,7 @@ public class JobAdminController {
     @PostMapping("/jobs/{jobId}/offline")
     public Result<JobDetailResponse> offline(@PathVariable("jobId") long jobId,
                                              @RequestBody(required = false) OfflineRequest request) {
-        long adminUid = Roles.requireAdmin();
+        long adminUid = Roles.requireAdmin("review:content");
         return Result.ok(jobAuditService.offline(adminUid, jobId, request == null ? null : request.reason()));
     }
 
@@ -95,7 +95,7 @@ public class JobAdminController {
      */
     @PostMapping("/jobs/expire-scan")
     public Result<JobExpireService.ExpireResult> expireScan() {
-        Roles.requireAdmin();
+        Roles.requireAdmin("review:content");
         return Result.ok(jobExpireService.expireJobs());
     }
 }

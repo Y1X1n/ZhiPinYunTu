@@ -55,7 +55,7 @@ class AdminUserServiceTest {
     }
 
     private static User user(long id, String phone, String nickname, String role, String status) {
-        return new User(id, phone, "$2a$10$secret-bcrypt-hash", nickname, null, role, status,
+        return new User(id, phone, "$2a$10$secret-bcrypt-hash", nickname, null, role, status, null,
                 CREATED_AT, CREATED_AT.plusSeconds(60));
     }
 

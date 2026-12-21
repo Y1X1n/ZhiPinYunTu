@@ -8,6 +8,7 @@ import com.zhipinyuntu.common.result.PageResult;
 import com.zhipinyuntu.job.cache.JobCache;
 import com.zhipinyuntu.job.client.AiClient;
 import com.zhipinyuntu.job.client.CompanyClient;
+import com.zhipinyuntu.job.client.RiskClient;
 import com.zhipinyuntu.job.domain.Job;
 import com.zhipinyuntu.job.domain.JobProfile;
 import com.zhipinyuntu.job.domain.JobReview;
@@ -50,7 +51,9 @@ import static org.mockito.Mockito.when;
  * JobService 单测：状态机流转（DRAFT/REJECTED → REVIEWING；PUBLISHED ⇄ PAUSED；→ OFFLINE）、
  * M5 企业归属校验（{@code job.companyId == 当前 HR 所属 companyId}：同企业成员共享 manage/PUT/generate/submit/
  * pause/resume/offline 与 mine 列表，跨企业 20003，无企业写操作 40012、mine 空分页）、
- * 非法流转（40011）、公司与描述校验（40012/30001/10002）、AI 生成失败（40013）与降级。
+ * 非法流转（40011）、公司与描述校验（40012/30001/10002）、AI 生成失败（40013）与降级、
+ * M7 本地敏感词检测联动（本地命中抬升风险等级并合并 hitItems、blockOnHigh 40015、开关关闭忽略词库、
+ * AI 降级 + 本地命中、与 AI 同词去重、无命中行为不变）。
  */
 @ExtendWith(MockitoExtension.class)
 class JobServiceTest {
@@ -74,6 +77,8 @@ class JobServiceTest {
     private JobSearchService jobSearchService;
     @Mock
     private JobCache jobCache;
+    @Mock
+    private RiskClient riskClient;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -82,7 +87,7 @@ class JobServiceTest {
     @BeforeEach
     void setUp() {
         service = new JobService(jobRepository, reviewRepository, companyClient, aiClient,
-                jobSearchService, jobCache, objectMapper);
+                jobSearchService, jobCache, objectMapper, riskClient);
     }
 
     private static Job job(JobStatus status, long companyId, String description) {
@@ -120,6 +125,15 @@ class JobServiceTest {
         } catch (Exception ex) {
             throw new IllegalStateException(ex);
         }
+    }
+
+    private static RiskClient.RiskRules rules(boolean sensitiveEnabled, boolean blockOnHigh,
+                                              RiskClient.SensitiveWord... words) {
+        return new RiskClient.RiskRules(sensitiveEnabled, blockOnHigh, List.of(words));
+    }
+
+    private static RiskClient.SensitiveWord word(String word, String category, String level) {
+        return new RiskClient.SensitiveWord(word, category, level);
     }
 
     // ------------------------------------------------------------------ create
@@ -513,6 +527,224 @@ class JobServiceTest {
         verify(reviewRepository).insert(eq(JOB_ID), isNull(), any(), eq("合规检查服务暂不可用，已转人工审核"));
         assertThat(result.review().riskLevel()).isNull();
         assertThat(result.review().summary()).isEqualTo("合规检查服务暂不可用，已转人工审核");
+    }
+
+    // ------------------------------------------------------------------ submit：M7 本地敏感词检测联动
+
+    @Test
+    void submit_localSensitiveHit_raisesRiskLevelAndMergesHitItems() {
+        when(jobRepository.findByIdForUpdate(JOB_ID))
+                .thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, "基础工资加日结高薪提成")));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+        when(riskClient.fetchRules()).thenReturn(Optional.of(rules(true, false,
+                word("日结高薪", "虚假高薪", "MEDIUM"))));
+        JsonNode noHits = objectMapper.createArrayNode();
+        when(aiClient.checkCompliance("Java后端开发工程师", "基础工资加日结高薪提成", "某某科技"))
+                .thenReturn(Optional.of(new AiClient.ComplianceResult("LOW", noHits, "合规")));
+        JsonNode expectedHits = json("""
+                [{"category":"虚假高薪","keyword":"日结高薪","reason":"命中平台敏感词库（中风险）"}]
+                """);
+        when(reviewRepository.insert(JOB_ID, "MEDIUM", expectedHits, "合规；本地敏感词检测命中 1 项"))
+                .thenReturn(601L);
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.REVIEWING)));
+
+        JobDetailResponse result = service.submit(UID, AUTH, JOB_ID);
+
+        assertThat(result.status()).isEqualTo("REVIEWING");
+        assertThat(result.review().riskLevel()).isEqualTo("MEDIUM");
+        assertThat(result.review().summary()).isEqualTo("合规；本地敏感词检测命中 1 项");
+        assertThat(result.review().hitItems()).isEqualTo(expectedHits);
+        verify(reviewRepository).insert(JOB_ID, "MEDIUM", expectedHits, "合规；本地敏感词检测命中 1 项");
+        verify(jobRepository).updateStatus(JOB_ID, "REVIEWING", null);
+    }
+
+    @Test
+    void submit_localHitMatchesTitle_caseInsensitive() {
+        // 标题命中同样参与匹配（title + "\n" + description），大小写不敏感
+        Job job = new Job(JOB_ID, UID, COMPANY_ID, "某某科技", "VIP 理财顾问", "金融", "上海", "FULL_TIME",
+                15000, 25000, false, "3-5年", "本科", 2, "负责客户服务", null, JobStatus.DRAFT, null, null, null,
+                10, 3, 1, OffsetDateTime.now(), OffsetDateTime.now());
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+        when(riskClient.fetchRules()).thenReturn(Optional.of(rules(true, false,
+                word("vip", "夸大承诺", "MEDIUM"))));
+        JsonNode noHits = objectMapper.createArrayNode();
+        when(aiClient.checkCompliance("VIP 理财顾问", "负责客户服务", "某某科技"))
+                .thenReturn(Optional.of(new AiClient.ComplianceResult("LOW", noHits, "合规")));
+        JsonNode expectedHits = json("""
+                [{"category":"夸大承诺","keyword":"vip","reason":"命中平台敏感词库（中风险）"}]
+                """);
+        when(reviewRepository.insert(JOB_ID, "MEDIUM", expectedHits, "合规；本地敏感词检测命中 1 项"))
+                .thenReturn(606L);
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.REVIEWING)));
+
+        JobDetailResponse result = service.submit(UID, AUTH, JOB_ID);
+
+        assertThat(result.review().riskLevel()).isEqualTo("MEDIUM");
+        assertThat(result.review().hitItems()).isEqualTo(expectedHits);
+    }
+
+    @Test
+    void submit_localHitDuplicatesAiKeyword_dedupedCaseInsensitively() {
+        when(jobRepository.findByIdForUpdate(JOB_ID))
+                .thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, "提供 VIP 专属服务")));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+        when(riskClient.fetchRules()).thenReturn(Optional.of(rules(true, false,
+                word("vip", "夸大承诺", "HIGH"))));
+        JsonNode aiHits = json("[{\"category\":\"夸大承诺\",\"keyword\":\"VIP\",\"reason\":\"AI 命中\"}]");
+        when(aiClient.checkCompliance("Java后端开发工程师", "提供 VIP 专属服务", "某某科技"))
+                .thenReturn(Optional.of(new AiClient.ComplianceResult("LOW", aiHits, "存在命中项")));
+        JsonNode expectedHits = json("[{\"category\":\"夸大承诺\",\"keyword\":\"VIP\",\"reason\":\"AI 命中\"}]");
+        when(reviewRepository.insert(JOB_ID, "HIGH", expectedHits, "存在命中项；本地敏感词检测命中 1 项"))
+                .thenReturn(602L);
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.REVIEWING)));
+
+        JobDetailResponse result = service.submit(UID, AUTH, JOB_ID);
+
+        // 本地 HIGH 抬升 AI LOW；重复词（忽略大小写）不追加，仅保留 AI 命中项
+        assertThat(result.review().riskLevel()).isEqualTo("HIGH");
+        assertThat(result.review().hitItems()).hasSize(1);
+        assertThat(result.review().hitItems()).isEqualTo(expectedHits);
+        assertThat(result.review().summary()).isEqualTo("存在命中项；本地敏感词检测命中 1 项");
+    }
+
+    @Test
+    void submit_blockOnHighWithHighRiskHit_throws40015WithoutAiOrReview() {
+        when(jobRepository.findByIdForUpdate(JOB_ID))
+                .thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, "日结高薪，先交押金，刷单兼职")));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+        when(riskClient.fetchRules()).thenReturn(Optional.of(rules(true, true,
+                word("刷单兼职", "传销刷单", "HIGH"),
+                word("交押金", "违规收费", "HIGH"),
+                word("日结高薪", "虚假高薪", "MEDIUM"))));
+
+        assertThatThrownBy(() -> service.submit(UID, AUTH, JOB_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(40015);
+                    assertThat(ex.getMessage()).isEqualTo("职位内容包含高风险敏感词（刷单兼职、交押金），请修改后重试");
+                });
+        verifyNoInteractions(aiClient);
+        verify(jobRepository, never()).updateStatus(anyLong(), anyString(), any());
+        verifyNoInteractions(reviewRepository);
+    }
+
+    @Test
+    void submit_blockOnHighWithoutHighHit_allowsSubmit() {
+        // 仅命中中风险词时不拦截
+        when(jobRepository.findByIdForUpdate(JOB_ID))
+                .thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, "日结高薪")));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+        when(riskClient.fetchRules()).thenReturn(Optional.of(rules(true, true,
+                word("日结高薪", "虚假高薪", "MEDIUM"))));
+        JsonNode noHits = objectMapper.createArrayNode();
+        when(aiClient.checkCompliance("Java后端开发工程师", "日结高薪", "某某科技"))
+                .thenReturn(Optional.of(new AiClient.ComplianceResult("LOW", noHits, "合规")));
+        JsonNode expectedHits = json("""
+                [{"category":"虚假高薪","keyword":"日结高薪","reason":"命中平台敏感词库（中风险）"}]
+                """);
+        when(reviewRepository.insert(JOB_ID, "MEDIUM", expectedHits, "合规；本地敏感词检测命中 1 项"))
+                .thenReturn(607L);
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.REVIEWING)));
+
+        JobDetailResponse result = service.submit(UID, AUTH, JOB_ID);
+
+        assertThat(result.status()).isEqualTo("REVIEWING");
+        verify(jobRepository).updateStatus(JOB_ID, "REVIEWING", null);
+    }
+
+    @Test
+    void submit_sensitiveDisabled_ignoresWordList() {
+        when(jobRepository.findByIdForUpdate(JOB_ID))
+                .thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, "日结高薪刷单兼职")));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+        when(riskClient.fetchRules()).thenReturn(Optional.of(rules(false, true,
+                word("刷单兼职", "传销刷单", "HIGH"))));
+        JsonNode noHits = objectMapper.createArrayNode();
+        when(aiClient.checkCompliance("Java后端开发工程师", "日结高薪刷单兼职", "某某科技"))
+                .thenReturn(Optional.of(new AiClient.ComplianceResult("LOW", noHits, "合规")));
+        when(reviewRepository.insert(JOB_ID, "LOW", noHits, "合规")).thenReturn(603L);
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.REVIEWING)));
+
+        JobDetailResponse result = service.submit(UID, AUTH, JOB_ID);
+
+        assertThat(result.status()).isEqualTo("REVIEWING");
+        assertThat(result.review().riskLevel()).isEqualTo("LOW");
+        assertThat(result.review().hitItems()).isEmpty();
+        assertThat(result.review().summary()).isEqualTo("合规");
+        verify(reviewRepository).insert(JOB_ID, "LOW", noHits, "合规");
+    }
+
+    @Test
+    void submit_aiDegradedWithLocalHits_keepsLocalSummaryAndRiskLevel() {
+        when(jobRepository.findByIdForUpdate(JOB_ID))
+                .thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, "日结高薪躺赚")));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+        when(riskClient.fetchRules()).thenReturn(Optional.of(rules(true, false,
+                word("日结高薪", "虚假高薪", "MEDIUM"),
+                word("躺赚", "夸大承诺", "LOW"))));
+        when(aiClient.checkCompliance(anyString(), anyString(), any())).thenReturn(Optional.empty());
+        JsonNode expectedHits = json("""
+                [{"category":"虚假高薪","keyword":"日结高薪","reason":"命中平台敏感词库（中风险）"},
+                 {"category":"夸大承诺","keyword":"躺赚","reason":"命中平台敏感词库（低风险）"}]
+                """);
+        when(reviewRepository.insert(JOB_ID, "MEDIUM", expectedHits,
+                "合规检查服务暂不可用，已转人工审核（本地敏感词命中 2 项）")).thenReturn(604L);
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.REVIEWING)));
+
+        JobDetailResponse result = service.submit(UID, AUTH, JOB_ID);
+
+        assertThat(result.status()).isEqualTo("REVIEWING");
+        assertThat(result.review().riskLevel()).isEqualTo("MEDIUM");
+        assertThat(result.review().summary()).isEqualTo("合规检查服务暂不可用，已转人工审核（本地敏感词命中 2 项）");
+        assertThat(result.review().hitItems()).isEqualTo(expectedHits);
+        verify(jobRepository).updateStatus(JOB_ID, "REVIEWING", null);
+    }
+
+    @Test
+    void submit_aiDegradedNoLocalHit_keepsDegradedSummary() {
+        when(jobRepository.findByIdForUpdate(JOB_ID))
+                .thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, "负责后端开发")));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+        when(riskClient.fetchRules()).thenReturn(Optional.of(rules(true, true,
+                word("刷单兼职", "传销刷单", "HIGH"))));
+        when(aiClient.checkCompliance(anyString(), anyString(), any())).thenReturn(Optional.empty());
+        JsonNode noHits = objectMapper.createArrayNode();
+        when(reviewRepository.insert(eq(JOB_ID), isNull(), eq(noHits), eq(JobService.COMPLIANCE_DEGRADED_SUMMARY)))
+                .thenReturn(605L);
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.REVIEWING)));
+
+        JobDetailResponse result = service.submit(UID, AUTH, JOB_ID);
+
+        assertThat(result.review().riskLevel()).isNull();
+        assertThat(result.review().summary()).isEqualTo(JobService.COMPLIANCE_DEGRADED_SUMMARY);
+        assertThat(result.review().hitItems()).isEmpty();
+    }
+
+    @Test
+    void submit_rulesPresentNoLocalHit_behavesAsBefore() {
+        when(jobRepository.findByIdForUpdate(JOB_ID))
+                .thenReturn(Optional.of(job(JobStatus.DRAFT, COMPANY_ID, "负责后端开发")));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED")));
+        when(riskClient.fetchRules()).thenReturn(Optional.of(rules(true, true,
+                word("刷单兼职", "传销刷单", "HIGH"))));
+        JsonNode aiHits = json("[{\"category\":\"歧视性表述\",\"keyword\":\"限男性\",\"reason\":\"性别歧视\"}]");
+        when(aiClient.checkCompliance("Java后端开发工程师", "负责后端开发", "某某科技"))
+                .thenReturn(Optional.of(new AiClient.ComplianceResult("HIGH", aiHits, "存在高风险表述")));
+        when(reviewRepository.insert(JOB_ID, "HIGH", aiHits, "存在高风险表述")).thenReturn(608L);
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(job(JobStatus.REVIEWING)));
+
+        JobDetailResponse result = service.submit(UID, AUTH, JOB_ID);
+
+        assertThat(result.review().riskLevel()).isEqualTo("HIGH");
+        assertThat(result.review().summary()).isEqualTo("存在高风险表述");
+        assertThat(result.review().hitItems()).isEqualTo(aiHits);
+        verify(reviewRepository).insert(JOB_ID, "HIGH", aiHits, "存在高风险表述");
+    }
+
+    @Test
+    void jobSensitiveBlockedErrorCode_is40015() {
+        assertThat(JobErrorCode.JOB_SENSITIVE_BLOCKED.code()).isEqualTo(40015);
+        assertThat(JobErrorCode.JOB_SENSITIVE_BLOCKED.message()).isEqualTo("职位内容包含高风险敏感词，请修改后重试");
     }
 
     // ------------------------------------------------------------------ pause / resume / offline

@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 中枢管理端接口（HUB-05，M4_CONTRACTS §3.3 {@code /api/hub/admin}）。
  *
- * <p>全部要求 role=ADMIN（不符合 20003）；无 Token 由 {@code AuthInterceptor} 返回 401（20001）；
+ * <p>全部要求 role=ADMIN 且具备权限点 {@code log:view}（不符合或缺少权限点 20003）；无 Token 由 {@code AuthInterceptor} 返回 401（20001）；
  * 本控制器不标 {@code @PublicApi}，受 {@code /api/**} 拦截器保护。</p>
  *
  * @author zhipinyuntu
@@ -40,7 +40,7 @@ public class HubAdminController {
             @RequestParam(value = "keyword", required = false) String keyword,
             @RequestParam(value = "page", required = false, defaultValue = "1") int page,
             @RequestParam(value = "pageSize", required = false, defaultValue = "10") int pageSize) {
-        Roles.requireAdmin();
+        Roles.requireAdmin("log:view");
         return Result.ok(hubTaskAdminService.listTasks(status, taskType, keyword, page, pageSize));
     }
 }

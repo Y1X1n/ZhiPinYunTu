@@ -121,6 +121,23 @@
 - H5 浏览器实测（Headless Chrome 159 CDP 375×812，真实账号 / 真实面试邀约 / 假麦克风喂入 TTS 合成语音）：开关默认关 → 打开即请求 `/api/ai/voice/tts` 200 `audio/wav` 并进入「停止播放」；停止 →「播放题目」，再次点击重播且不重复请求 TTS；点击「语音作答」→ 录制 → 本地转 WAV → `/transcribe` 200 → 文本框自动填入「你好，欢迎参加本次AI面试，请先做一个简单的自我介绍。…」并提示「语音识别完成，已填入回答」；无 JS 异常。截图：`docs/acceptance/screenshots/voice/h5_interview_tts_on.png`、`h5_interview_voice_answer.png`。
 - 前端构建：`pnpm --filter h5-web build`（vue-tsc + vite）通过；`encodeWavPcm16` 以 Node 直跑 + Python `wave` 校验（16kHz / 单声道 / 16-bit / 1.00s，峰值 ±16384）。
 
+## 3.6 管理端「用户与系统」补全验收（M7，2026-12-21 晚追加）
+
+**交付**：`/admin/roles` 管理员与角色（ADM-USR-02/03）+ `/admin/settings` 系统配置（ADM-SYS-01/02/04），按 `docs/M7_CONTRACTS.md` 实现：
+- **RBAC**：10 个权限点（总览 2 / 审核与风控 4 / 用户与系统 4）+ 通配 `*`；内置角色 超级管理员（`*`）/ 审核员 / 运营；JWT 增加 `perms` claim（`AuthUser.permissions` 为 null 的旧 Token/单测构造视为不受限）；`AdminPermissions` 守卫接入 company / job / fair / analytics / hub / user 全部管理端接口（缺权限点 → 20003「无权限访问该功能」）；admin-web 通过 `GET /api/user/admin/me` 过滤菜单并做路由守卫，顶栏显示角色名。
+- **管理员账号**：管理员列表 / 创建 / 启禁用 / 改角色 / 重置密码；自身与 SUPER_ADMIN 账号保护（21006，SUPER_ADMIN 账号仅本人可重置自己密码）；角色 CRUD（内置保护 21004、被引用 21005、编码重复 21003、角色不存在 21002）。
+- **系统配置**：数据字典（5 类 52 项种子，增删改 / 排序 / 启停；公开 `GET /api/user/dicts` → hr-web 职位编辑 4 字段与企业入驻行业/城市改为 `el-select filterable allow-create` 消费）；公告管理（公告 NOTICE / 横幅 BANNER，启停、排序、生效时间窗；公开 `GET /api/user/announcements/active` → h5 首页展示横幅卡片 + 公告条）；风控规则（本地敏感词检测开关 + 命中高风险禁止提交开关；敏感词库单增 / 批量 / 启停；内部 `GET /api/user/internal/risk/sensitive-words` 供 job-service 调用）。
+- **职位提交联动**：job-service `RiskClient`（失败降级 Optional.empty 不阻塞）→ `JobService.submit` 本地扫描 `title+description`，`blockOnHigh=true` 且命中 HIGH → 40015（不调 AI、不改状态、不写 review）；否则与 AI-CRC-01 合并：hitItems 去重追加（`{category, keyword, reason: 命中平台敏感词库（…）}`）、riskLevel 取最高等级、summary 追加本地命中数 / 降级文案。
+- 迁移 `V3__admin_rbac.sql`、`V4__system_config.sql`；新错误码 21002–21007、40015（docs/error-codes.md）。
+
+**验证（真实中间件 + 真实 DeepSeek + 真实浏览器）**：
+- 后端全量 `mvn install`：**1068** 项单测全绿（common 47 / gateway 12 / user 159 / company 96 / job 193 / resume 139 / application 187 / fair 69 / notify 19 / analytics 71 / hub 76）。
+- **M7 E2E：78 / 78 通过**（`scripts/e2e/e2e_m7.py`，经网关 18080）：A 管理员登录/权限目录 10 项/3 内置角色；B 角色 CRUD 与校验（21003/21004/21002/10002）；C 创建受限角色+管理员 → 新管理员登录验证跨服务 RBAC（内容风控放行；认证审核/用户管理/系统配置/运营洞察 20003）→ 角色补权后旧 token 仍 20003、重登生效 → 禁用后登录 20005 → 重置密码（旧 20004 / 新成功）→ 自身与 SUPER_ADMIN 账号 21006 → 被引用角色 21005 → 改绑 AUDITOR 后删除自定义角色成功；D 字典增删改启停与公开接口联动（21007/10002）；E 公告生效时间窗、sortOrder、下线、非法 linkUrl/时间区间；F 风控配置读写、敏感词单增（重复大小写不敏感 10002）、批量（created=2/skipped=1）、停用后内部接口不返回、内部接口无 token 403/20003、含敏感词职位提交 40015（状态仍 DRAFT、未写 review）→ 关闭拦截后提交进入 REVIEWING 且 `riskLevel=HIGH`、hitItems 含本地敏感词（AI summary 追加「本地敏感词检测命中 1 项」）；脚本 finally 恢复配置并清理测试数据（已复核：`blockOnHigh=false`、敏感词回到 6 条种子、生效公告为空）。
+- 回归：M1+M2 E2E **35 / 35**、M3 E2E **19 / 19** 通过。
+- **M7 UI 检查：10 / 10 通过**（`scripts/e2e/ui_check_m7.mjs`，Headless Chrome CDP）：`/admin/roles` 渲染管理员表格（含超级管理员/审核员）、分类权限新建角色对话框（10 权限点）、关闭对话框、无控制台异常；`/admin/settings` 数据字典（城市含上海）、公告管理、风控规则三 Tab 渲染与切换。额外真实浏览器验证：受限角色（审核员）登录后侧栏仅显示 数据总览 / 认证审核 / 内容风控 / 举报处理，无 数据报表 / 招聘会管理 / 用户管理 / 管理员与角色 / 操作日志 / 系统配置，顶栏显示「审核员」，直接访问 `/admin/settings` 被路由守卫重定向到 `/admin/dashboard`；H5 首页展示生效横幅卡片与公告条；hr-web 新建职位「职位类别」下拉展开字典 43 项（技术/产品/设计/运营/市场/销售/人事行政/财务…）。
+- 构建：`pnpm --filter admin-web build`、`hr-web`、`h5-web` 全部通过。
+- 截图：`docs/acceptance/screenshots/admin_roles.png`、`admin_roles_dialog.png`、`admin_settings_dicts.png`、`admin_settings_announcements.png`、`admin_settings_risk.png`、`admin_auditor_menu.png`、`h5_home_announcement.png`、`hr_job_dict_select.png`。
+
 ## 4. 明确未完成 / 延期项（如实记录，M0–M6 后更新）
 
 | 项 | 状态 | 原因/说明 |
@@ -128,7 +145,7 @@
 | 通知邮件 / 短信通道（NTF-03/04/05、ACC-06 短信验证码） | 未实现 | D6：待供应商账号与签名/模板报备；站内信（P0）已覆盖全部关键事件 |
 | Milvus 向量召回（AI-MTC-01、AI-MTC-03 向量部分） | 延期 | D19：DeepSeek 无 embedding 接口；ES + 简历意向/技能规则版（职位推荐、人才搜索、按职位推荐候选人）已上线；Milvus 容器已就绪 |
 | 语音 TTS 播报（AI-VOC-02 / JS-INT-04） | ~~未实现（P1）~~ → ✅ 已补齐（2026-12-21，D21） | 原按 D20 记录「DeepSeek 官方 API 无音频端点」延后；复核官方 Tools API 实际提供 `/v1/tools/tts` 与 `/v1/tools/asr`，已实现真实 TTS、H5 开关式播报（默认关）与官方 ASR 对齐（H5 录音转 16kHz WAV），验证见 §3.5 |
-| 管理端：细粒度角色权限配置界面、数据字典、系统配置/公告、风控规则配置、警告类分级处置 | 未实现 | 当前管理端按 ADMIN 角色硬校验；操作日志、中枢任务观测、企业冻结/解冻、举报处置已完成 |
+| 管理端：警告类分级处置（警告 / 禁用账号 / 冻结企业分级） | 部分未实现（延期） | 角色权限配置（RBAC 10 权限点）、管理员账号、数据字典、公告管理、风控规则配置已于 M7 补齐（见 §3.6）；「警告」动作与分级策略未实现，既有处置能力为 禁用账号 / 冻结企业 / 驳回或下架职位 |
 | 第三方渠道分发（CHN-*） | 未实现 | D15 二期再做（P2） |
 | AI 预测类分析（AI-ANL-02）、通知偏好、报表导出等 P2 项 | 未实现 | P2 远期 |
 
@@ -153,6 +170,7 @@ NACOS_ENABLED=true "$JAVA_HOME/bin/java" -jar backend/zpy-gateway/target/zpy-gat
 cd ai-service
 PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe ../scripts/e2e/e2e_m1_m2.py   # M1+M2 35 项（J1–J3 含真实 TTS→ASR 回环）
 PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe ../scripts/e2e/e2e_m3.py      # M3 19 项
+PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe ../scripts/e2e/e2e_m7.py      # M7 78 项（RBAC/管理员/字典/公告/风控规则）
 
 # 4) 前端（三端 dev）
 cd frontend && pnpm --filter hr-web dev & pnpm --filter h5-web dev & pnpm --filter admin-web dev &

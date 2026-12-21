@@ -33,6 +33,7 @@
 | 40012 | JOB_COMPANY_REQUIRED | 请先完成企业入驻与认证 | HR-JOB-03 | 启用（M1） |
 | 40013 | AI_GENERATE_FAILED | 智能生成失败，请稍后重试 | HR-JOB-02 | 启用（M1） |
 | 40014 | JOB_REVIEW_NOT_FOUND | 审核任务不存在 | ADM-CRC-01 | 启用（M1） |
+| 40015 | JOB_SENSITIVE_BLOCKED | 职位内容包含高风险敏感词，请修改后重试 | job-service 提交发布（风控规则 blockOnHigh，M7） | 启用（M7） |
 | 40030 | APPLICATION_NOT_FOUND | 投递记录不存在 | application-service | 启用（M1） |
 | 41001 | RESUME_NOT_FOUND | 简历不存在 | resume-service | 启用（M1） |
 | 41003 | AI_DIAGNOSE_FAILED | 简历诊断失败，请稍后重试 | JS-RES-03 | 启用（M1） |
@@ -55,6 +56,12 @@
 | 40049 | CONVERSATION_NOT_FOUND | 会话不存在 | application-service | 启用（M2） |
 | 40050 | REPORT_NOT_READY | 面试评估报告生成中，请稍后重试 | HR-INT-03 | 启用（M2） |
 | 21001 | USER_NOT_FOUND | 用户不存在 | user-service 管理端 | 启用（M3） |
+| 21002 | ADMIN_ROLE_NOT_FOUND | 管理员角色不存在 | user-service 管理员与角色 | 启用（M7） |
+| 21003 | ADMIN_ROLE_CODE_EXISTS | 角色编码已存在 | user-service 角色创建 | 启用（M7） |
+| 21004 | ADMIN_ROLE_BUILTIN | 内置管理员角色不可修改或删除 | user-service 角色修改/删除 | 启用（M7） |
+| 21005 | ADMIN_ROLE_IN_USE | 该角色下仍有管理员账号，不可删除 | user-service 角色删除 | 启用（M7） |
+| 21006 | ADMIN_ACCOUNT_PROTECTED | 该管理员账号受保护，不可执行此操作 | 操作自身 / SUPER_ADMIN 账号保护 | 启用（M7） |
+| 21007 | CONFIG_NOT_FOUND | 配置记录不存在 | 字典项 / 公告 / 敏感词不存在 | 启用（M7） |
 | 40060 | REPORT_NOT_FOUND | 举报记录不存在 | job-service | 启用（M3） |
 | 40061 | REPORT_STATE_INVALID | 该举报已处理 | job-service | 启用（M3） |
 | 42001 | FAIR_NOT_FOUND | 招聘会不存在 | fair-service | 启用（M3） |

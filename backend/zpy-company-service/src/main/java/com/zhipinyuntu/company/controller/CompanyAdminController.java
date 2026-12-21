@@ -19,7 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 管理端企业认证审核接口（ADM-AUD-01 ~ ADM-AUD-04，M1_CONTRACTS §2 `/api/company/admin/audits`）。
  *
- * <p>全部要求 role=ADMIN（不符合 20003）。</p>
+ * <p>全部要求 role=ADMIN 且具备权限点 {@code audit:company}（不符合或缺少权限点 20003）。</p>
  *
  * @author zhipinyuntu
  */
@@ -42,7 +42,7 @@ public class CompanyAdminController {
             @RequestParam(value = "page", required = false, defaultValue = "1") int page,
             @RequestParam(value = "pageSize", required = false, defaultValue = "10") int pageSize,
             @RequestParam(value = "keyword", required = false) String keyword) {
-        Roles.requireAdmin();
+        Roles.requireAdmin("audit:company");
         return Result.ok(companyAuditService.listAudits(status, page, pageSize, keyword));
     }
 
@@ -51,7 +51,7 @@ public class CompanyAdminController {
      */
     @GetMapping("/{companyId}")
     public Result<AuditDetailResponse> getAuditDetail(@PathVariable("companyId") long companyId) {
-        Roles.requireAdmin();
+        Roles.requireAdmin("audit:company");
         return Result.ok(companyAuditService.getAuditDetail(companyId));
     }
 
@@ -60,7 +60,7 @@ public class CompanyAdminController {
      */
     @PostMapping("/{companyId}/approve")
     public Result<CompanyResponse> approve(@PathVariable("companyId") long companyId) {
-        long adminUid = Roles.requireAdmin();
+        long adminUid = Roles.requireAdmin("audit:company");
         return Result.ok(companyAuditService.approve(companyId, adminUid));
     }
 
@@ -71,7 +71,7 @@ public class CompanyAdminController {
     @PostMapping("/{companyId}/reject")
     public Result<CompanyResponse> reject(@PathVariable("companyId") long companyId,
                                           @Valid @RequestBody RejectRequest request) {
-        long adminUid = Roles.requireAdmin();
+        long adminUid = Roles.requireAdmin("audit:company");
         return Result.ok(companyAuditService.reject(companyId, adminUid, request.reason()));
     }
 }

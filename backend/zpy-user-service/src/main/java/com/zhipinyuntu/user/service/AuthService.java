@@ -5,6 +5,7 @@ import com.zhipinyuntu.common.auth.JwtService;
 import com.zhipinyuntu.common.auth.PasswordHasher;
 import com.zhipinyuntu.common.error.BizException;
 import com.zhipinyuntu.common.error.CommonErrorCode;
+import com.zhipinyuntu.user.domain.AdminRole;
 import com.zhipinyuntu.user.domain.User;
 import com.zhipinyuntu.user.domain.UserRole;
 import com.zhipinyuntu.user.domain.UserStatus;
@@ -12,6 +13,7 @@ import com.zhipinyuntu.user.dto.AuthResponse;
 import com.zhipinyuntu.user.dto.LoginRequest;
 import com.zhipinyuntu.user.dto.RegisterRequest;
 import com.zhipinyuntu.user.dto.UserResponse;
+import com.zhipinyuntu.user.repository.AdminRoleRepository;
 import com.zhipinyuntu.user.repository.UserRepository;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -19,9 +21,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.util.List;
 
 /**
  * 认证业务（ACC-01 注册 / ACC-02 登录）：手机号 + 密码，BCrypt 存库，HS256 JWT 会话。
+ *
+ * <p>M7_CONTRACTS §0.3：ADMIN 登录时按 {@code admin_role_id} 关联角色权限写入 Token {@code perms} claim
+ * （角色缺失兜底 {@code ["*"]}）；SEEKER / HR 不写 {@code perms}。</p>
  *
  * @author zhipinyuntu
  */
@@ -31,11 +37,14 @@ public class AuthService {
     private final UserRepository userRepository;
     private final PasswordHasher passwordHasher;
     private final JwtService jwtService;
+    private final AdminRoleRepository adminRoleRepository;
 
-    public AuthService(UserRepository userRepository, PasswordHasher passwordHasher, JwtService jwtService) {
+    public AuthService(UserRepository userRepository, PasswordHasher passwordHasher, JwtService jwtService,
+                       AdminRoleRepository adminRoleRepository) {
         this.userRepository = userRepository;
         this.passwordHasher = passwordHasher;
         this.jwtService = jwtService;
+        this.adminRoleRepository = adminRoleRepository;
     }
 
     /**
@@ -81,7 +90,18 @@ public class AuthService {
     }
 
     private AuthResponse issueToken(User user) {
-        IssuedToken issued = jwtService.createToken(user.id(), user.role());
+        IssuedToken issued;
+        if (UserRole.ADMIN.name().equals(user.role())) {
+            // ADMIN：按绑定角色取权限点写入 Token；角色缺失（未绑定 / 已删除）兜底全部权限
+            List<String> permissions = user.adminRoleId() == null
+                    ? List.of("*")
+                    : adminRoleRepository.findById(user.adminRoleId())
+                            .map(AdminRole::permissions)
+                            .orElse(List.of("*"));
+            issued = jwtService.createToken(user.id(), user.role(), permissions);
+        } else {
+            issued = jwtService.createToken(user.id(), user.role());
+        }
         OffsetDateTime expiresAt = OffsetDateTime.ofInstant(issued.expiresAt(), ZoneId.systemDefault());
         return new AuthResponse(issued.token(), expiresAt, UserResponse.from(user));
     }

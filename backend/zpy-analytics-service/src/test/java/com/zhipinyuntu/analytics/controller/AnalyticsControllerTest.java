@@ -214,4 +214,76 @@ class AnalyticsControllerTest {
         assertThat(result.code()).isZero();
         assertThat(result.data()).isSameAs(expected);
     }
+
+    // ------------------------------------------------------------------ 权限点（M7_CONTRACTS §0.1 / §3.2）
+
+    @Test
+    void adminDashboard_adminWithoutDashboardOrAnalyticsPermission_forbidden20003WithMessage() {
+        UserContext.set(new AuthUser(1, "ADMIN", List.of("audit:company", "log:view")));
+
+        assertThatThrownBy(controller::adminDashboard).isInstanceOfSatisfying(BizException.class, ex -> {
+            assertThat(ex.getCode()).isEqualTo(20003);
+            assertThat(ex.getMessage()).isEqualTo("无权限访问该功能");
+        });
+        verifyNoInteractions(analyticsService);
+    }
+
+    @Test
+    void adminDashboard_adminWithEitherDashboardOrAnalyticsPermission_allowed() {
+        AdminDashboardResponse dashboard = adminDashboard();
+        when(analyticsService.adminDashboard()).thenReturn(dashboard);
+
+        for (String perm : new String[]{"dashboard:view", "analytics:view", "*"}) {
+            UserContext.set(new AuthUser(1, "ADMIN", List.of(perm)));
+            Result<AdminDashboardResponse> result = controller.adminDashboard();
+            assertThat(result.code()).as("perm %s", perm).isZero();
+            assertThat(result.data()).as("perm %s", perm).isSameAs(dashboard);
+        }
+    }
+
+    @Test
+    void adminInsight_adminWithDashboardViewOnly_forbidden20003WithMessage() {
+        UserContext.set(new AuthUser(1, "ADMIN", List.of("dashboard:view")));
+
+        assertThatThrownBy(controller::adminInsight).isInstanceOfSatisfying(BizException.class, ex -> {
+            assertThat(ex.getCode()).isEqualTo(20003);
+            assertThat(ex.getMessage()).isEqualTo("无权限访问该功能");
+        });
+        verifyNoInteractions(analyticsService);
+    }
+
+    @Test
+    void adminInsight_adminWithAnalyticsView_allowed() {
+        UserContext.set(new AuthUser(1, "ADMIN", List.of("analytics:view")));
+        InsightResponse insight = new InsightResponse("平台总结", List.of("h1"), List.of("s1"));
+        when(analyticsService.adminInsight()).thenReturn(insight);
+
+        Result<InsightResponse> result = controller.adminInsight();
+
+        assertThat(result.code()).isZero();
+        assertThat(result.data()).isSameAs(insight);
+    }
+
+    @Test
+    void auditLogs_adminWithoutLogViewPermission_forbidden20003WithMessage() {
+        UserContext.set(new AuthUser(1, "ADMIN", List.of("dashboard:view", "analytics:view")));
+
+        assertThatThrownBy(() -> controller.auditLogs(null, 1, 10)).isInstanceOfSatisfying(BizException.class, ex -> {
+            assertThat(ex.getCode()).isEqualTo(20003);
+            assertThat(ex.getMessage()).isEqualTo("无权限访问该功能");
+        });
+        verifyNoInteractions(auditLogService);
+    }
+
+    @Test
+    void auditLogs_adminWithLogViewPermission_delegatesToService() {
+        UserContext.set(new AuthUser(1, "ADMIN", List.of("log:view")));
+        PageResult<AuditLogItem> expected = PageResult.of(0L, 1, 10, List.of());
+        when(auditLogService.listAuditLogs(null, 1, 10)).thenReturn(expected);
+
+        Result<PageResult<AuditLogItem>> result = controller.auditLogs(null, 1, 10);
+
+        assertThat(result.code()).isZero();
+        assertThat(result.data()).isSameAs(expected);
+    }
 }

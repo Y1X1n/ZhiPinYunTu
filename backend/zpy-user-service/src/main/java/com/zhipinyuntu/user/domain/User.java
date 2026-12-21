@@ -5,6 +5,8 @@ import java.time.Instant;
 /**
  * 用户持久化实体，对应表 {@code user_svc.users}（仅用于 service/repository 内部，不直接对外返回）。
  *
+ * <p>{@code adminRoleId} 仅对 {@code role = ADMIN} 有意义（M7 ADM-USR-03），普通用户为 null。</p>
+ *
  * @author zhipinyuntu
  */
 public record User(
@@ -15,6 +17,7 @@ public record User(
         String avatarUrl,
         String role,
         String status,
+        Long adminRoleId,
         Instant createdAt,
         Instant updatedAt
 ) {

@@ -15,6 +15,7 @@ import org.springframework.web.client.RestClient;
  *   <li>{@code aiComplianceRestClient}：AI 内容合规检查（读取 60s）；</li>
  *   <li>{@code companyRestClient}：company-service（连接 2s / 读取 5s）；</li>
  *   <li>{@code resumeRestClient}：resume-service（连接 1s / 读取 3s，用于推荐降级）；</li>
+ *   <li>{@code userRestClient}：user-service（连接 1s / 读取 3s，用于风控敏感词规则，M7_CONTRACTS §3.1）；</li>
  *   <li>{@code esRestClient}：Elasticsearch（连接 1s / 读取 5s，失败回退 PG）。</li>
  * </ul>
  *
@@ -44,6 +45,12 @@ public class RestClientConfig {
     @Bean
     public RestClient resumeRestClient(RestClient.Builder builder,
                                        @Value("${zpy.resume-service-url:http://127.0.0.1:8104}") String baseUrl) {
+        return builder.baseUrl(baseUrl).requestFactory(requestFactory(1_000, 3_000)).build();
+    }
+
+    @Bean
+    public RestClient userRestClient(RestClient.Builder builder,
+                                     @Value("${zpy.user-service-url:http://127.0.0.1:8101}") String baseUrl) {
         return builder.baseUrl(baseUrl).requestFactory(requestFactory(1_000, 3_000)).build();
     }
 

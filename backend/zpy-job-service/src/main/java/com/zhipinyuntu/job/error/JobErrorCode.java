@@ -21,6 +21,8 @@ public enum JobErrorCode implements ErrorCode {
     AI_GENERATE_FAILED(40013, "智能生成失败，请稍后重试"),
     /** 审核任务不存在（职位无对应的风控审核记录）。 */
     JOB_REVIEW_NOT_FOUND(40014, "审核任务不存在"),
+    /** 职位内容包含高风险敏感词，请修改后重试（M7_CONTRACTS §3.1，blockOnHigh）。 */
+    JOB_SENSITIVE_BLOCKED(40015, "职位内容包含高风险敏感词，请修改后重试"),
     /** 举报记录不存在（M3）。 */
     REPORT_NOT_FOUND(40060, "举报记录不存在"),
     /** 该举报已处理（M3）。 */

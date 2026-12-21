@@ -1,49 +1,17 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { clearAuth, getUser } from '@zpy/shared';
-
-interface MenuItem {
-  path: string;
-  title: string;
-}
-
-interface MenuGroup {
-  label: string;
-  items: MenuItem[];
-}
-
-/** 侧栏菜单分组（总览 / 审核与风控 / 用户与系统） */
-const MENU_GROUPS: MenuGroup[] = [
-  {
-    label: '总览',
-    items: [
-      { path: '/admin/dashboard', title: '数据总览' },
-      { path: '/admin/analytics', title: '数据报表' },
-    ],
-  },
-  {
-    label: '审核与风控',
-    items: [
-      { path: '/admin/company-audits', title: '认证审核' },
-      { path: '/admin/content-reviews', title: '内容风控' },
-      { path: '/admin/reports', title: '举报处理' },
-      { path: '/admin/fairs', title: '招聘会管理' },
-    ],
-  },
-  {
-    label: '用户与系统',
-    items: [
-      { path: '/admin/users', title: '用户管理' },
-      { path: '/admin/roles', title: '管理员与角色' },
-      { path: '/admin/logs', title: '操作日志' },
-      { path: '/admin/settings', title: '系统配置' },
-    ],
-  },
-];
-
-const menuItems: MenuItem[] = MENU_GROUPS.flatMap((group) => group.items);
+import {
+  ADMIN_MENU_GROUPS,
+  ADMIN_MENU_ITEMS,
+  adminMe,
+  adminMeState,
+  hasAdminPermission,
+  loadAdminMe,
+  resetAdminMe,
+} from '../utils/adminPermissions';
 
 const ROLE_LABELS: Record<string, string> = {
   ADMIN: '管理员',
@@ -57,19 +25,39 @@ const router = useRouter();
 // 顶栏展示的当前用户昵称（登录成功时由 setAuth 写入本地；无昵称回退手机号）
 const currentUser = getUser();
 const nickname = currentUser?.nickname || currentUser?.phone || '未登录';
-const roleLabel = currentUser?.role ? ROLE_LABELS[currentUser.role] ?? currentUser.role : '未登录';
+// 顶栏角色文案优先显示当前管理员绑定的角色名称（GET /user/admin/me），回退本地角色映射
+const roleLabel = computed(() => {
+  const roleName = adminMe.roleName?.trim();
+  if (roleName) {
+    return roleName;
+  }
+  return currentUser?.role ? ROLE_LABELS[currentUser.role] ?? currentUser.role : '未登录';
+});
 
-// 退出登录（ACC-02）：清除本地 token / 用户信息并回到登录页
+// 仅渲染当前管理员有权限的菜单分组（加载完成前菜单为空，由占位文案承接）
+const visibleGroups = computed(() =>
+  ADMIN_MENU_GROUPS.map((group) => ({
+    label: group.label,
+    items: group.items.filter((item) => hasAdminPermission(item.perm)),
+  })).filter((group) => group.items.length > 0),
+);
+
+// 菜单加载完成但无任何可访问菜单（如 /me 加载失败或角色无权限）
+const showMenuPlaceholder = computed(
+  () => adminMeState.loaded && visibleGroups.value.length === 0,
+);
+
+// 退出登录（ACC-02）：清除本地 token / 用户信息与权限缓存并回到登录页
 function onLogout(): void {
   clearAuth();
+  resetAdminMe();
   ElMessage.success('已退出登录');
   void router.replace('/admin/login');
 }
 
 // 详情页 / 子页高亮所属菜单（取最长前缀匹配）
 const activeMenu = computed(() => {
-  const matched = menuItems
-    .map((item) => item.path)
+  const matched = ADMIN_MENU_ITEMS.map((item) => item.path)
     .filter((path) => route.path === path || route.path.startsWith(`${path}/`))
     .sort((a, b) => b.length - a.length);
   return matched[0] ?? route.path;
@@ -79,8 +67,14 @@ const pageTitle = computed(() => (typeof route.meta.title === 'string' ? route.m
 
 // 顶栏标题前的分组眉标（如「审核与风控 / 认证审核列表」）
 const activeGroup = computed(() => {
-  const group = MENU_GROUPS.find((item) => item.items.some((menu) => menu.path === activeMenu.value));
+  const group = ADMIN_MENU_GROUPS.find((item) =>
+    item.items.some((menu) => menu.path === activeMenu.value),
+  );
   return group?.label ?? '';
+});
+
+onMounted(() => {
+  void loadAdminMe();
 });
 </script>
 
@@ -96,18 +90,28 @@ const activeGroup = computed(() => {
       </router-link>
 
       <nav class="layout-menu" aria-label="管理端导航">
-        <div v-for="group in MENU_GROUPS" :key="group.label" class="menu-group">
-          <div class="menu-group-label zpy-eyebrow">{{ group.label }}</div>
-          <router-link
-            v-for="item in group.items"
-            :key="item.path"
-            :to="item.path"
-            class="menu-item"
-            :class="{ 'is-active': activeMenu === item.path }"
-          >
-            {{ item.title }}
-          </router-link>
+        <div v-if="!adminMeState.loaded" class="menu-placeholder" role="status">
+          <span class="menu-placeholder-line" />
+          <span class="menu-placeholder-line menu-placeholder-line--short" />
+          <span class="menu-placeholder-text">正在加载菜单…</span>
         </div>
+        <template v-else>
+          <div v-for="group in visibleGroups" :key="group.label" class="menu-group">
+            <div class="menu-group-label zpy-eyebrow">{{ group.label }}</div>
+            <router-link
+              v-for="item in group.items"
+              :key="item.path"
+              :to="item.path"
+              class="menu-item"
+              :class="{ 'is-active': activeMenu === item.path }"
+            >
+              {{ item.title }}
+            </router-link>
+          </div>
+          <div v-if="showMenuPlaceholder" class="menu-placeholder" role="status">
+            <span class="menu-placeholder-text">暂无可访问的菜单</span>
+          </div>
+        </template>
       </nav>
     </el-aside>
 
@@ -210,6 +214,47 @@ const activeGroup = computed(() => {
 
 .menu-group-label {
   padding: 0 12px 6px;
+}
+
+.menu-placeholder {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+.menu-placeholder-line {
+  height: 10px;
+  background-color: var(--zpy-surface-3);
+  border-radius: 5px;
+  animation: menu-placeholder-pulse 1.4s ease-in-out infinite;
+}
+
+.menu-placeholder-line--short {
+  width: 62%;
+}
+
+.menu-placeholder-text {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--zpy-ink-3);
+}
+
+@keyframes menu-placeholder-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu-placeholder-line {
+    animation: none;
+  }
 }
 
 .menu-item {

@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 管理端招聘会管理与参展报名审核接口（M3_CONTRACTS §1 `/api/fair/admin`）。
  *
- * <p>全部要求 role=ADMIN（不符合 20003）。列表 {@code status} 为空 / 缺省时返回全部记录
+ * <p>全部要求 role=ADMIN 且具备权限点 {@code fair:manage}（不符合或缺少权限点 20003）。列表 {@code status} 为空 / 缺省时返回全部记录
  * （前端「全部」即不传），传具体值则精确过滤。</p>
  *
  * @author zhipinyuntu
@@ -44,7 +44,7 @@ public class FairAdminController {
             @RequestParam(value = "status", required = false) String status,
             @RequestParam(value = "page", required = false, defaultValue = "1") int page,
             @RequestParam(value = "pageSize", required = false, defaultValue = "10") int pageSize) {
-        Roles.requireAdmin();
+        Roles.requireAdmin("fair:manage");
         return Result.ok(fairAdminService.listFairs(status, page, pageSize));
     }
 
@@ -54,7 +54,7 @@ public class FairAdminController {
      */
     @PostMapping("/fairs")
     public Result<FairAdminResponse> createFair(@Valid @RequestBody CreateFairRequest request) {
-        long adminUid = Roles.requireAdmin();
+        long adminUid = Roles.requireAdmin("fair:manage");
         return Result.ok(fairAdminService.createFair(adminUid, request));
     }
 
@@ -64,7 +64,7 @@ public class FairAdminController {
     @PutMapping("/fairs/{id}")
     public Result<FairAdminResponse> updateFair(@PathVariable("id") long id,
                                                 @Valid @RequestBody UpdateFairRequest request) {
-        Roles.requireAdmin();
+        Roles.requireAdmin("fair:manage");
         return Result.ok(fairAdminService.updateFair(id, request));
     }
 
@@ -73,7 +73,7 @@ public class FairAdminController {
      */
     @PostMapping("/fairs/{id}/publish")
     public Result<FairAdminResponse> publish(@PathVariable("id") long id) {
-        Roles.requireAdmin();
+        Roles.requireAdmin("fair:manage");
         return Result.ok(fairAdminService.publish(id));
     }
 
@@ -82,7 +82,7 @@ public class FairAdminController {
      */
     @PostMapping("/fairs/{id}/offline")
     public Result<FairAdminResponse> offline(@PathVariable("id") long id) {
-        Roles.requireAdmin();
+        Roles.requireAdmin("fair:manage");
         return Result.ok(fairAdminService.offline(id));
     }
 
@@ -95,7 +95,7 @@ public class FairAdminController {
             @RequestParam(value = "status", required = false) String status,
             @RequestParam(value = "page", required = false, defaultValue = "1") int page,
             @RequestParam(value = "pageSize", required = false, defaultValue = "10") int pageSize) {
-        Roles.requireAdmin();
+        Roles.requireAdmin("fair:manage");
         return Result.ok(fairAdminService.listParticipations(status, page, pageSize));
     }
 
@@ -104,7 +104,7 @@ public class FairAdminController {
      */
     @PostMapping("/participations/{id}/approve")
     public Result<AdminParticipationItem> approveParticipation(@PathVariable("id") long id) {
-        long adminUid = Roles.requireAdmin();
+        long adminUid = Roles.requireAdmin("fair:manage");
         return Result.ok(fairAdminService.approveParticipation(id, adminUid));
     }
 
@@ -114,7 +114,7 @@ public class FairAdminController {
     @PostMapping("/participations/{id}/reject")
     public Result<AdminParticipationItem> rejectParticipation(@PathVariable("id") long id,
                                                               @Valid @RequestBody RejectParticipationRequest request) {
-        long adminUid = Roles.requireAdmin();
+        long adminUid = Roles.requireAdmin("fair:manage");
         return Result.ok(fairAdminService.rejectParticipation(id, adminUid, request.reason()));
     }
 }

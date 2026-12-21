@@ -57,6 +57,7 @@ zpy:
   ai-service-url: ${AI_SERVICE_URL:http://127.0.0.1:8200}
   company-service-url: ${ZPY_COMPANY_SERVICE_URL:http://127.0.0.1:8102}
   resume-service-url: ${ZPY_RESUME_SERVICE_URL:http://127.0.0.1:8104}
+  user-service-url: ${ZPY_USER_SERVICE_URL:http://127.0.0.1:8101}
   internal-token: ${INTERNAL_TOKEN:zpy-internal-dev-token}
 
 management:

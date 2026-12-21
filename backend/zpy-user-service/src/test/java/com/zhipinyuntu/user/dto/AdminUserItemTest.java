@@ -21,7 +21,7 @@ class AdminUserItemTest {
     void jsonContainsContractFieldsOnlyAndNeverPassword() throws Exception {
         Instant created = Instant.parse("2026-12-20T02:00:00Z");
         User user = new User(7L, "13800001111", "$2a$10$secret-bcrypt-hash", "小红",
-                "https://cdn.example.com/a.png", "HR", "ACTIVE", created, created);
+                "https://cdn.example.com/a.png", "HR", "ACTIVE", null, created, created);
 
         // 与 Spring Boot 默认 Jackson 配置一致：日期时间输出 ISO-8601 字符串（非时间戳）
         ObjectMapper mapper = new ObjectMapper()

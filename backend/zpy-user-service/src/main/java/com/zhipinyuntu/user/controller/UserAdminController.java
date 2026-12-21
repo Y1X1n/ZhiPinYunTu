@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 管理端用户管理接口（ADM-USR-01，M3_CONTRACTS §4 {@code /api/user/admin}）。
  *
- * <p>全部要求 role=ADMIN（不符合 20003）；响应不含 passwordHash。</p>
+ * <p>全部要求 role=ADMIN 且拥有 {@code user:manage} 权限点（不符合 20003）；响应不含 passwordHash。</p>
  *
  * @author zhipinyuntu
  */
@@ -42,7 +42,7 @@ public class UserAdminController {
             @RequestParam(value = "status", required = false) String status,
             @RequestParam(value = "page", required = false, defaultValue = "1") int page,
             @RequestParam(value = "pageSize", required = false, defaultValue = "10") int pageSize) {
-        Roles.requireAdmin();
+        Roles.requireAdmin("user:manage");
         return Result.ok(adminUserService.listUsers(role, status, keyword, page, pageSize));
     }
 
@@ -54,7 +54,7 @@ public class UserAdminController {
     @PostMapping("/users/{id}/status")
     public Result<AdminUserItem> updateStatus(@PathVariable("id") long id,
                                               @Valid @RequestBody UpdateUserStatusRequest request) {
-        long adminUid = Roles.requireAdmin();
+        long adminUid = Roles.requireAdmin("user:manage");
         return Result.ok(adminUserService.updateStatus(adminUid, id, request.status()));
     }
 }

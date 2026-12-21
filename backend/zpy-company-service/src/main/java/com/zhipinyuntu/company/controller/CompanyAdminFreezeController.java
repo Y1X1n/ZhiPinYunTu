@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 管理端企业冻结 / 解冻接口（ADM-USR-04，M6_CONTRACTS §3 `/api/company/admin/companies`）。
  *
- * <p>全部要求 role=ADMIN（不符合 20003）；企业不存在 30003；操作幂等。</p>
+ * <p>全部要求 role=ADMIN 且具备权限点 {@code audit:company}（不符合或缺少权限点 20003）；企业不存在 30003；操作幂等。</p>
  *
  * @author zhipinyuntu
  */
@@ -34,7 +34,7 @@ public class CompanyAdminFreezeController {
     @PostMapping("/{companyId}/freeze")
     public Result<CompanyResponse> freeze(@PathVariable("companyId") long companyId,
                                           @Valid @RequestBody(required = false) FreezeRequest request) {
-        Roles.requireAdmin();
+        Roles.requireAdmin("audit:company");
         return Result.ok(companyFreezeService.freeze(companyId, request == null ? null : request.reason()));
     }
 
@@ -43,7 +43,7 @@ public class CompanyAdminFreezeController {
      */
     @PostMapping("/{companyId}/unfreeze")
     public Result<CompanyResponse> unfreeze(@PathVariable("companyId") long companyId) {
-        Roles.requireAdmin();
+        Roles.requireAdmin("audit:company");
         return Result.ok(companyFreezeService.unfreeze(companyId));
     }
 }
