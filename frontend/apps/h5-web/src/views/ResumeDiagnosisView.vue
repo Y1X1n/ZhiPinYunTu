@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import { showToast } from 'vant';
 import { diagnoseResume, getMyResumes } from '../api';
 import type { DiagnosisIssue, DiagnosisSuggestion, Resume, ResumeDiagnosis } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { diagnosisSeverityMeta } from '../utils/constants';
 import { formatDateTime, getErrorMessage, toText } from '../utils/format';
 import { goBackOr } from '../utils/navigation';
@@ -43,9 +44,7 @@ const score = computed(() => {
   return Math.min(100, Math.max(0, Math.round(value)));
 });
 
-const scoreText = computed(() => `${score.value}分`);
-const summaryText = computed(() => toText(diagnosis.value?.summary));
-const matchAdviceText = computed(() => toText(diagnosis.value?.matchAdvice));
+const summaryText = computed(() => toText(diagnosis.value?.summary));const matchAdviceText = computed(() => toText(diagnosis.value?.matchAdvice));
 
 const issues = computed<DiagnosisIssue[]>(() => {
   const list = diagnosis.value?.issues;
@@ -131,12 +130,18 @@ onMounted(() => {
 
     <div v-else-if="loadError" class="state-block">
       <p class="error-text">{{ loadError }}</p>
-      <van-button size="small" round type="primary" plain @click="loadResume">重试</van-button>
+      <van-button class="quiet-btn" size="small" plain type="primary" @click="loadResume">
+        重试
+      </van-button>
     </div>
 
-    <van-empty v-else-if="!resume" description="还没有在线简历，请先创建简历再诊断">
-      <van-button round type="primary" @click="goResume">去创建简历</van-button>
-    </van-empty>
+    <ZpyEmpty
+      v-else-if="!resume"
+      description="还没有在线简历"
+      tip="请先创建在线简历，再进行 AI 诊断"
+      action-text="去创建简历"
+      @action="goResume"
+    />
 
     <template v-else>
       <section class="card resume-bar">
@@ -145,10 +150,9 @@ onMounted(() => {
           <p class="resume-bar-sub">{{ resumeSubtitle }}</p>
         </div>
         <van-button
-          round
+          class="diagnose-btn"
           type="primary"
           size="small"
-          class="diagnose-btn"
           :loading="diagnosing"
           loading-text="诊断中..."
           @click="onDiagnose"
@@ -163,30 +167,33 @@ onMounted(() => {
 
       <template v-if="diagnosis">
         <section class="card score-card">
-          <div class="score-circle">
-            <van-circle
-              :current-rate="score"
-              :rate="score"
-              :speed="60"
-              :text="scoreText"
-              :stroke-width="8"
-              size="116px"
-              color="#1989fa"
-              layer-color="#ebedf0"
-            />
+          <div class="score-head">
+            <div class="score-figure">
+              <span class="score-value zpy-num">{{ score }}</span>
+              <span class="score-unit">分</span>
+            </div>
+            <div class="score-meta">
+              <p class="score-title">简历完整度</p>
+              <p v-if="diagnosedAt" class="score-time">诊断时间：{{ formatDateTime(diagnosedAt) }}</p>
+            </div>
           </div>
-          <div class="score-info">
-            <p class="score-title">简历完整度</p>
-            <p class="score-summary">{{ summaryText || '暂无诊断总结' }}</p>
-            <p v-if="diagnosedAt" class="score-time">诊断时间：{{ formatDateTime(diagnosedAt) }}</p>
+          <div
+            class="score-track"
+            role="progressbar"
+            :aria-valuenow="score"
+            aria-valuemin="0"
+            aria-valuemax="100"
+          >
+            <div class="score-fill" :style="{ width: `${score}%` }"></div>
           </div>
+          <p class="score-summary">{{ summaryText || '暂无诊断总结' }}</p>
         </section>
 
         <section class="card detail-card">
-          <h2 class="section-title">
-            发现的问题
-            <span class="count-badge">{{ issues.length }}</span>
-          </h2>
+          <div class="section-head">
+            <h2 class="section-title">发现的问题</h2>
+            <span class="count-badge zpy-num">{{ issues.length }}</span>
+          </div>
           <p v-if="issues.length === 0" class="muted-text">未发现明显问题，简历状态良好</p>
           <ul v-else class="issue-list">
             <li
@@ -195,9 +202,12 @@ onMounted(() => {
               class="issue-item"
             >
               <div class="issue-head">
-                <van-tag :color="diagnosisSeverityMeta(issue.severity).color" round>
+                <span
+                  class="soft-tag"
+                  :class="`soft-tag--${diagnosisSeverityMeta(issue.severity).tone}`"
+                >
                   {{ diagnosisSeverityMeta(issue.severity).label }}
-                </van-tag>
+                </span>
                 <span v-if="toText(issue.field)" class="issue-field">{{ issue.field }}</span>
               </div>
               <p class="issue-message">{{ issue.message }}</p>
@@ -206,10 +216,10 @@ onMounted(() => {
         </section>
 
         <section class="card detail-card">
-          <h2 class="section-title">
-            优化建议
-            <span class="count-badge">{{ suggestions.length }}</span>
-          </h2>
+          <div class="section-head">
+            <h2 class="section-title">优化建议</h2>
+            <span class="count-badge zpy-num">{{ suggestions.length }}</span>
+          </div>
           <p v-if="suggestions.length === 0" class="muted-text">暂无优化建议</p>
           <ul v-else class="suggestion-list">
             <li
@@ -217,7 +227,7 @@ onMounted(() => {
               :key="`${item.field}-${index}`"
               class="suggestion-item"
             >
-              <span class="suggestion-index">{{ index + 1 }}</span>
+              <span class="suggestion-index zpy-num">{{ index + 1 }}</span>
               <div class="suggestion-body">
                 <p v-if="toText(item.field)" class="suggestion-field">{{ item.field }}</p>
                 <p class="suggestion-text">{{ item.suggestion }}</p>
@@ -233,10 +243,10 @@ onMounted(() => {
       </template>
 
       <section v-else-if="!diagnosing" class="card diagnosis-empty">
-        <van-icon name="bulb-o" class="diagnosis-empty-icon" />
-        <p class="diagnosis-empty-text">
-          还没有诊断记录。点击上方「开始 AI 诊断」，AI 将从简历完整度、存在问题与优化方向为你生成诊断报告。
-        </p>
+        <ZpyEmpty
+          description="还没有诊断记录"
+          tip="点击上方「开始 AI 诊断」，AI 将从简历完整度、存在问题与优化方向为你生成诊断报告。"
+        />
       </section>
     </template>
   </div>
@@ -247,8 +257,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-top: 10px;
+  gap: 12px;
 }
 
 .resume-bar-info {
@@ -261,7 +270,7 @@ onMounted(() => {
   overflow: hidden;
   font-size: 16px;
   font-weight: 600;
-  color: #323233;
+  color: var(--zpy-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -270,68 +279,112 @@ onMounted(() => {
   margin: 4px 0 0;
   overflow: hidden;
   font-size: 12px;
-  color: #969799;
+  color: var(--zpy-ink-3);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.diagnose-btn {
+.diagnose-btn.van-button {
   flex-shrink: 0;
   min-width: 108px;
+  height: 32px;
+  padding: 0 12px;
+  font-size: 12px;
+  border-radius: var(--van-radius-md);
 }
 
-.score-card {
+.score-head {
   display: flex;
-  align-items: center;
-  gap: 14px;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
 }
 
-.score-circle {
-  flex-shrink: 0;
+.score-figure {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
 }
 
-.score-info {
-  flex: 1;
-  min-width: 0;
+.score-value {
+  font-size: 40px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--zpy-accent);
+}
+
+.score-unit {
+  font-size: 13px;
+  color: var(--zpy-ink-3);
+}
+
+.score-meta {
+  text-align: right;
 }
 
 .score-title {
   margin: 0;
   font-size: 13px;
-  color: #969799;
+  color: var(--zpy-ink-2);
+}
+
+.score-time {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--zpy-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.score-track {
+  height: 4px;
+  margin-top: 16px;
+  overflow: hidden;
+  background-color: var(--zpy-surface-3);
+  border-radius: var(--zpy-radius-sm);
+}
+
+.score-fill {
+  height: 100%;
+  background-color: var(--zpy-accent);
+  border-radius: var(--zpy-radius-sm);
 }
 
 .score-summary {
-  margin: 6px 0 0;
-  font-size: 14px;
-  line-height: 1.6;
-  color: #323233;
+  margin: 12px 0 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-.score-time {
-  margin: 6px 0 0;
-  font-size: 12px;
-  color: #969799;
+.detail-card {
+  padding-bottom: 20px;
 }
 
-.detail-card {
-  padding-bottom: 14px;
+.detail-card .section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.detail-card .section-title {
+  margin-bottom: 0;
 }
 
 .count-badge {
-  display: inline-block;
-  min-width: 18px;
-  margin-left: 4px;
-  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
   font-size: 12px;
-  font-weight: 500;
-  line-height: 18px;
-  color: #1989fa;
-  text-align: center;
-  background-color: #e8f3ff;
-  border-radius: 9px;
+  line-height: 1;
+  color: var(--zpy-accent);
+  background-color: var(--zpy-accent-soft);
+  border-radius: var(--zpy-radius-sm);
 }
 
 .issue-list,
@@ -344,7 +397,7 @@ onMounted(() => {
 .issue-item + .issue-item {
   margin-top: 12px;
   padding-top: 12px;
-  border-top: 1px solid #f2f3f5;
+  border-top: 1px solid var(--zpy-line);
 }
 
 .issue-head {
@@ -356,29 +409,29 @@ onMounted(() => {
 .issue-field {
   overflow: hidden;
   font-size: 12px;
-  color: #969799;
+  color: var(--zpy-ink-3);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .issue-message {
-  margin: 6px 0 0;
+  margin: 8px 0 0;
   font-size: 14px;
   line-height: 1.6;
-  color: #3c3d3f;
+  color: var(--zpy-ink);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .suggestion-item {
   display: flex;
-  gap: 10px;
+  gap: 12px;
 }
 
 .suggestion-item + .suggestion-item {
   margin-top: 12px;
   padding-top: 12px;
-  border-top: 1px solid #f2f3f5;
+  border-top: 1px solid var(--zpy-line);
 }
 
 .suggestion-index {
@@ -388,12 +441,12 @@ onMounted(() => {
   justify-content: center;
   width: 20px;
   height: 20px;
-  margin-top: 1px;
+  margin-top: 2px;
   font-size: 12px;
-  font-weight: 600;
-  color: #1989fa;
-  background-color: #e8f3ff;
-  border-radius: 50%;
+  font-weight: 500;
+  color: var(--zpy-accent);
+  background-color: var(--zpy-accent-soft);
+  border-radius: var(--zpy-radius-sm);
 }
 
 .suggestion-body {
@@ -405,14 +458,14 @@ onMounted(() => {
   margin: 0 0 2px;
   font-size: 13px;
   font-weight: 600;
-  color: #323233;
+  color: var(--zpy-ink);
 }
 
 .suggestion-text {
   margin: 0;
   font-size: 14px;
   line-height: 1.6;
-  color: #3c3d3f;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -421,30 +474,16 @@ onMounted(() => {
   margin: 0;
   font-size: 14px;
   line-height: 1.7;
-  color: #3c3d3f;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .diagnosis-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  margin-top: 10px;
-  padding: 28px 20px;
-  text-align: center;
+  padding: 0;
 }
 
-.diagnosis-empty-icon {
-  font-size: 32px;
-  color: #1989fa;
-}
-
-.diagnosis-empty-text {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.7;
-  color: #646566;
+.diagnosis-empty :deep(.zpy-empty) {
+  padding: 32px 20px;
 }
 </style>

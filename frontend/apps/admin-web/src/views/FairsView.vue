@@ -20,6 +20,7 @@ import type {
   FairUpsertPayload,
   ParticipationStatus,
 } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { fairStatusMeta, fairTypeMeta, participationStatusMeta } from '../utils/dict';
 import { displayText, formatDateTime } from '../utils/format';
 
@@ -466,6 +467,15 @@ function onTabChange(name: string | number): void {
   }
 }
 
+/** 页面头刷新：刷新当前 Tab 的数据 */
+function onRefreshActive(): void {
+  if (activeTab.value === 'participations') {
+    void loadParticipations();
+  } else {
+    onFairRefresh();
+  }
+}
+
 /* ------------------------------ 通过 / 驳回 ------------------------------ */
 
 const partActingId = ref<number | null>(null);
@@ -570,15 +580,31 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="fairs-page">
-    <el-card shadow="never" class="main-card">
-      <el-tabs v-model="activeTab" class="main-tabs" @tab-change="onTabChange">
+  <div class="admin-page fairs-page">
+    <header class="page-head">
+      <div class="page-head-main">
+        <h1 class="page-head-title zpy-display">招聘会与报名审核</h1>
+        <p class="page-head-desc">创建、编辑与发布招聘会，审核企业参展报名</p>
+      </div>
+      <div class="page-head-actions">
+        <el-button
+          :loading="activeTab === 'participations' ? partLoading : fairsLoading"
+          @click="onRefreshActive"
+        >
+          刷新
+        </el-button>
+        <el-button type="primary" @click="openCreateDialog">新建招聘会</el-button>
+      </div>
+    </header>
+
+    <section class="zpy-card admin-panel">
+      <el-tabs v-model="activeTab" class="panel-tabs" @tab-change="onTabChange">
         <!-- Tab 1：招聘会 -->
         <el-tab-pane label="招聘会" name="fairs">
-          <div class="toolbar">
+          <div class="filter-bar">
             <el-select
               v-model="fairStatus"
-              class="toolbar-select"
+              class="filter-select"
               placeholder="全部状态"
               @change="onFairStatusChange"
             >
@@ -589,38 +615,28 @@ onMounted(() => {
                 :value="opt.value"
               />
             </el-select>
-            <div class="toolbar-spacer" />
-            <el-button :loading="fairsLoading" @click="onFairRefresh">刷新</el-button>
-            <el-button type="primary" @click="openCreateDialog">新建招聘会</el-button>
           </div>
 
-          <el-table
-            v-loading="fairsLoading"
-            :data="fairs"
-            row-key="id"
-            border
-            stripe
-            class="data-table"
-          >
-            <el-table-column prop="title" label="标题" min-width="190" show-overflow-tooltip>
+          <el-table v-loading="fairsLoading" :data="fairs" row-key="id" class="data-table">
+            <el-table-column prop="title" label="标题" min-width="180" show-overflow-tooltip>
               <template #default="{ row }">
-                {{ displayText(row.title) }}
+                <span class="cell-primary">{{ displayText(row.title) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="类型" width="86" align="center">
+            <el-table-column label="类型" width="80" align="center">
               <template #default="{ row }">
                 <el-tag :type="fairTypeMeta(row.type).type" effect="light">
                   {{ fairTypeMeta(row.type).label }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="时间" min-width="190">
+            <el-table-column label="时间" min-width="180">
               <template #default="{ row }">
-                <div>{{ formatDateTime(row.startAt) }}</div>
-                <div class="muted-text">至 {{ formatDateTime(row.endAt) }}</div>
+                <div class="cell-time zpy-num">{{ formatDateTime(row.startAt) }}</div>
+                <div class="cell-sub zpy-num">至 {{ formatDateTime(row.endAt) }}</div>
               </template>
             </el-table-column>
-            <el-table-column label="地点 / 线上" min-width="170">
+            <el-table-column label="地点 / 线上" min-width="150">
               <template #default="{ row }">
                 <template v-if="row.location || row.onlineUrl">
                   <div v-if="row.location" class="cell-ellipsis" :title="row.location">
@@ -637,22 +653,25 @@ onMounted(() => {
                 <span v-else class="muted-text">-</span>
               </template>
             </el-table-column>
-            <el-table-column label="参展企业" width="104" align="center">
+            <el-table-column label="参展企业" width="96" align="center">
               <template #default="{ row }">
-                <div>{{ displayText(row.companyCount) }}</div>
-                <div v-if="typeof row.pendingCount === 'number' && row.pendingCount > 0" class="muted-text">
+                <div class="zpy-num">{{ displayText(row.companyCount) }}</div>
+                <div
+                  v-if="typeof row.pendingCount === 'number' && row.pendingCount > 0"
+                  class="cell-sub"
+                >
                   待审核 {{ row.pendingCount }}
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="状态" width="94" align="center">
+            <el-table-column label="状态" width="88" align="center">
               <template #default="{ row }">
                 <el-tag :type="fairStatusMeta(row.status).type" effect="light">
                   {{ fairStatusMeta(row.status).label }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="170" align="center" fixed="right">
+            <el-table-column label="操作" width="160" align="center" fixed="right">
               <template #default="{ row }">
                 <template v-if="row.status !== 'OFFLINE'">
                   <el-button link type="primary" @click="openEditDialog(row)">编辑</el-button>
@@ -681,7 +700,7 @@ onMounted(() => {
               </template>
             </el-table-column>
             <template #empty>
-              <el-empty :description="fairsEmptyText" :image-size="72" />
+              <ZpyEmpty :description="fairsEmptyText" compact />
             </template>
           </el-table>
 
@@ -691,7 +710,6 @@ onMounted(() => {
               :page-size="PAGE_SIZE"
               :total="fairTotal"
               layout="total, prev, pager, next, jumper"
-              background
               @current-change="onFairPageChange"
             />
           </div>
@@ -699,10 +717,10 @@ onMounted(() => {
 
         <!-- Tab 2：参展报名审核 -->
         <el-tab-pane label="参展报名审核" name="participations" lazy>
-          <div class="toolbar">
+          <div class="filter-bar">
             <el-select
               v-model="partStatus"
-              class="toolbar-select"
+              class="filter-select"
               placeholder="待审核"
               @change="onPartStatusChange"
             >
@@ -713,21 +731,17 @@ onMounted(() => {
                 :value="opt.value"
               />
             </el-select>
-            <div class="toolbar-spacer" />
-            <el-button :loading="partLoading" @click="loadParticipations">刷新</el-button>
           </div>
 
           <el-table
             v-loading="partLoading"
             :data="participations"
             row-key="id"
-            border
-            stripe
             class="data-table"
           >
             <el-table-column prop="fairTitle" label="招聘会标题" min-width="190" show-overflow-tooltip>
               <template #default="{ row }">
-                {{ displayText(row.fairTitle) }}
+                <span class="cell-primary">{{ displayText(row.fairTitle) }}</span>
               </template>
             </el-table-column>
             <el-table-column prop="companyName" label="企业名称" min-width="190" show-overflow-tooltip>
@@ -737,7 +751,7 @@ onMounted(() => {
             </el-table-column>
             <el-table-column prop="createdAt" label="报名时间" min-width="160">
               <template #default="{ row }">
-                {{ formatDateTime(row.createdAt) }}
+                <span class="cell-time zpy-num">{{ formatDateTime(row.createdAt) }}</span>
               </template>
             </el-table-column>
             <el-table-column label="状态" width="100" align="center">
@@ -777,7 +791,7 @@ onMounted(() => {
               </template>
             </el-table-column>
             <template #empty>
-              <el-empty :description="partEmptyText" :image-size="72" />
+              <ZpyEmpty :description="partEmptyText" compact />
             </template>
           </el-table>
 
@@ -787,13 +801,12 @@ onMounted(() => {
               :page-size="PAGE_SIZE"
               :total="partTotal"
               layout="total, prev, pager, next, jumper"
-              background
               @current-change="onPartPageChange"
             />
           </div>
         </el-tab-pane>
       </el-tabs>
-    </el-card>
+    </section>
 
     <!-- 新建 / 编辑招聘会弹窗 -->
     <el-dialog
@@ -931,48 +944,12 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.fairs-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.main-card {
-  border-radius: 6px;
-}
-
-.main-tabs {
-  margin-top: -8px;
-}
-
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 16px;
-}
-
-.toolbar-select {
+.filter-select {
   width: 160px;
-}
-
-.toolbar-spacer {
-  flex: 1;
 }
 
 .data-table {
   width: 100%;
-}
-
-.pagination-wrap {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
-}
-
-.muted-text {
-  font-size: 12px;
-  color: #909399;
 }
 
 .cell-ellipsis {
@@ -986,10 +963,10 @@ onMounted(() => {
 }
 
 .reject-target {
-  margin-bottom: 14px;
+  margin-bottom: 16px;
   font-size: 13px;
   line-height: 1.6;
-  color: #606266;
+  color: var(--zpy-ink-2);
   word-break: break-word;
 }
 </style>

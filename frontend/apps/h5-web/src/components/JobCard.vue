@@ -35,38 +35,47 @@ function onClick(): void {
   <article class="job-card" role="button" tabindex="0" @click="onClick" @keyup.enter="onClick">
     <div class="job-card-head">
       <h3 class="job-card-title">{{ job.title }}</h3>
-      <span class="job-card-salary">{{ salaryText }}</span>
+      <span class="job-card-salary zpy-num">{{ salaryText }}</span>
     </div>
     <p class="job-card-company">
       <span class="job-card-company-name">{{ companyName }}</span>
       <span v-if="toText(job.city)" class="job-card-city">{{ job.city }}</span>
     </p>
     <div v-if="metaTags.length > 0" class="job-card-tags">
-      <van-tag v-for="tag in metaTags" :key="tag" plain type="primary" size="medium">
-        {{ tag }}
-      </van-tag>
+      <span v-for="tag in metaTags" :key="tag" class="outline-tag">{{ tag }}</span>
     </div>
   </article>
 </template>
 
 <style scoped>
 .job-card {
-  margin-bottom: 10px;
-  padding: 14px;
-  background-color: #ffffff;
-  border-radius: 10px;
+  margin-bottom: 12px;
+  padding: 16px 20px;
   cursor: pointer;
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius-lg);
+  transition:
+    background-color var(--zpy-dur-fast) var(--zpy-ease),
+    border-color var(--zpy-dur-fast) var(--zpy-ease);
+}
+
+@media (hover: hover) {
+  .job-card:hover {
+    background-color: var(--zpy-surface-2);
+    border-color: var(--zpy-line-strong);
+  }
 }
 
 .job-card:active {
-  background-color: #f7f8fa;
+  background-color: var(--zpy-surface-3);
 }
 
 .job-card-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 
 .job-card-title {
@@ -77,17 +86,18 @@ function onClick(): void {
   font-size: 16px;
   font-weight: 600;
   line-height: 1.4;
-  color: #323233;
+  color: var(--zpy-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .job-card-salary {
   flex-shrink: 0;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
-  line-height: 1.4;
-  color: #ff6b00;
+  line-height: 1.5;
+  color: var(--zpy-accent);
+  text-align: right;
 }
 
 .job-card-company {
@@ -96,7 +106,8 @@ function onClick(): void {
   gap: 8px;
   margin: 8px 0 0;
   font-size: 13px;
-  color: #646566;
+  line-height: 1.5;
+  color: var(--zpy-ink-2);
 }
 
 .job-card-company-name {
@@ -107,13 +118,19 @@ function onClick(): void {
 
 .job-card-city {
   flex-shrink: 0;
-  color: #969799;
+  color: var(--zpy-ink-3);
+}
+
+.job-card-city::before {
+  margin-right: 8px;
+  color: var(--zpy-ink-3);
+  content: '·';
 }
 
 .job-card-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 10px;
+  gap: 8px;
+  margin-top: 12px;
 }
 </style>

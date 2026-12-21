@@ -5,7 +5,8 @@ import { showConfirmDialog, showToast } from 'vant';
 import { ApiError } from '@zpy/shared';
 import { confirmInterviewInvite, declineInterviewInvite, getMyInterviewInvites } from '../api';
 import type { InterviewInviteItem } from '../api';
-import { inviteStatusLabel, inviteStatusTagType } from '../utils/constants';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
+import { inviteStatusLabel, inviteStatusTagType, softTagTone } from '../utils/constants';
 import { formatDateTime, getErrorMessage, toText } from '../utils/format';
 
 /**
@@ -169,12 +170,11 @@ onMounted(() => {
   <div class="page-shell interviews-page">
     <header class="page-header">
       <div class="page-header-row">
-        <h1 class="page-title">面试邀约</h1>
+        <h1 class="page-title zpy-display">面试邀约</h1>
         <van-button
+          class="quiet-btn"
           size="small"
-          round
           plain
-          type="primary"
           :loading="refreshing"
           :disabled="loading"
           @click="refreshList"
@@ -190,18 +190,24 @@ onMounted(() => {
 
     <div v-else-if="errorMessage" class="state-block">
       <p class="error-text">{{ errorMessage }}</p>
-      <van-button size="small" round type="primary" plain @click="loadFirstPage">重试</van-button>
+      <van-button class="quiet-btn" size="small" plain type="primary" @click="loadFirstPage">
+        重试
+      </van-button>
     </div>
 
-    <van-empty v-else-if="items.length === 0" description="暂无面试邀约" />
+    <ZpyEmpty
+      v-else-if="items.length === 0"
+      description="暂无面试邀约"
+      tip="企业发起面试邀约后会显示在这里"
+    />
 
     <div v-else class="invite-list">
       <article v-for="item in items" :key="item.id" class="invite-card">
         <div class="invite-head">
           <h2 class="invite-job">{{ item.jobTitle }}</h2>
-          <van-tag :type="inviteStatusTagType(item.status)" plain round>
+          <span class="soft-tag" :class="softTagTone(inviteStatusTagType(item.status))">
             {{ inviteStatusLabel(item.status) }}
-          </van-tag>
+          </span>
         </div>
         <p class="invite-company">{{ toText(item.companyName) || '企业名称待完善' }}</p>
 
@@ -217,19 +223,19 @@ onMounted(() => {
         <dl class="invite-deadlines">
           <div class="deadline-row">
             <dt>确认截止</dt>
-            <dd>{{ formatDateTime(item.confirmDeadline) }}</dd>
+            <dd class="zpy-num">{{ formatDateTime(item.confirmDeadline) }}</dd>
           </div>
           <div class="deadline-row">
             <dt>作答截止</dt>
-            <dd>{{ formatDateTime(item.answerDeadline) }}</dd>
+            <dd class="zpy-num">{{ formatDateTime(item.answerDeadline) }}</dd>
           </div>
         </dl>
 
         <div class="invite-actions">
           <template v-if="item.status === 'PENDING'">
             <van-button
+              class="invite-btn"
               size="small"
-              round
               type="primary"
               :loading="confirmingId === String(item.id)"
               :disabled="decliningId !== null"
@@ -238,8 +244,8 @@ onMounted(() => {
               确认参加
             </van-button>
             <van-button
+              class="invite-btn invite-decline-btn"
               size="small"
-              round
               plain
               type="danger"
               :loading="decliningId === String(item.id)"
@@ -253,8 +259,8 @@ onMounted(() => {
           <template v-else-if="item.status === 'CONFIRMED'">
             <van-button
               v-if="item.questionsReady === true"
+              class="invite-btn"
               size="small"
-              round
               type="primary"
               @click="enterSession(item)"
             >
@@ -263,10 +269,9 @@ onMounted(() => {
             <template v-else>
               <span class="invite-hint">题目准备中</span>
               <van-button
+                class="invite-btn quiet-btn"
                 size="small"
-                round
                 plain
-                type="primary"
                 :loading="refreshing"
                 @click="refreshList"
               >
@@ -296,10 +301,9 @@ onMounted(() => {
       <div class="list-more">
         <van-button
           v-if="hasMore"
+          class="quiet-btn"
           size="small"
-          round
           plain
-          type="primary"
           :loading="loadingMore"
           loading-text="加载中..."
           @click="loadMore"
@@ -314,9 +318,7 @@ onMounted(() => {
 
 <style scoped>
 .page-header {
-  padding: 16px 16px 12px;
-  background-color: #ffffff;
-  border-bottom: 1px solid #f2f3f5;
+  padding: 20px 20px 4px;
 }
 
 .page-header-row {
@@ -327,21 +329,22 @@ onMounted(() => {
 }
 
 .invite-list {
-  padding: 12px 12px 4px;
+  padding: 16px 16px 4px;
 }
 
 .invite-card {
-  margin-bottom: 10px;
-  padding: 14px;
-  background-color: #ffffff;
-  border-radius: 10px;
+  margin-bottom: 12px;
+  padding: 20px;
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius-lg);
 }
 
 .invite-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 
 .invite-job {
@@ -351,28 +354,29 @@ onMounted(() => {
   font-size: 16px;
   font-weight: 600;
   line-height: 1.4;
-  color: #323233;
+  color: var(--zpy-ink);
   word-break: break-word;
 }
 
 .invite-company {
   margin: 6px 0 0;
   font-size: 13px;
-  color: #646566;
+  color: var(--zpy-ink-2);
 }
 
 .invite-extra {
-  margin-top: 10px;
-  padding: 8px 10px;
-  background-color: #f7f8fa;
-  border-radius: 6px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--van-radius-md);
 }
 
 .invite-line {
   margin: 0;
   font-size: 13px;
   line-height: 1.6;
-  color: #3c3d3f;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -382,30 +386,30 @@ onMounted(() => {
 }
 
 .invite-label {
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .invite-deadlines {
-  margin: 10px 0 0;
+  margin: 12px 0 0;
 }
 
 .deadline-row {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   font-size: 12px;
-  line-height: 1.7;
+  line-height: 1.8;
 }
 
 .deadline-row dt {
   flex-shrink: 0;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .deadline-row dd {
   margin: 0;
-  color: #646566;
+  color: var(--zpy-ink-2);
   text-align: right;
 }
 
@@ -417,17 +421,35 @@ onMounted(() => {
   gap: 8px;
   margin-top: 12px;
   padding-top: 12px;
-  border-top: 1px solid #f2f3f5;
+  border-top: 1px solid var(--zpy-line);
+}
+
+.invite-btn.van-button {
+  height: 32px;
+  margin-left: 0;
+  padding: 0 12px;
+  font-size: 12px;
+  border-radius: var(--van-radius-md);
+}
+
+.invite-decline-btn.van-button {
+  color: var(--zpy-danger);
+  background-color: var(--zpy-surface);
+  border-color: var(--zpy-line-strong);
+}
+
+.invite-decline-btn.van-button:active {
+  background-color: var(--zpy-danger-soft);
 }
 
 .invite-hint {
   flex: 1;
   min-width: 0;
   font-size: 12px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .invite-hint.done {
-  color: #07c160;
+  color: var(--zpy-success);
 }
 </style>

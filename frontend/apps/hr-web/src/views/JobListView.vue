@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { fetchMyJobs, offlineJob, pauseJob, resumeJob, submitJob } from '../api';
 import type { JobCard, JobStatus } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { JOB_STATUS_FILTER_OPTIONS, jobStatusLabel, jobStatusTag } from '../constants/labels';
 import { formatDateTime, formatSalary, getErrorMessage } from '../utils/format';
 
@@ -158,7 +159,17 @@ onMounted(() => {
 
 <template>
   <div class="job-list-page">
-    <el-card shadow="never" class="table-card">
+    <div class="page-head">
+      <div class="page-head-main">
+        <h2 class="page-head-title zpy-display">职位管理</h2>
+        <p class="page-head-desc">发布、审核与上下线管理企业职位</p>
+      </div>
+      <div class="page-head-actions">
+        <el-button type="primary" @click="goCreate">新建职位</el-button>
+      </div>
+    </div>
+
+    <div class="zpy-card table-card">
       <div class="toolbar">
         <div class="toolbar-left">
           <el-radio-group :model-value="statusFilter" @change="onStatusChange">
@@ -171,12 +182,14 @@ onMounted(() => {
             </el-radio-button>
           </el-radio-group>
         </div>
-        <el-button type="primary" @click="goCreate">新建职位</el-button>
+        <span class="toolbar-meta">共 {{ total }} 个职位</span>
       </div>
 
       <el-table :data="items" v-loading="loading" row-key="id" class="job-table">
         <template #empty>
-          <el-empty description="暂无职位，点击右上角「新建职位」开始发布" :image-size="80" />
+          <ZpyEmpty compact description="暂无职位，点击右上角「新建职位」开始发布" :size="40">
+            <el-button type="primary" size="small" @click="goCreate">新建职位</el-button>
+          </ZpyEmpty>
         </template>
 
         <el-table-column label="职位名称" min-width="220">
@@ -199,7 +212,9 @@ onMounted(() => {
         </el-table-column>
 
         <el-table-column label="薪资" width="160">
-          <template #default="{ row }">{{ formatSalary(row) }}</template>
+          <template #default="{ row }">
+            <span class="num-cell zpy-num">{{ formatSalary(row) }}</span>
+          </template>
         </el-table-column>
 
         <el-table-column label="状态" width="100">
@@ -211,12 +226,14 @@ onMounted(() => {
         </el-table-column>
 
         <el-table-column label="浏览 / 投递" width="120" align="center">
-          <template #default="{ row }">{{ row.viewCount ?? 0 }} / {{ row.applyCount ?? 0 }}</template>
+          <template #default="{ row }">
+            <span class="num-cell zpy-num">{{ row.viewCount ?? 0 }} / {{ row.applyCount ?? 0 }}</span>
+          </template>
         </el-table-column>
 
         <el-table-column label="更新时间" width="170">
           <template #default="{ row }">
-            {{ formatDateTime(row.updatedAt || row.createdAt) }}
+            <span class="num-cell zpy-num">{{ formatDateTime(row.updatedAt || row.createdAt) }}</span>
           </template>
         </el-table-column>
 
@@ -287,30 +304,18 @@ onMounted(() => {
           @current-change="onPageChange"
         />
       </div>
-    </el-card>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.toolbar-left {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
+.table-card {
+  padding: 20px 24px;
 }
 
 .job-title {
   font-weight: 500;
-  color: #1f2d3d;
+  color: var(--zpy-ink);
   word-break: break-all;
 }
 
@@ -319,10 +324,15 @@ onMounted(() => {
   margin-top: 4px;
   overflow: hidden;
   font-size: 12px;
-  color: #f56c6c;
+  color: var(--zpy-danger);
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: default;
+}
+
+.num-cell {
+  font-size: 12px;
+  color: var(--zpy-ink-2);
 }
 
 .row-actions {
@@ -334,11 +344,5 @@ onMounted(() => {
 
 .row-actions :deep(.el-button + .el-button) {
   margin-left: 0;
-}
-
-.pagination-bar {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
 }
 </style>

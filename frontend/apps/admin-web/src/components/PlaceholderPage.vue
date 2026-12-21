@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 通用占位页（M0 骨架）：仅展示「页面建设中」+ 页面名 + 对应 PRD 需求编号，
+ * 通用占位页：展示「建设中」+ 页面名 + 对应 PRD 需求编号，
  * 不放任何假数据或假业务界面（DEV_STANDARDS §7）。
  */
 defineProps<{
@@ -12,46 +12,57 @@ defineProps<{
 </script>
 
 <template>
-  <section class="placeholder-page">
-    <el-card shadow="never" class="placeholder-card">
-      <el-tag type="info" effect="plain">页面建设中</el-tag>
-      <h2 class="placeholder-title">{{ title }}</h2>
-      <p class="placeholder-req">对应 PRD 需求：{{ requirement }}</p>
-      <p class="placeholder-tip">当前为 M0 前端骨架占位页，业务功能将在后续里程碑按需求实现并接入真实接口。</p>
-    </el-card>
-  </section>
+  <div class="admin-page placeholder-page">
+    <section class="zpy-card placeholder-card">
+      <span class="zpy-mark placeholder-mark" aria-hidden="true" />
+      <span class="zpy-eyebrow">建设中</span>
+      <h1 class="placeholder-title zpy-display">{{ title }}</h1>
+      <p class="placeholder-req">对应需求：{{ requirement }}</p>
+      <p class="placeholder-tip">该页面尚未开放，业务功能将按需求逐步接入真实接口。</p>
+    </section>
+  </div>
 </template>
 
 <style scoped>
 .placeholder-page {
-  display: flex;
-  justify-content: center;
+  align-items: center;
   padding-top: 24px;
 }
 
 .placeholder-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   width: 100%;
-  max-width: 720px;
-  padding: 24px 8px;
+  max-width: 640px;
+  padding: 40px 32px;
   text-align: center;
 }
 
+.placeholder-mark {
+  margin-bottom: 12px;
+  font-size: 44px;
+  line-height: 1;
+  color: var(--zpy-accent);
+  opacity: 0.35;
+}
+
 .placeholder-title {
-  margin: 16px 0 8px;
+  margin: 8px 0 0;
   font-size: 22px;
-  font-weight: 600;
-  color: #303133;
+  line-height: 1.3;
+  color: var(--zpy-ink);
 }
 
 .placeholder-req {
-  margin: 0;
-  font-size: 14px;
-  color: #606266;
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: var(--zpy-ink-2);
 }
 
 .placeholder-tip {
-  margin: 12px 0 0;
+  margin: 8px 0 0;
   font-size: 13px;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 </style>

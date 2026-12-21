@@ -83,13 +83,13 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="me-page">
+  <div class="page-shell me-page">
     <section class="me-profile">
       <van-image
         v-if="user?.avatarUrl"
-        round
-        width="64"
-        height="64"
+        class="me-avatar-img"
+        width="56"
+        height="56"
         :src="user.avatarUrl"
         alt="头像"
       />
@@ -141,62 +141,130 @@ onMounted(() => {
     </van-cell-group>
 
     <div class="me-actions">
-      <van-button round block type="danger" plain @click="onLogout">退出登录</van-button>
+      <van-button class="me-logout" block plain type="danger" @click="onLogout">退出登录</van-button>
     </div>
+    <p class="me-foot zpy-eyebrow">智聘云图 · 应聘端</p>
   </div>
 </template>
 
 <style scoped>
 .me-page {
-  padding: 24px 0 24px;
+  padding-bottom: 24px;
 }
 
 .me-profile {
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 16px 24px 24px;
+  padding: 24px 20px 12px;
+}
+
+.me-avatar,
+.me-avatar-img {
+  flex-shrink: 0;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--zpy-radius-lg);
 }
 
 .me-avatar {
   display: flex;
-  flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 64px;
-  height: 64px;
-  font-size: 24px;
+  font-size: 22px;
   font-weight: 600;
-  color: #ffffff;
-  background: linear-gradient(135deg, #1989fa 0%, #5aa9ff 100%);
-  border-radius: 50%;
+  color: var(--zpy-accent);
+  background-color: var(--zpy-accent-soft);
+  border: 1px solid var(--zpy-accent-line);
+}
+
+.me-avatar-img {
+  overflow: hidden;
+  border: 1px solid var(--zpy-line);
 }
 
 .me-profile-info {
+  flex: 1;
   min-width: 0;
 }
 
 .me-name {
-  margin: 0 0 6px;
+  margin: 0;
   overflow: hidden;
   font-size: 20px;
   font-weight: 600;
-  color: #323233;
+  line-height: 1.4;
+  color: var(--zpy-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .me-role {
-  margin: 0;
+  margin: 4px 0 0;
   font-size: 13px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .me-cells {
-  margin-top: 8px;
+  border: 1px solid var(--zpy-line);
+}
+
+.me-cells + .me-cells {
+  margin-top: 12px;
+}
+
+.me-cells :deep(.van-cell) {
+  padding: 14px 20px;
+  font-size: 14px;
+  color: var(--zpy-ink);
+  background-color: var(--zpy-surface);
+}
+
+.me-cells :deep(.van-cell::after) {
+  right: 20px;
+  left: 20px;
+  border-color: var(--zpy-line);
+}
+
+.me-cells :deep(.van-cell__left-icon) {
+  margin-right: 12px;
+  font-size: 18px;
+  color: var(--zpy-ink-3);
+}
+
+.me-cells :deep(.van-cell__title) {
+  color: var(--zpy-ink);
+}
+
+.me-cells :deep(.van-cell__value) {
+  font-size: 13px;
+  color: var(--zpy-ink-2);
+}
+
+.me-cells :deep(.van-cell__right-icon) {
+  font-size: 14px;
+  color: var(--zpy-ink-3);
 }
 
 .me-actions {
   padding: 24px 16px 0;
+}
+
+.me-logout.van-button {
+  height: 44px;
+  font-size: 14px;
+  color: var(--zpy-danger);
+  background-color: var(--zpy-surface);
+  border-color: var(--zpy-line-strong);
+  border-radius: var(--van-radius-md);
+}
+
+.me-logout.van-button:active {
+  background-color: var(--zpy-danger-soft);
+}
+
+.me-foot {
+  margin: 24px 0 0;
+  text-align: center;
 }
 </style>

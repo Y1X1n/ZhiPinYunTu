@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { ApiError, getMembers, inviteMember, removeMember } from '../api';
 import type { CompanyMember, CompanyMembersResult } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { memberRoleLabel, memberRoleTag } from '../constants/labels';
 import { formatDateTime, getErrorMessage } from '../utils/format';
 
@@ -165,37 +166,33 @@ onMounted(() => {
 <template>
   <div class="members-page" v-loading="loading">
     <!-- 无公司（30003）：引导去企业认证 -->
-    <el-card v-if="!loading && noCompany" shadow="never" class="state-card">
-      <el-empty description="尚未创建企业，无法查看企业成员">
+    <div v-if="!loading && noCompany" class="zpy-card state-card">
+      <ZpyEmpty description="尚未创建企业，无法查看企业成员">
         <el-button type="primary" @click="goOnboarding">去企业认证</el-button>
-      </el-empty>
-    </el-card>
+      </ZpyEmpty>
+    </div>
 
     <!-- 加载失败：错误与重试 -->
-    <el-result
-      v-else-if="!loading && loadError"
-      icon="error"
-      title="企业成员加载失败"
-      :sub-title="loadError"
-    >
-      <template #extra>
+    <div v-else-if="!loading && loadError" class="zpy-card state-card">
+      <ZpyEmpty title="企业成员加载失败" :description="loadError">
         <el-button type="primary" @click="loadMembers()">重新加载</el-button>
-      </template>
-    </el-result>
+      </ZpyEmpty>
+    </div>
 
     <template v-else-if="data">
-      <el-card shadow="never" class="section-card">
-        <div class="header-bar">
-          <div class="header-left">
-            <span class="page-title">企业成员</span>
-            <span class="header-meta">公司 ID：{{ data.companyId }}</span>
-            <el-tag :type="memberRoleTag(data.myRole)" effect="light" size="large">
-              我的角色：{{ memberRoleLabel(data.myRole) }}
-            </el-tag>
-          </div>
-          <span class="header-note">成员可共享本企业职位与候选人数据</span>
+      <div class="page-head">
+        <div class="page-head-main">
+          <h2 class="page-head-title zpy-display">企业成员</h2>
+          <p class="page-head-desc">
+            公司 ID {{ data.companyId }} · 成员可共享本企业职位与候选人数据
+          </p>
         </div>
-      </el-card>
+        <div class="page-head-actions">
+          <el-tag :type="memberRoleTag(data.myRole)" effect="light">
+            我的角色：{{ memberRoleLabel(data.myRole) }}
+          </el-tag>
+        </div>
+      </div>
 
       <el-card shadow="never" class="section-card">
         <template #header>
@@ -205,15 +202,19 @@ onMounted(() => {
           </div>
         </template>
 
-        <el-table v-if="members.length > 0" :data="members" row-key="userId" border>
+        <el-table v-if="members.length > 0" :data="members" row-key="userId">
           <el-table-column label="昵称" min-width="180">
             <template #default="{ row }">{{ row.nickname || '-' }}</template>
           </el-table-column>
           <el-table-column label="手机号" min-width="160">
-            <template #default="{ row }">{{ row.phone || '-' }}</template>
+            <template #default="{ row }">
+              <span class="zpy-num">{{ row.phone || '-' }}</span>
+            </template>
           </el-table-column>
           <el-table-column label="加入时间" width="180">
-            <template #default="{ row }">{{ formatDateTime(row.joinedAt) }}</template>
+            <template #default="{ row }">
+              <span class="time-num zpy-num">{{ formatDateTime(row.joinedAt) }}</span>
+            </template>
           </el-table-column>
           <el-table-column v-if="isOwner" label="操作" width="100" align="center">
             <template #default="{ row }">
@@ -230,9 +231,9 @@ onMounted(() => {
           </el-table-column>
         </el-table>
 
-        <el-empty v-else description="还没有其他成员" :image-size="72">
+        <ZpyEmpty v-else compact description="还没有其他成员" :size="40">
           <span v-if="isOwner" class="empty-tip">可在下方输入手机号邀请同事加入企业</span>
-        </el-empty>
+        </ZpyEmpty>
       </el-card>
 
       <!-- OWNER：邀请成员 -->
@@ -281,66 +282,13 @@ onMounted(() => {
   min-height: 240px;
 }
 
-.section-card {
-  margin-bottom: 16px;
-}
-
-.state-card :deep(.el-card__body) {
-  padding: 24px 20px;
-}
-
-.header-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.header-left {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-}
-
-.page-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #1f2d3d;
-}
-
-.header-meta {
-  font-size: 13px;
-  color: #606266;
-}
-
-.header-note {
-  font-size: 13px;
-  color: #909399;
-}
-
-.card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.card-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: #1f2d3d;
-}
-
-.card-count {
-  font-size: 12px;
-  color: #909399;
+.state-card {
+  padding: 16px;
 }
 
 .empty-tip {
   font-size: 13px;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .invite-bar {
@@ -351,6 +299,7 @@ onMounted(() => {
 
 .invite-field {
   width: 280px;
+  max-width: 100%;
 }
 
 .invite-input {
@@ -361,17 +310,22 @@ onMounted(() => {
   margin-top: 4px;
   font-size: 12px;
   line-height: 1.4;
-  color: #f56c6c;
+  color: var(--zpy-danger);
 }
 
 .invite-hint {
   margin: 12px 0 0;
   font-size: 13px;
-  line-height: 1.6;
-  color: #909399;
+  line-height: 1.7;
+  color: var(--zpy-ink-3);
 }
 
 .member-alert {
   margin-bottom: 16px;
+}
+
+.time-num {
+  font-size: 12px;
+  color: var(--zpy-ink-2);
 }
 </style>

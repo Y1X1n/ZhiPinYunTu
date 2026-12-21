@@ -10,6 +10,7 @@ import {
   markNotificationRead,
 } from '../api';
 import type { ConversationItem, NotificationItem } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { formatDateTime, getErrorMessage, toText } from '../utils/format';
 
 /**
@@ -182,12 +183,11 @@ onMounted(() => {
   <div class="page-shell messages-page">
     <header class="messages-header">
       <div class="messages-header-row">
-        <h1 class="page-title">消息中心</h1>
+        <h1 class="page-title zpy-display">消息中心</h1>
         <van-button
+          class="quiet-btn"
           size="small"
-          round
           plain
-          type="primary"
           :loading="markingAll"
           :disabled="unreadCount === 0 || loading"
           @click="onReadAll"
@@ -196,7 +196,7 @@ onMounted(() => {
         </van-button>
       </div>
       <p class="messages-unread">
-        未读消息 <span class="messages-unread-count">{{ unreadCount }}</span> 条
+        未读消息 <span class="messages-unread-count zpy-num">{{ unreadCount }}</span> 条
       </p>
     </header>
 
@@ -210,7 +210,7 @@ onMounted(() => {
 
       <div v-else-if="conversationsError" class="conversation-state">
         <span class="conversation-error">{{ conversationsError }}</span>
-        <van-button size="mini" round plain type="primary" @click="loadConversations">
+        <van-button class="quiet-btn" size="mini" plain type="primary" @click="loadConversations">
           重试
         </van-button>
       </div>
@@ -233,7 +233,7 @@ onMounted(() => {
           <div class="conversation-main">
             <div class="conversation-head">
               <span class="conversation-peer">{{ conversationPeer(conv) }}</span>
-              <span class="conversation-time">
+              <span class="conversation-time zpy-num">
                 {{ conv.lastMessageAt ? formatDateTime(conv.lastMessageAt) : '' }}
               </span>
             </div>
@@ -242,7 +242,7 @@ onMounted(() => {
               <span class="conversation-preview">
                 {{ toText(conv.lastMessagePreview) || '暂无消息' }}
               </span>
-              <span v-if="unreadOf(conv) > 0" class="conversation-unread">
+              <span v-if="unreadOf(conv) > 0" class="conversation-unread zpy-num">
                 {{ unreadBadge(unreadOf(conv)) }}
               </span>
             </div>
@@ -261,10 +261,16 @@ onMounted(() => {
 
       <div v-else-if="errorMessage" class="state-block">
         <p class="error-text">{{ errorMessage }}</p>
-        <van-button size="small" round type="primary" plain @click="loadFirstPage">重试</van-button>
+        <van-button class="quiet-btn" size="small" plain type="primary" @click="loadFirstPage">
+          重试
+        </van-button>
       </div>
 
-      <van-empty v-else-if="items.length === 0" description="暂无消息" />
+      <ZpyEmpty
+        v-else-if="items.length === 0"
+        description="暂无消息"
+        tip="系统通知与招聘进展会显示在这里"
+      />
 
       <div v-else class="message-list">
         <article
@@ -280,7 +286,7 @@ onMounted(() => {
           <div class="message-head">
             <span class="message-dot" :class="{ visible: !item.isRead }" aria-hidden="true" />
             <h2 class="message-title">{{ item.title }}</h2>
-            <span class="message-time">{{ formatDateTime(item.createdAt) }}</span>
+            <span class="message-time zpy-num">{{ formatDateTime(item.createdAt) }}</span>
           </div>
           <p v-if="toText(item.content)" class="message-content">{{ item.content }}</p>
         </article>
@@ -288,10 +294,9 @@ onMounted(() => {
         <div class="list-more">
           <van-button
             v-if="hasMore"
+            class="quiet-btn"
             size="small"
-            round
             plain
-            type="primary"
             :loading="loadingMore"
             loading-text="加载中..."
             @click="loadMore"
@@ -307,9 +312,7 @@ onMounted(() => {
 
 <style scoped>
 .messages-header {
-  padding: 16px 16px 12px;
-  background-color: #ffffff;
-  border-bottom: 1px solid #f2f3f5;
+  padding: 20px 20px 4px;
 }
 
 .messages-header-row {
@@ -322,61 +325,74 @@ onMounted(() => {
 .messages-unread {
   margin: 8px 0 0;
   font-size: 13px;
-  color: #646566;
+  color: var(--zpy-ink-2);
 }
 
 .messages-unread-count {
-  font-weight: 700;
-  color: #ee0a24;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--zpy-accent);
 }
 
 .section-heading {
-  margin: 0 0 8px;
-  font-size: 15px;
+  margin: 0 4px 12px;
+  font-size: 16px;
   font-weight: 600;
-  color: #323233;
+  line-height: 1.4;
+  color: var(--zpy-ink);
 }
 
 .conversation-section {
-  padding: 12px 12px 2px;
+  padding: 16px 16px 0;
 }
 
 .conversation-state {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 12px 0 16px;
+  gap: 12px;
+  padding: 8px 0 16px;
   font-size: 13px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .conversation-error {
   font-size: 13px;
-  color: #ee0a24;
+  color: var(--zpy-danger);
 }
 
 .conversation-empty {
   margin: 0;
-  padding: 12px 0 16px;
+  padding: 8px 0 16px;
   font-size: 13px;
-  color: #969799;
+  color: var(--zpy-ink-3);
   text-align: center;
 }
 
 .conversation-card {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  margin-bottom: 8px;
-  padding: 12px;
-  background-color: #ffffff;
-  border-radius: 10px;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 16px;
   cursor: pointer;
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius-lg);
+  transition:
+    background-color var(--zpy-dur-fast) var(--zpy-ease),
+    border-color var(--zpy-dur-fast) var(--zpy-ease);
+}
+
+@media (hover: hover) {
+  .conversation-card:hover {
+    background-color: var(--zpy-surface-2);
+    border-color: var(--zpy-line-strong);
+  }
 }
 
 .conversation-card:active {
-  background-color: #f2f3f5;
+  background-color: var(--zpy-surface-3);
 }
 
 .conversation-avatar {
@@ -384,13 +400,13 @@ onMounted(() => {
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
-  font-size: 16px;
+  width: 40px;
+  height: 40px;
+  font-size: 15px;
   font-weight: 600;
-  color: #ffffff;
-  background: linear-gradient(135deg, #1989fa 0%, #5aa9ff 100%);
-  border-radius: 50%;
+  color: var(--zpy-accent);
+  background-color: var(--zpy-accent-soft);
+  border-radius: var(--zpy-radius);
 }
 
 .conversation-main {
@@ -411,7 +427,7 @@ onMounted(() => {
   overflow: hidden;
   font-size: 15px;
   font-weight: 600;
-  color: #323233;
+  color: var(--zpy-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -419,14 +435,14 @@ onMounted(() => {
 .conversation-time {
   flex-shrink: 0;
   font-size: 11px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .conversation-job {
-  margin: 3px 0 0;
+  margin: 2px 0 0;
   overflow: hidden;
   font-size: 12px;
-  color: #969799;
+  color: var(--zpy-ink-3);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -444,50 +460,56 @@ onMounted(() => {
   min-width: 0;
   overflow: hidden;
   font-size: 13px;
-  color: #646566;
+  color: var(--zpy-ink-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .conversation-unread {
+  display: inline-flex;
   flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
   font-size: 11px;
-  line-height: 18px;
-  color: #ffffff;
+  line-height: 1;
+  color: var(--zpy-surface);
   text-align: center;
-  background-color: #ee0a24;
-  border-radius: 9px;
+  background-color: var(--zpy-accent);
+  border-radius: var(--zpy-radius-sm);
 }
 
 .notice-section {
-  padding-top: 6px;
-}
-
-.notice-heading {
-  padding: 6px 12px 0;
+  padding: 20px 16px 0;
 }
 
 .message-list {
-  padding: 12px 12px 4px;
+  padding: 0;
 }
 
 .message-card {
-  margin-bottom: 10px;
-  padding: 12px 14px;
-  background-color: #ffffff;
-  border-radius: 10px;
+  margin-bottom: 12px;
+  padding: 16px;
   cursor: pointer;
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius-lg);
+  transition:
+    background-color var(--zpy-dur-fast) var(--zpy-ease),
+    border-color var(--zpy-dur-fast) var(--zpy-ease);
 }
 
-.message-card.unread {
-  box-shadow: inset 3px 0 0 #ee0a24;
+@media (hover: hover) {
+  .message-card:hover {
+    background-color: var(--zpy-surface-2);
+    border-color: var(--zpy-line-strong);
+  }
 }
 
 .message-card:active {
-  background-color: #f7f8fa;
+  background-color: var(--zpy-surface-3);
 }
 
 .message-head {
@@ -498,14 +520,14 @@ onMounted(() => {
 
 .message-dot {
   flex-shrink: 0;
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   background-color: transparent;
   border-radius: 50%;
 }
 
 .message-dot.visible {
-  background-color: #ee0a24;
+  background-color: var(--zpy-accent);
 }
 
 .message-title {
@@ -515,27 +537,28 @@ onMounted(() => {
   overflow: hidden;
   font-size: 15px;
   font-weight: 400;
-  color: #646566;
+  line-height: 1.5;
+  color: var(--zpy-ink-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .message-card.unread .message-title {
   font-weight: 600;
-  color: #323233;
+  color: var(--zpy-ink);
 }
 
 .message-time {
   flex-shrink: 0;
-  font-size: 12px;
-  color: #969799;
+  font-size: 11px;
+  color: var(--zpy-ink-3);
 }
 
 .message-content {
-  margin: 8px 0 0 14px;
+  margin: 8px 0 0 12px;
   font-size: 13px;
   line-height: 1.6;
-  color: #646566;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
 }

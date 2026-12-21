@@ -10,6 +10,7 @@ import type {
   TalentSearchItem,
 } from '../api';
 import TalentCard from '../components/TalentCard.vue';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { getErrorMessage } from '../utils/format';
 
 /**
@@ -238,7 +239,12 @@ onMounted(() => {
 
 <template>
   <div class="talent-page">
-    <p class="page-hint">仅展示候选人主动开放公开的简历摘要</p>
+    <div class="page-head">
+      <div class="page-head-main">
+        <h2 class="page-head-title zpy-display">人才搜索</h2>
+        <p class="page-head-desc">仅展示候选人主动开放公开的简历摘要</p>
+      </div>
+    </div>
 
     <el-tabs v-model="activeTab" class="talent-tabs">
       <!-- 手动搜索（原有功能保持不变） -->
@@ -274,10 +280,10 @@ onMounted(() => {
 
           <div v-loading="loading" class="result-area">
             <!-- 加载失败：展示错误与重试（同时已 toast ApiError.message） -->
-            <div v-if="loadError && !loading" class="state-block">
-              <el-empty :description="loadError" :image-size="80">
+            <div v-if="loadError && !loading" class="zpy-card state-block">
+              <ZpyEmpty title="人才搜索失败" :description="loadError">
                 <el-button type="primary" :loading="loading" @click="onRetry">重试</el-button>
-              </el-empty>
+              </ZpyEmpty>
             </div>
 
             <template v-else-if="items.length > 0">
@@ -297,8 +303,8 @@ onMounted(() => {
               </div>
             </template>
 
-            <div v-else-if="!loading" class="state-block">
-              <el-empty :description="EMPTY_TEXT" :image-size="80" />
+            <div v-else-if="!loading" class="zpy-card state-block">
+              <ZpyEmpty :description="EMPTY_TEXT" :size="40" />
             </div>
           </div>
         </div>
@@ -349,16 +355,16 @@ onMounted(() => {
 
           <div v-loading="recommendLoading" class="result-area">
             <!-- 加载失败：错误 toast + 重试 -->
-            <div v-if="recommendError && !recommendLoading" class="state-block">
-              <el-empty :description="recommendError" :image-size="80">
+            <div v-if="recommendError && !recommendLoading" class="zpy-card state-block">
+              <ZpyEmpty title="推荐候选人失败" :description="recommendError">
                 <el-button type="primary" :loading="recommendLoading" @click="onRecommend">
                   重试
                 </el-button>
-              </el-empty>
+              </ZpyEmpty>
             </div>
 
             <template v-else-if="recommendResult">
-              <div class="recommend-summary">
+              <div class="zpy-card recommend-summary">
                 <div class="summary-main">
                   <span class="summary-title">
                     「{{ recommendResult.jobTitle || '所选职位' }}」推荐结果
@@ -391,15 +397,15 @@ onMounted(() => {
                 />
               </div>
 
-              <div v-else class="state-block">
-                <el-empty :description="RECOMMEND_EMPTY_TEXT" :image-size="80" />
+              <div v-else class="zpy-card state-block">
+                <ZpyEmpty :description="RECOMMEND_EMPTY_TEXT" :size="40" />
               </div>
             </template>
 
-            <div v-else-if="!recommendLoading" class="state-block">
-              <el-empty
+            <div v-else-if="!recommendLoading" class="zpy-card state-block">
+              <ZpyEmpty
                 description="请选择招聘中的职位，点击「推荐」查看匹配的公开简历"
-                :image-size="80"
+                :size="40"
               />
             </div>
           </div>
@@ -410,26 +416,14 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.talent-page {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.page-hint {
-  margin: 0;
-  font-size: 12px;
-  color: #909399;
-}
-
 .talent-tabs :deep(.el-tabs__header) {
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 
 .tab-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
 }
 
 .search-card :deep(.el-card__body) {
@@ -440,7 +434,7 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 
 .search-input {
@@ -457,7 +451,7 @@ onMounted(() => {
   flex-shrink: 0;
   font-size: 13px;
   font-weight: 500;
-  color: #606266;
+  color: var(--zpy-ink-2);
 }
 
 .job-select {
@@ -470,13 +464,13 @@ onMounted(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-top: 10px;
+  margin-top: 12px;
   font-size: 13px;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .jobs-error-tip {
-  color: #f56c6c;
+  color: var(--zpy-danger);
 }
 
 .result-area {
@@ -484,13 +478,7 @@ onMounted(() => {
 }
 
 .state-block {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 32px 0;
-  background-color: #ffffff;
-  border: 1px solid #e4e7ed;
-  border-radius: 4px;
+  padding: 8px;
 }
 
 .talent-list {
@@ -503,11 +491,8 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  padding: 16px 20px;
   margin-bottom: 12px;
-  padding: 12px 16px;
-  background-color: #ffffff;
-  border: 1px solid #e4e7ed;
-  border-radius: 4px;
 }
 
 .summary-main {
@@ -518,14 +503,14 @@ onMounted(() => {
 }
 
 .summary-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: #1f2d3d;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--zpy-ink);
 }
 
 .summary-count {
   font-size: 12px;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .summary-keywords {
@@ -537,8 +522,8 @@ onMounted(() => {
 
 .summary-keywords .field-label {
   flex-shrink: 0;
-  font-size: 13px;
-  color: #909399;
+  font-size: 12px;
+  color: var(--zpy-ink-3);
 }
 
 .keyword-tags {
@@ -546,11 +531,5 @@ onMounted(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-}
-
-.pagination-bar {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
 }
 </style>

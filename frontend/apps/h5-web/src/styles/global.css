@@ -1,3 +1,22 @@
+/* ============================================================
+ * 智聘云图 · 应聘端 H5 全局样式
+ * 设计令牌来自 @zpy/shared/theme.css（只读，禁止在此另起炉灶）；
+ * 本文件只做 Vant 细部统一、通用页面骨架与少量共享工具类。
+ * ============================================================ */
+
+:root {
+  /* 补齐 theme.css 未覆盖的 Vant 语义色与细部变量（全部引用 zpy 令牌） */
+  --van-danger-color: var(--zpy-danger);
+  --van-success-color: var(--zpy-success);
+  --van-warning-color: var(--zpy-warning);
+  --van-nav-bar-background: var(--zpy-surface);
+  --van-nav-bar-text-color: var(--zpy-accent);
+  --van-nav-bar-title-text-color: var(--zpy-ink);
+  --van-nav-bar-icon-color: var(--zpy-ink);
+  --van-nav-bar-title-font-size: 16px;
+  --van-toast-background: var(--zpy-ink);
+}
+
 *,
 *::before,
 *::after {
@@ -8,57 +27,88 @@ html,
 body {
   margin: 0;
   padding: 0;
-  background-color: #f7f8fa;
+  background-color: var(--zpy-paper);
 }
 
 body {
-  font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
-  color: #323233;
+  font-family: var(--zpy-font);
+  color: var(--zpy-ink);
+  font-size: 14px;
+  line-height: 1.6;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 /* H5 按 375px 设计稿适配：窄屏撑满，大屏（含桌面预览）居中限宽 */
 #app {
+  position: relative;
   max-width: 480px;
   min-height: 100vh;
   margin: 0 auto;
-  background-color: #ffffff;
+  background-color: var(--zpy-paper);
 }
 
-/* ============================== M1 业务页面通用样式 ============================== */
+@media (min-width: 481px) {
+  #app {
+    border-right: 1px solid var(--zpy-line);
+    border-left: 1px solid var(--zpy-line);
+  }
+}
 
-/* 页面容器：灰底 + 预留底部 tabbar（H5Layout padding 72px）高度 */
+/* ============================== 通用页面骨架 ============================== */
+
+/* 页面容器：暖纸底 + 预留底部 tabbar（H5Layout padding 72px）高度 */
 .page-shell {
   min-height: calc(100vh - 72px);
   padding-bottom: 16px;
-  background-color: #f7f8fa;
+  color: var(--zpy-ink);
+  background-color: var(--zpy-paper);
 }
 
 /* 带底部固定操作栏的页面额外留白，避免内容被操作栏遮挡 */
 .page-shell.has-action-bar {
-  padding-bottom: 84px;
+  padding-bottom: 88px;
 }
 
+/* 页面大标题（仅用于无导航栏的 tab 页）：宋体 + 20px */
 .page-title {
   margin: 0;
+  font-family: var(--zpy-font-display);
   font-size: 20px;
   font-weight: 600;
-  color: #323233;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  color: var(--zpy-ink);
 }
 
-/* 白色圆角卡片 */
+.page-subtitle {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--zpy-ink-2);
+}
+
+/* 白色卡片：14px 圆角 + 发丝线 + 20px 内边距，无阴影 */
 .card {
-  margin: 10px 12px 0;
-  padding: 14px 12px;
-  background-color: #ffffff;
-  border-radius: 10px;
+  margin: 12px 16px 0;
+  padding: 20px;
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius-lg);
 }
 
+/* 紧凑卡片（列表 / 切换区等） */
+.card--compact {
+  padding: 16px;
+}
+
+/* 页面内分区标题：16px / 600 */
 .section-title {
-  margin: 0 0 10px;
+  margin: 0 0 12px;
   font-size: 16px;
   font-weight: 600;
-  color: #323233;
+  line-height: 1.4;
+  color: var(--zpy-ink);
 }
 
 /* 加载中 / 错误 / 空态 居中区块 */
@@ -71,33 +121,40 @@ body {
   text-align: center;
 }
 
+/* 空态 / 状态提示的云图坐标环淡印 */
+.state-mark {
+  font-size: 40px;
+  color: var(--zpy-accent);
+  opacity: 0.35;
+}
+
 .error-text {
   margin: 0;
   font-size: 14px;
   line-height: 1.6;
-  color: #ee0a24;
+  color: var(--zpy-danger);
 }
 
 .muted-text {
   margin: 0;
   font-size: 13px;
   line-height: 1.6;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 /* 列表「加载更多 / 没有更多了」 */
 .list-more {
   display: flex;
   justify-content: center;
-  padding: 14px 0 4px;
+  padding: 16px 0 4px;
 }
 
 .list-more-end {
   font-size: 12px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
-/* 底部固定操作栏：位于 tabbar（高 50px + 安全区）之上，与 #app 同宽居中 */
+/* 底部固定操作栏：位于 tabbar（高 50px + 安全区）之上，白底 + 顶部发丝线 */
 .action-bar {
   position: fixed;
   bottom: calc(50px + constant(safe-area-inset-bottom));
@@ -105,12 +162,19 @@ body {
   left: 50%;
   z-index: 10;
   display: flex;
+  align-items: center;
+  gap: 12px;
   width: 100%;
   max-width: 480px;
-  padding: 8px 16px;
-  background-color: #ffffff;
-  border-top: 1px solid #ebedf0;
+  padding: 12px 16px;
+  background-color: var(--zpy-surface);
+  border-top: 1px solid var(--zpy-line);
   transform: translateX(-50%);
+}
+
+.action-bar .van-button {
+  margin: 0;
+  border-radius: var(--van-radius-md);
 }
 
 /* 底部 ActionSheet 在桌面预览时与 #app 同宽居中（不改变 Vant 的滑入动画） */
@@ -120,4 +184,143 @@ body {
   max-width: 480px;
   margin-right: auto;
   margin-left: auto;
+}
+
+/* ============================== 共享标签 ============================== */
+
+/* 软色语义标签（状态 / 类型）：低饱和底 + 同色系墨字 */
+.soft-tag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  border-radius: var(--zpy-radius-sm);
+}
+
+.soft-tag--primary {
+  color: var(--zpy-accent);
+  background-color: var(--zpy-accent-soft);
+}
+
+.soft-tag--success {
+  color: var(--zpy-success);
+  background-color: var(--zpy-success-soft);
+}
+
+.soft-tag--warning {
+  color: var(--zpy-warning);
+  background-color: var(--zpy-warning-soft);
+}
+
+.soft-tag--danger {
+  color: var(--zpy-danger);
+  background-color: var(--zpy-danger-soft);
+}
+
+.soft-tag--neutral {
+  color: var(--zpy-ink-2);
+  background-color: var(--zpy-surface-3);
+}
+
+/* 中性描边标签（职位 / 公司 / 技能等非状态信息） */
+.outline-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--zpy-ink-2);
+  white-space: nowrap;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius-sm);
+}
+
+/* ============================== Vant 细部统一 ============================== */
+
+/* 导航栏：白底 + 发丝线 + 16px/600 标题 */
+.van-nav-bar {
+  background-color: var(--zpy-surface);
+}
+
+.van-nav-bar__title {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.van-nav-bar .van-icon {
+  font-size: 18px;
+  color: var(--zpy-ink);
+}
+
+/* 按钮：8px 圆角、500 字重（安静描边次操作统一为 .quiet-btn） */
+.van-button {
+  font-family: var(--zpy-font);
+  font-weight: 500;
+  border-radius: var(--van-radius-md);
+}
+
+.quiet-btn.van-button {
+  height: 32px;
+  margin-left: 0;
+  padding: 0 12px;
+  font-size: 12px;
+  color: var(--zpy-ink-2);
+  background-color: var(--zpy-surface);
+  border-color: var(--zpy-line-strong);
+  border-radius: var(--van-radius-md);
+}
+
+.quiet-btn.van-button:active {
+  background-color: var(--zpy-surface-3);
+}
+
+.quiet-btn.van-button--primary {
+  color: var(--zpy-accent);
+  background-color: var(--zpy-surface);
+  border-color: var(--zpy-accent-line);
+}
+
+.quiet-btn.van-button--primary:active {
+  background-color: var(--zpy-accent-soft);
+}
+
+/* 加载态文字 */
+.van-loading__text {
+  font-size: 13px;
+  color: var(--zpy-ink-3);
+}
+
+/* 输入类控件：次级面 + 发丝线，聚焦时用墨蓝发丝线（无光晕） */
+.van-field__control::placeholder {
+  color: var(--zpy-ink-3);
+}
+
+/* 列表文字 */
+.van-list__finished-text,
+.van-list__loading-text {
+  font-size: 12px;
+  color: var(--zpy-ink-3);
+}
+
+/* 弹层内 Cell 保持发丝线节奏 */
+.van-action-sheet .van-cell::after {
+  border-color: var(--zpy-line);
+}
+
+.van-action-sheet__header {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--zpy-ink);
+}
+
+.van-action-sheet__cancel {
+  font-size: 14px;
+  color: var(--zpy-ink-2);
 }

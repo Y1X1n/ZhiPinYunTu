@@ -5,6 +5,7 @@ import { showToast } from 'vant';
 import { getRecommendJobs } from '../api';
 import type { EntityId, JobCard } from '../api';
 import JobCardItem from '../components/JobCard.vue';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { recommendStrategyLabel } from '../utils/constants';
 import { getErrorMessage } from '../utils/format';
 
@@ -67,10 +68,12 @@ onMounted(() => {
 <template>
   <div class="page-shell home-page">
     <header class="home-header">
-      <div class="home-header-text">
-        <h1 class="home-title">智聘云图</h1>
-        <p class="home-subtitle">发现更适合你的工作机会</p>
+      <div class="home-brand">
+        <span class="zpy-mark home-brand-mark" aria-hidden="true"></span>
+        <span class="home-brand-name">智聘云图</span>
       </div>
+      <h1 class="home-title zpy-display">发现更适合你的工作机会</h1>
+      <p class="home-subtitle">AI 匹配推荐 · 在线简历 · 与 HR 直接沟通</p>
       <div class="home-search" role="search" @click="goSearch" @keyup.enter="goSearch">
         <van-search
           v-model="keyword"
@@ -83,34 +86,30 @@ onMounted(() => {
       </div>
     </header>
 
+    <!-- 招聘会入口（Moment）：墨蓝描边 + 等高线小纹理 -->
     <section
-      class="home-fair-entry"
+      class="home-fair-entry zpy-contour"
       role="button"
       tabindex="0"
       @click="goFairs"
       @keyup.enter="goFairs"
     >
-      <div class="home-fair-icon" aria-hidden="true">
-        <van-icon name="calendar-o" />
-      </div>
       <div class="home-fair-text">
         <p class="home-fair-title">招聘会</p>
         <p class="home-fair-desc">校园招聘会 · 社会招聘会，集中浏览参展企业与职位</p>
       </div>
-      <van-icon name="arrow" class="home-fair-arrow" />
+      <span class="home-fair-go">
+        <span>查看</span>
+        <van-icon name="arrow" />
+      </span>
     </section>
 
     <section class="home-section">
       <div class="home-section-head">
         <h2 class="home-section-title">为你推荐</h2>
-        <van-tag
-          v-if="strategy"
-          :type="strategy === 'INTENT_MATCH' ? 'primary' : 'default'"
-          plain
-          round
-        >
+        <span v-if="strategy" class="soft-tag soft-tag--primary">
           {{ recommendStrategyLabel(strategy) }}
-        </van-tag>
+        </span>
       </div>
 
       <div v-if="loading" class="state-block">
@@ -119,12 +118,18 @@ onMounted(() => {
 
       <div v-else-if="errorMessage" class="state-block">
         <p class="error-text">{{ errorMessage }}</p>
-        <van-button size="small" round type="primary" plain @click="loadRecommend">重试</van-button>
+        <van-button class="quiet-btn" size="small" plain type="primary" @click="loadRecommend">
+          重试
+        </van-button>
       </div>
 
-      <van-empty v-else-if="jobs.length === 0" description="暂无推荐职位，去职位列表看看吧">
-        <van-button round type="primary" size="small" @click="goJobs">浏览全部职位</van-button>
-      </van-empty>
+      <ZpyEmpty
+        v-else-if="jobs.length === 0"
+        description="暂无推荐职位"
+        tip="去职位列表看看更多机会"
+        action-text="浏览全部职位"
+        @action="goJobs"
+      />
 
       <div v-else class="home-job-list">
         <JobCardItem
@@ -140,67 +145,103 @@ onMounted(() => {
 
 <style scoped>
 .home-header {
-  padding: 16px 12px 12px;
-  background: linear-gradient(160deg, #e8f3ff 0%, #f7f8fa 100%);
+  padding: 20px 20px 12px;
 }
 
-.home-header-text {
-  padding: 0 4px 10px;
+.home-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--zpy-accent);
+}
+
+.home-brand-mark {
+  font-size: 16px;
+}
+
+.home-brand-name {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--zpy-ink-2);
+  letter-spacing: 0.08em;
 }
 
 .home-title {
-  margin: 0;
+  margin: 8px 0 0;
   font-size: 22px;
-  font-weight: 700;
-  color: #1c2b3a;
+  line-height: 1.4;
+  color: var(--zpy-ink);
 }
 
 .home-subtitle {
   margin: 4px 0 0;
   font-size: 12px;
-  color: #646566;
+  line-height: 1.6;
+  color: var(--zpy-ink-3);
 }
 
 .home-search {
+  margin-top: 16px;
   cursor: pointer;
 }
 
 .home-search :deep(.van-search) {
   padding: 0;
+  background: transparent;
 }
 
 .home-search :deep(.van-search__content) {
-  background-color: #ffffff;
-  box-shadow: 0 2px 8px rgba(25, 137, 250, 0.08);
+  align-items: center;
+  padding: 0 16px;
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
+  transition: border-color var(--zpy-dur-fast) var(--zpy-ease);
+}
+
+.home-search:active :deep(.van-search__content) {
+  border-color: var(--zpy-line-strong);
+}
+
+.home-search :deep(.van-search__field) {
+  background-color: transparent;
+}
+
+.home-search :deep(.van-field__left-icon) {
+  margin-right: 8px;
+  font-size: 16px;
+  color: var(--zpy-ink-3);
+}
+
+.home-search :deep(.van-field__control) {
+  font-size: 14px;
+  color: var(--zpy-ink-2);
 }
 
 .home-fair-entry {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin: 12px 12px 0;
-  padding: 12px 14px;
-  background: linear-gradient(135deg, #e8f3ff 0%, #ffffff 70%);
-  border: 1px solid #d6e9ff;
-  border-radius: 10px;
+  margin: 12px 16px 0;
+  padding: 16px 20px;
   cursor: pointer;
+  background-color: var(--zpy-surface);
+  background-position: 0 -140px;
+  border: 1px solid var(--zpy-accent-line);
+  border-radius: var(--zpy-radius-lg);
+  transition:
+    background-color var(--zpy-dur-fast) var(--zpy-ease),
+    border-color var(--zpy-dur-fast) var(--zpy-ease);
+}
+
+@media (hover: hover) {
+  .home-fair-entry:hover {
+    border-color: var(--zpy-accent);
+  }
 }
 
 .home-fair-entry:active {
-  background-color: #f2f8ff;
-}
-
-.home-fair-icon {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  font-size: 22px;
-  color: #ffffff;
-  background: linear-gradient(135deg, #1989fa 0%, #5aa9ff 100%);
-  border-radius: 10px;
+  background-color: var(--zpy-accent-soft);
 }
 
 .home-fair-text {
@@ -210,38 +251,45 @@ onMounted(() => {
 
 .home-fair-title {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
-  color: #323233;
+  line-height: 1.4;
+  color: var(--zpy-ink);
 }
 
 .home-fair-desc {
-  margin: 2px 0 0;
+  margin: 4px 0 0;
   font-size: 12px;
-  color: #646566;
+  line-height: 1.5;
+  color: var(--zpy-ink-2);
 }
 
-.home-fair-arrow {
+.home-fair-go {
+  display: inline-flex;
   flex-shrink: 0;
-  color: #c8c9cc;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--zpy-accent);
 }
 
 .home-section {
-  padding: 14px 12px 4px;
+  padding: 20px 16px 0;
 }
 
 .home-section-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 10px;
+  margin: 0 4px 12px;
 }
 
 .home-section-title {
   margin: 0;
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
-  color: #323233;
+  line-height: 1.4;
+  color: var(--zpy-ink);
 }
 
 .home-job-list {

@@ -5,7 +5,8 @@ import { showToast } from 'vant';
 import { ApiError } from '@zpy/shared';
 import { getMyOffers } from '../api';
 import type { OfferDetail } from '../api';
-import { offerStatusLabel, offerStatusTagType } from '../utils/constants';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
+import { offerStatusLabel, offerStatusTagType, softTagTone } from '../utils/constants';
 import { formatDateTime, getErrorMessage, toText } from '../utils/format';
 
 /**
@@ -74,40 +75,62 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="offers-page">
-    <van-nav-bar title="我的 Offer" left-arrow @click-left="router.push('/h5/me')" />
+  <div class="page-shell offers-page">
+    <van-nav-bar
+      title="我的 Offer"
+      left-arrow
+      safe-area-inset-top
+      @click-left="router.push('/h5/me')"
+    />
 
-    <div v-if="loading" class="state-box">
-      <van-loading size="24">加载中...</van-loading>
+    <div v-if="loading" class="state-block">
+      <van-loading size="24px" vertical>加载中…</van-loading>
     </div>
-    <div v-else-if="errorMessage" class="state-box">
-      <p class="state-text">{{ errorMessage }}</p>
-      <van-button size="small" type="primary" @click="load(true)">重试</van-button>
+
+    <div v-else-if="errorMessage" class="state-block">
+      <p class="error-text">{{ errorMessage }}</p>
+      <van-button class="quiet-btn" size="small" plain type="primary" @click="load(true)">
+        重试
+      </van-button>
     </div>
-    <van-empty v-else-if="items.length === 0" description="暂无 Offer" />
+
+    <ZpyEmpty
+      v-else-if="items.length === 0"
+      description="暂无 Offer"
+      tip="企业发放 Offer 后会显示在这里"
+    />
+
     <template v-else>
       <van-list
+        class="offers-list"
         :loading="loadingMore"
         :finished="isFinished()"
         finished-text="没有更多了"
         @load="loadMore"
       >
-        <div
+        <article
           v-for="item in items"
           :key="String(item.id)"
           class="offer-card"
+          role="button"
+          tabindex="0"
           @click="openDetail(item)"
+          @keyup.enter="openDetail(item)"
         >
           <div class="offer-head">
             <span class="offer-position">{{ toText(item.position) }}</span>
-            <van-tag :type="offerStatusTagType(item.status)" size="medium">
+            <span class="soft-tag" :class="softTagTone(offerStatusTagType(item.status))">
               {{ offerStatusLabel(item.status) }}
-            </van-tag>
+            </span>
           </div>
           <p class="offer-company">{{ toText(item.companyName) }} · {{ toText(item.jobTitle) }}</p>
-          <p class="offer-meta">有效期至：{{ formatDateTime(item.validUntil) }}</p>
-          <p class="offer-meta">发放时间：{{ formatDateTime(item.sentAt) }}</p>
-        </div>
+          <p class="offer-meta">
+            有效期至：<span class="zpy-num">{{ formatDateTime(item.validUntil) }}</span>
+          </p>
+          <p class="offer-meta">
+            发放时间：<span class="zpy-num">{{ formatDateTime(item.sentAt) }}</span>
+          </p>
+        </article>
       </van-list>
     </template>
   </div>
@@ -115,54 +138,72 @@ onMounted(() => {
 
 <style scoped>
 .offers-page {
-  min-height: 100%;
-  background: var(--zpy-page-bg, #f7f8fa);
   padding-bottom: 24px;
 }
 
-.state-box {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  padding: 48px 16px;
+.offers-list {
+  padding-top: 16px;
 }
 
-.state-text {
-  margin: 0;
-  color: #969799;
-  font-size: 14px;
+.offers-list :deep(.van-list__finished-text),
+.offers-list :deep(.van-list__loading-text) {
+  padding: 8px 0 12px;
 }
 
 .offer-card {
-  background: #fff;
-  margin: 12px 12px 0;
-  padding: 14px;
-  border-radius: 10px;
+  margin: 0 16px 12px;
+  padding: 16px 20px;
+  cursor: pointer;
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius-lg);
+  transition:
+    background-color var(--zpy-dur-fast) var(--zpy-ease),
+    border-color var(--zpy-dur-fast) var(--zpy-ease);
+}
+
+@media (hover: hover) {
+  .offer-card:hover {
+    background-color: var(--zpy-surface-2);
+    border-color: var(--zpy-line-strong);
+  }
+}
+
+.offer-card:active {
+  background-color: var(--zpy-surface-3);
 }
 
 .offer-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
 }
 
 .offer-position {
+  flex: 1;
+  min-width: 0;
   font-size: 16px;
   font-weight: 600;
-  color: #323233;
+  line-height: 1.4;
+  color: var(--zpy-ink);
+  word-break: break-word;
 }
 
 .offer-company {
-  margin: 6px 0 4px;
+  margin: 8px 0 0;
   font-size: 13px;
-  color: #646566;
+  color: var(--zpy-ink-2);
 }
 
 .offer-meta {
-  margin: 2px 0 0;
+  margin: 4px 0 0;
   font-size: 12px;
-  color: #969799;
+  line-height: 1.6;
+  color: var(--zpy-ink-3);
+}
+
+.offer-meta:first-of-type {
+  margin-top: 12px;
 }
 </style>

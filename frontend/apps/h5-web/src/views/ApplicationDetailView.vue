@@ -5,7 +5,12 @@ import { showToast } from 'vant';
 import { ApiError } from '@zpy/shared';
 import { getApplicationDetail } from '../api';
 import type { ApplicationDetail, ApplicationTimelineNode } from '../api';
-import { applicationStatusLabel, applicationStatusTagType } from '../utils/constants';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
+import {
+  applicationStatusLabel,
+  applicationStatusTagType,
+  softTagTone,
+} from '../utils/constants';
 import { formatDateTime, getErrorMessage, toText } from '../utils/format';
 import { goBackOr } from '../utils/navigation';
 
@@ -112,43 +117,50 @@ onMounted(() => {
       <van-loading size="24px" vertical>加载中…</van-loading>
     </div>
 
-    <van-empty v-else-if="notFound" image="error" description="投递记录不存在">
-      <van-button round type="primary" size="small" @click="goApplications">返回投递记录</van-button>
-    </van-empty>
+    <ZpyEmpty
+      v-else-if="notFound"
+      description="投递记录不存在"
+      tip="返回投递记录查看其他投递"
+      action-text="返回投递记录"
+      @action="goApplications"
+    />
 
     <div v-else-if="errorMessage" class="state-block">
       <p class="error-text">{{ errorMessage }}</p>
-      <van-button size="small" round type="primary" plain @click="loadDetail">重试</van-button>
+      <van-button class="quiet-btn" size="small" plain type="primary" @click="loadDetail">
+        重试
+      </van-button>
     </div>
 
     <template v-else-if="detail">
       <section class="card summary-card">
         <div class="summary-head">
           <h1 class="summary-title">{{ detail.jobTitle }}</h1>
-          <van-tag :type="applicationStatusTagType(detail.status)" round>
+          <span class="soft-tag" :class="softTagTone(applicationStatusTagType(detail.status))">
             {{ applicationStatusLabel(detail.status) }}
-          </van-tag>
+          </span>
         </div>
         <p class="summary-company">{{ toText(detail.companyName) || '企业名称待完善' }}</p>
         <div class="summary-meta">
-          <span>投递时间：{{ formatDateTime(detail.createdAt) }}</span>
-          <span v-if="detail.updatedAt">最近更新：{{ formatDateTime(detail.updatedAt) }}</span>
+          <span>投递时间：<span class="zpy-num">{{ formatDateTime(detail.createdAt) }}</span></span>
+          <span v-if="detail.updatedAt">
+            最近更新：<span class="zpy-num">{{ formatDateTime(detail.updatedAt) }}</span>
+          </span>
         </div>
         <div class="summary-actions">
           <van-button
             v-if="detail.jobId !== null && detail.jobId !== undefined"
+            class="quiet-btn"
             size="small"
-            round
             plain
-            type="primary"
             @click="goJobDetail"
           >
             查看职位详情
           </van-button>
           <van-button
             v-if="conversationIdText"
+            class="chat-btn"
             size="small"
-            round
             type="primary"
             @click="goChat"
           >
@@ -172,7 +184,7 @@ onMounted(() => {
             <div class="timeline-content">
               <div class="timeline-head">
                 <span class="timeline-status">{{ applicationStatusLabel(node.toStatus) }}</span>
-                <span class="timeline-time">{{ formatDateTime(node.createdAt) }}</span>
+                <span class="timeline-time zpy-num">{{ formatDateTime(node.createdAt) }}</span>
               </div>
               <p v-if="toText(node.remark)" class="timeline-remark">{{ node.remark }}</p>
             </div>
@@ -185,15 +197,11 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.summary-card {
-  margin-top: 10px;
-}
-
 .summary-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 
 .summary-title {
@@ -203,47 +211,56 @@ onMounted(() => {
   font-size: 18px;
   font-weight: 600;
   line-height: 1.4;
-  color: #323233;
+  color: var(--zpy-ink);
   word-break: break-word;
 }
 
 .summary-company {
   margin: 8px 0 0;
-  font-size: 14px;
-  color: #646566;
+  font-size: 13px;
+  color: var(--zpy-ink-2);
 }
 
 .summary-meta {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin-top: 10px;
+  margin-top: 12px;
   font-size: 12px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .summary-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 12px;
+  margin-top: 16px;
+}
+
+.chat-btn.van-button {
+  height: 32px;
+  margin-left: 0;
+  padding: 0 12px;
+  font-size: 12px;
+  border-radius: var(--van-radius-md);
 }
 
 .summary-chat-hint {
-  margin: 10px 0 0;
+  margin: 12px 0 0;
   font-size: 12px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
+/* 时间线：点线样式（虚线轴 + 墨蓝当前节点） */
 .timeline {
-  margin: 4px 0 0;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .timeline-item {
   display: flex;
-  gap: 10px;
+  gap: 12px;
 }
 
 .timeline-axis {
@@ -255,62 +272,66 @@ onMounted(() => {
 
 .timeline-item:not(:last-child) .timeline-axis::after {
   position: absolute;
-  top: 16px;
-  bottom: -4px;
+  top: 18px;
+  bottom: -12px;
   left: 50%;
-  width: 2px;
   content: '';
-  background-color: #ebedf0;
+  border-left: 1px dashed var(--zpy-line-strong);
   transform: translateX(-50%);
 }
 
 .timeline-dot {
   position: relative;
   z-index: 1;
-  width: 12px;
-  height: 12px;
-  margin-top: 4px;
-  background-color: #c8c9cc;
-  border: 2px solid #ffffff;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  background-color: var(--zpy-surface-3);
+  border: 1px solid var(--zpy-line-strong);
   border-radius: 50%;
-  box-shadow: 0 0 0 1px #c8c9cc;
 }
 
 .timeline-dot.current {
-  background-color: #1989fa;
-  box-shadow: 0 0 0 1px #1989fa;
+  background-color: var(--zpy-accent);
+  border-color: var(--zpy-accent);
+  outline: 3px solid var(--zpy-accent-soft);
 }
 
 .timeline-content {
   flex: 1;
   min-width: 0;
-  padding-bottom: 18px;
+  padding-bottom: 20px;
+}
+
+.timeline-item:last-child .timeline-content {
+  padding-bottom: 0;
 }
 
 .timeline-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
 }
 
 .timeline-status {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
-  color: #323233;
+  line-height: 1.5;
+  color: var(--zpy-ink);
 }
 
 .timeline-time {
   flex-shrink: 0;
   font-size: 12px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .timeline-remark {
   margin: 4px 0 0;
   font-size: 13px;
   line-height: 1.6;
-  color: #646566;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
 }

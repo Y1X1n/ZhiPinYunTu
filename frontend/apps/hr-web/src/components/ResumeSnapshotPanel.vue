@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { ResumeSnapshot } from '../api';
+import ZpyEmpty from './ZpyEmpty.vue';
 import { workTypeLabel } from '../constants/labels';
 
 /**
@@ -57,7 +58,7 @@ function formatExpectSalary(min?: number | null, max?: number | null): string {
 
 <template>
   <div class="resume-snapshot">
-    <el-empty v-if="!hasSnapshot" description="暂无简历快照" :image-size="72" />
+    <ZpyEmpty v-if="!hasSnapshot" compact description="暂无简历快照" :size="40" />
 
     <template v-else>
       <section class="snapshot-section">
@@ -95,7 +96,7 @@ function formatExpectSalary(min?: number | null, max?: number | null): string {
           <div v-for="(edu, index) in educations" :key="index" class="record-item">
             <div class="record-head">
               <span class="record-main">{{ display(edu.school) }}</span>
-              <span class="record-time">{{ formatPeriod(edu.startDate, edu.endDate) }}</span>
+              <span class="record-time zpy-num">{{ formatPeriod(edu.startDate, edu.endDate) }}</span>
             </div>
             <div class="record-sub">{{ display(edu.major) }} · {{ display(edu.degree) }}</div>
           </div>
@@ -109,7 +110,7 @@ function formatExpectSalary(min?: number | null, max?: number | null): string {
           <div v-for="(exp, index) in experiences" :key="index" class="record-item">
             <div class="record-head">
               <span class="record-main">{{ display(exp.company) }}</span>
-              <span class="record-time">{{ formatPeriod(exp.startDate, exp.endDate) }}</span>
+              <span class="record-time zpy-num">{{ formatPeriod(exp.startDate, exp.endDate) }}</span>
             </div>
             <div class="record-sub">{{ display(exp.title) }}</div>
             <p v-if="exp.description" class="record-desc">{{ exp.description }}</p>
@@ -124,7 +125,7 @@ function formatExpectSalary(min?: number | null, max?: number | null): string {
           <div v-for="(proj, index) in projects" :key="index" class="record-item">
             <div class="record-head">
               <span class="record-main">{{ display(proj.name) }}</span>
-              <span class="record-time">{{ formatPeriod(proj.startDate, proj.endDate) }}</span>
+              <span class="record-time zpy-num">{{ formatPeriod(proj.startDate, proj.endDate) }}</span>
             </div>
             <div class="record-sub">{{ display(proj.role) }}</div>
             <p v-if="proj.description" class="record-desc">{{ proj.description }}</p>
@@ -154,7 +155,7 @@ function formatExpectSalary(min?: number | null, max?: number | null): string {
 
 <style scoped>
 .snapshot-section {
-  margin-bottom: 20px;
+  margin-bottom: 24px;
 }
 
 .snapshot-section:last-child {
@@ -162,17 +163,29 @@ function formatExpectSalary(min?: number | null, max?: number | null): string {
 }
 
 .snapshot-heading {
-  margin: 0 0 10px;
-  font-size: 14px;
-  font-weight: 600;
-  color: #1f2d3d;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 12px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--zpy-ink);
+}
+
+.snapshot-heading::after {
+  flex: 1;
+  height: 1px;
+  content: '';
+  background-color: var(--zpy-line);
 }
 
 .record-item {
-  padding: 10px 12px;
+  padding: 12px 16px;
   margin-bottom: 8px;
-  background-color: #f5f7fa;
-  border-radius: 4px;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
 }
 
 .record-item:last-child {
@@ -189,26 +202,26 @@ function formatExpectSalary(min?: number | null, max?: number | null): string {
 .record-main {
   font-size: 14px;
   font-weight: 500;
-  color: #1f2d3d;
+  color: var(--zpy-ink);
 }
 
 .record-time {
   flex-shrink: 0;
   font-size: 12px;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .record-sub {
   margin-top: 4px;
   font-size: 13px;
-  color: #606266;
+  color: var(--zpy-ink-2);
 }
 
 .record-desc {
-  margin: 6px 0 0;
+  margin: 8px 0 0;
   font-size: 13px;
   line-height: 1.7;
-  color: #606266;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
 }
 
@@ -219,19 +232,20 @@ function formatExpectSalary(min?: number | null, max?: number | null): string {
 }
 
 .self-eval {
+  padding: 12px 16px;
   margin: 0;
-  padding: 10px 12px;
   font-size: 13px;
-  line-height: 1.7;
-  color: #606266;
+  line-height: 1.8;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
-  background-color: #f5f7fa;
-  border-radius: 4px;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
 }
 
 .empty-text {
   margin: 0;
   font-size: 13px;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 </style>

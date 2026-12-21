@@ -22,6 +22,8 @@ import type {
   OfferSummary,
 } from '../api';
 import ResumeSnapshotPanel from '../components/ResumeSnapshotPanel.vue';
+import ScoreRing from '../components/ScoreRing.vue';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import {
   APPLICATION_STATUS_LABEL,
   APPLICATION_STATUS_TAG,
@@ -298,23 +300,6 @@ function dimensionPercent(key: keyof MatchDimensions): number {
   return Math.max(0, Math.min(100, Math.round(score)));
 }
 
-function scoreColor(score: number): string {
-  if (score >= 80) {
-    return '#67c23a';
-  }
-  if (score >= 60) {
-    return '#409eff';
-  }
-  if (score >= 40) {
-    return '#e6a23c';
-  }
-  return '#f56c6c';
-}
-
-function progressColor(key: keyof MatchDimensions): string {
-  return scoreColor(dimensionPercent(key));
-}
-
 function operatorLabel(type?: string | null): string {
   if (!type) {
     return '';
@@ -522,26 +507,21 @@ function goBack(): void {
 
 <template>
   <div class="candidate-detail-page" v-loading="loading">
-    <el-result
-      v-if="loadError && !loading"
-      icon="error"
-      title="候选人详情加载失败"
-      :sub-title="loadError"
-    >
-      <template #extra>
+    <div v-if="loadError && !loading" class="zpy-card state-card">
+      <ZpyEmpty title="候选人详情加载失败" :description="loadError">
         <el-button @click="goBack">返回列表</el-button>
         <el-button type="primary" @click="loadDetail">重新加载</el-button>
-      </template>
-    </el-result>
+      </ZpyEmpty>
+    </div>
 
     <template v-else-if="detail">
-      <div class="page-header">
-        <div class="page-header-left">
+      <div class="page-head">
+        <div class="page-head-side">
           <el-button @click="goBack">返回列表</el-button>
-          <span class="page-title">{{ seekerName }}</span>
+          <h2 class="page-head-title zpy-display">{{ seekerName }}</h2>
           <el-tag :type="statusTag" effect="light">{{ statusLabel }}</el-tag>
         </div>
-        <div class="page-header-actions">
+        <div class="page-head-actions">
           <el-button
             v-if="canChat"
             type="primary"
@@ -589,25 +569,37 @@ function goBack(): void {
         <template #header>
           <span class="card-title">基本信息</span>
         </template>
-        <el-descriptions :column="3" border size="small">
-          <el-descriptions-item label="候选人">{{ seekerName }}</el-descriptions-item>
-          <el-descriptions-item label="应聘职位">{{ detail.jobTitle || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="当前状态">
-            <el-tag :type="statusTag" effect="light" size="small">{{ statusLabel }}</el-tag>
-          </el-descriptions-item>
-          <el-descriptions-item label="投递时间">
-            {{ formatDateTime(detail.createdAt) }}
-          </el-descriptions-item>
-          <el-descriptions-item label="更新时间">
-            {{ formatDateTime(detail.updatedAt) }}
-          </el-descriptions-item>
-          <el-descriptions-item v-if="detail.companyName" label="招聘企业">
-            {{ detail.companyName }}
-          </el-descriptions-item>
-        </el-descriptions>
+        <div class="detail-grid">
+          <div class="detail-field">
+            <div class="detail-field-label">候选人</div>
+            <div class="detail-field-value">{{ seekerName }}</div>
+          </div>
+          <div class="detail-field">
+            <div class="detail-field-label">应聘职位</div>
+            <div class="detail-field-value">{{ detail.jobTitle || '-' }}</div>
+          </div>
+          <div class="detail-field">
+            <div class="detail-field-label">当前状态</div>
+            <div class="detail-field-value">
+              <el-tag :type="statusTag" effect="light" size="small">{{ statusLabel }}</el-tag>
+            </div>
+          </div>
+          <div class="detail-field">
+            <div class="detail-field-label">投递时间</div>
+            <div class="detail-field-value zpy-num">{{ formatDateTime(detail.createdAt) }}</div>
+          </div>
+          <div class="detail-field">
+            <div class="detail-field-label">更新时间</div>
+            <div class="detail-field-value zpy-num">{{ formatDateTime(detail.updatedAt) }}</div>
+          </div>
+          <div v-if="detail.companyName" class="detail-field">
+            <div class="detail-field-label">招聘企业</div>
+            <div class="detail-field-value">{{ detail.companyName }}</div>
+          </div>
+        </div>
       </el-card>
 
-      <el-card v-if="latestInvite" shadow="never" class="section-card">
+      <el-card v-if="latestInvite" shadow="never" class="section-card invite-card">
         <template #header>
           <div class="card-header">
             <span class="card-title">最新面试邀约</span>
@@ -616,34 +608,52 @@ function goBack(): void {
             </el-tag>
           </div>
         </template>
-        <el-descriptions :column="2" border size="small">
-          <el-descriptions-item v-if="latestInvite.note" label="邀约说明" :span="2">
-            {{ latestInvite.note }}
-          </el-descriptions-item>
-          <el-descriptions-item v-if="latestInvite.focus" label="考察重点" :span="2">
-            {{ latestInvite.focus }}
-          </el-descriptions-item>
-          <el-descriptions-item label="确认截止">
-            {{ formatDateTime(latestInvite.confirmDeadline) }}
-          </el-descriptions-item>
-          <el-descriptions-item label="作答截止">
-            {{ formatDateTime(latestInvite.answerDeadline) }}
-          </el-descriptions-item>
-          <el-descriptions-item label="题目准备">
-            <el-tag
-              :type="latestInvite.questionsReady ? 'success' : 'info'"
-              effect="plain"
-              size="small"
-            >
-              {{ latestInvite.questionsReady ? '题目已就绪' : '题目准备中' }}
-            </el-tag>
-          </el-descriptions-item>
-          <el-descriptions-item label="评估报告">
-            <el-tag :type="latestInvite.reportReady ? 'success' : 'info'" effect="plain" size="small">
-              {{ latestInvite.reportReady ? '报告已生成' : '报告生成中' }}
-            </el-tag>
-          </el-descriptions-item>
-        </el-descriptions>
+        <div class="detail-grid">
+          <div v-if="latestInvite.note" class="detail-field is-wide">
+            <div class="detail-field-label">邀约说明</div>
+            <div class="detail-field-value">{{ latestInvite.note }}</div>
+          </div>
+          <div v-if="latestInvite.focus" class="detail-field is-wide">
+            <div class="detail-field-label">考察重点</div>
+            <div class="detail-field-value">{{ latestInvite.focus }}</div>
+          </div>
+          <div class="detail-field">
+            <div class="detail-field-label">确认截止</div>
+            <div class="detail-field-value zpy-num">
+              {{ formatDateTime(latestInvite.confirmDeadline) }}
+            </div>
+          </div>
+          <div class="detail-field">
+            <div class="detail-field-label">作答截止</div>
+            <div class="detail-field-value zpy-num">
+              {{ formatDateTime(latestInvite.answerDeadline) }}
+            </div>
+          </div>
+          <div class="detail-field">
+            <div class="detail-field-label">题目准备</div>
+            <div class="detail-field-value">
+              <el-tag
+                :type="latestInvite.questionsReady ? 'success' : 'info'"
+                effect="plain"
+                size="small"
+              >
+                {{ latestInvite.questionsReady ? '题目已就绪' : '题目准备中' }}
+              </el-tag>
+            </div>
+          </div>
+          <div class="detail-field">
+            <div class="detail-field-label">评估报告</div>
+            <div class="detail-field-value">
+              <el-tag
+                :type="latestInvite.reportReady ? 'success' : 'info'"
+                effect="plain"
+                size="small"
+              >
+                {{ latestInvite.reportReady ? '报告已生成' : '报告生成中' }}
+              </el-tag>
+            </div>
+          </div>
+        </div>
         <div v-if="latestInvite.reportReady || canWithdrawInvite" class="card-footer-actions">
           <el-button
             v-if="canWithdrawInvite"
@@ -661,7 +671,7 @@ function goBack(): void {
         </div>
       </el-card>
 
-      <el-card v-if="offer" shadow="never" class="section-card">
+      <el-card v-if="offer" shadow="never" class="section-card offer-card">
         <template #header>
           <div class="card-header">
             <span class="card-title">Offer</span>
@@ -670,10 +680,16 @@ function goBack(): void {
             </el-tag>
           </div>
         </template>
-        <el-descriptions :column="2" border size="small">
-          <el-descriptions-item label="岗位">{{ offer.position || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="有效期至">{{ formatDateTime(offer.validUntil) }}</el-descriptions-item>
-        </el-descriptions>
+        <div class="detail-grid">
+          <div class="detail-field">
+            <div class="detail-field-label">岗位</div>
+            <div class="detail-field-value">{{ offer.position || '-' }}</div>
+          </div>
+          <div class="detail-field">
+            <div class="detail-field-label">有效期至</div>
+            <div class="detail-field-value zpy-num">{{ formatDateTime(offer.validUntil) }}</div>
+          </div>
+        </div>
         <el-alert
           v-if="offer.status === 'ACCEPTED'"
           class="offer-done-alert"
@@ -684,7 +700,7 @@ function goBack(): void {
         />
       </el-card>
 
-      <el-card shadow="never" class="section-card">
+      <el-card shadow="never" class="section-card match-card">
         <template #header>
           <div class="card-header">
             <span class="card-title">匹配评分</span>
@@ -712,27 +728,23 @@ function goBack(): void {
         </div>
 
         <div v-else class="match-content">
-          <div class="match-overview">
-            <div class="match-total">
-              <span class="match-total-value" :style="{ color: scoreColor(detail.matchScore ?? 0) }">
-                {{ detail.matchScore }}
-              </span>
-              <span class="match-total-unit">分</span>
+          <div class="match-grid">
+            <div class="match-gauge">
+              <ScoreRing :score="detail.matchScore" :size="148" :stroke="8" />
+              <div class="match-gauge-label">综合匹配度（满分 100）</div>
             </div>
-            <div class="match-total-label">综合匹配度（满分 100）</div>
-          </div>
 
-          <div class="match-dimensions">
-            <div v-for="item in MATCH_DIMENSION_ITEMS" :key="item.key" class="dimension-row">
-              <span class="dimension-label">{{ item.label }}</span>
-              <el-progress
-                class="dimension-progress"
-                :percentage="dimensionPercent(item.key)"
-                :stroke-width="10"
-                :show-text="false"
-                :color="progressColor(item.key)"
-              />
-              <span class="dimension-score">{{ dimensionScore(item.key) ?? '-' }}</span>
+            <div class="match-dimensions">
+              <div v-for="item in MATCH_DIMENSION_ITEMS" :key="item.key" class="dimension-row">
+                <span class="dimension-label">{{ item.label }}</span>
+                <div class="dimension-track">
+                  <div
+                    class="dimension-bar"
+                    :style="{ width: `${dimensionPercent(item.key)}%` }"
+                  ></div>
+                </div>
+                <span class="dimension-score zpy-num">{{ dimensionScore(item.key) ?? '-' }}</span>
+              </div>
             </div>
           </div>
 
@@ -755,23 +767,21 @@ function goBack(): void {
         <template #header>
           <span class="card-title">投递时间线</span>
         </template>
-        <el-timeline v-if="timeline.length > 0">
-          <el-timeline-item
-            v-for="(item, index) in timeline"
-            :key="item.id ?? index"
-            :timestamp="formatDateTime(item.createdAt)"
-            placement="top"
-          >
-            <div class="timeline-title">
-              {{ applicationStatusLabel(item.toStatus) }}
-              <span v-if="item.operatorType" class="timeline-operator">
-                （{{ operatorLabel(item.operatorType) }}）
+        <ol v-if="timeline.length > 0" class="timeline">
+          <li v-for="(item, index) in timeline" :key="item.id ?? index" class="timeline-item">
+            <div class="timeline-head">
+              <span class="timeline-title">
+                {{ applicationStatusLabel(item.toStatus) }}
+                <span v-if="item.operatorType" class="timeline-operator">
+                  · {{ operatorLabel(item.operatorType) }}
+                </span>
               </span>
+              <span class="timeline-time zpy-num">{{ formatDateTime(item.createdAt) }}</span>
             </div>
             <div v-if="item.remark" class="timeline-remark">{{ item.remark }}</div>
-          </el-timeline-item>
-        </el-timeline>
-        <p v-else class="empty-text">暂无状态记录</p>
+          </li>
+        </ol>
+        <ZpyEmpty v-else compact description="暂无状态记录" :size="36" />
       </el-card>
     </template>
 
@@ -965,64 +975,21 @@ function goBack(): void {
   min-height: 240px;
 }
 
-.page-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.page-header-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.page-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #1f2d3d;
-}
-
-.page-header-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.page-header-actions :deep(.el-button + .el-button) {
-  margin-left: 0;
+.state-card {
+  padding: 16px;
 }
 
 .flow-alert {
   margin-bottom: 16px;
 }
 
-.section-card {
-  margin-bottom: 16px;
-}
-
-.card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.card-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: #1f2d3d;
-}
-
 .card-footer-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 12px;
+  padding-top: 16px;
+  margin-top: 16px;
+  border-top: 1px solid var(--zpy-line);
 }
 
 .card-footer-actions :deep(.el-button + .el-button) {
@@ -1030,9 +997,10 @@ function goBack(): void {
 }
 
 .offer-done-alert {
-  margin-top: 12px;
+  margin-top: 16px;
 }
 
+/* ---------- 匹配评分 ---------- */
 .match-placeholder {
   display: flex;
   flex-direction: column;
@@ -1040,6 +1008,9 @@ function goBack(): void {
   gap: 10px;
   padding: 20px 16px;
   text-align: center;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
 }
 
 .match-placeholder p {
@@ -1047,7 +1018,7 @@ function goBack(): void {
   margin: 0;
   font-size: 13px;
   line-height: 1.7;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .match-content {
@@ -1056,122 +1027,180 @@ function goBack(): void {
   gap: 20px;
 }
 
-.match-overview {
+.match-grid {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  align-items: center;
+  gap: 24px 40px;
+}
+
+.match-gauge {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 16px;
-  background-color: #f5f7fa;
-  border-radius: 6px;
+  gap: 12px;
+  padding: 8px 0;
 }
 
-.match-total {
-  display: flex;
-  align-items: baseline;
-  gap: 4px;
-  line-height: 1;
-}
-
-.match-total-value {
-  font-size: 48px;
-  font-weight: 700;
-}
-
-.match-total-unit {
-  font-size: 16px;
-  color: #606266;
-}
-
-.match-total-label {
-  margin-top: 8px;
-  font-size: 13px;
-  color: #909399;
+.match-gauge-label {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--zpy-ink-3);
 }
 
 .match-dimensions {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 12px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
 }
 
 .dimension-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 36px;
   align-items: center;
   gap: 12px;
 }
 
 .dimension-label {
-  flex-shrink: 0;
-  width: 40px;
   font-size: 13px;
-  color: #606266;
+  color: var(--zpy-ink-2);
 }
 
-.dimension-progress {
-  flex: 1;
-  min-width: 0;
+.dimension-track {
+  height: 6px;
+  overflow: hidden;
+  background-color: var(--zpy-surface-3);
+  border-radius: 3px;
+}
+
+.dimension-bar {
+  height: 100%;
+  background-color: var(--zpy-accent);
+  border-radius: 3px;
 }
 
 .dimension-score {
-  flex-shrink: 0;
-  width: 36px;
-  font-size: 14px;
-  font-weight: 600;
-  color: #303133;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--zpy-ink);
   text-align: right;
 }
 
 .match-reason {
-  padding: 12px 14px;
-  background-color: #f5f7fa;
-  border-radius: 6px;
+  padding: 16px 20px;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
 }
 
 .match-reason-label {
   margin-bottom: 6px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #1f2d3d;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--zpy-ink-3);
 }
 
 .match-reason-text {
   margin: 0;
   font-size: 13px;
   line-height: 1.8;
-  color: #606266;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
 }
 
-.empty-text {
+/* ---------- 投递时间线（点线风格） ---------- */
+.timeline {
+  padding: 0 0 0 4px;
   margin: 0;
-  font-size: 13px;
-  color: #909399;
+  list-style: none;
+}
+
+.timeline-item {
+  position: relative;
+  padding: 0 0 20px 24px;
+}
+
+.timeline-item:last-child {
+  padding-bottom: 0;
+}
+
+.timeline-item::before {
+  position: absolute;
+  top: 14px;
+  bottom: -2px;
+  left: 5px;
+  width: 1px;
+  content: '';
+  background-color: var(--zpy-line-strong);
+}
+
+.timeline-item:last-child::before {
+  display: none;
+}
+
+.timeline-item::after {
+  position: absolute;
+  top: 4px;
+  left: 1px;
+  box-sizing: border-box;
+  width: 9px;
+  height: 9px;
+  content: '';
+  background-color: var(--zpy-surface);
+  border: 1.5px solid var(--zpy-ink-3);
+  border-radius: 50%;
+}
+
+.timeline-item:first-child::after {
+  background-color: var(--zpy-accent);
+  border-color: var(--zpy-accent);
+}
+
+.timeline-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
 }
 
 .timeline-title {
   font-size: 14px;
   font-weight: 500;
-  color: #1f2d3d;
+  color: var(--zpy-ink);
 }
 
 .timeline-operator {
   font-size: 12px;
   font-weight: 400;
-  color: #909399;
+  color: var(--zpy-ink-3);
+}
+
+.timeline-time {
+  font-size: 12px;
+  color: var(--zpy-ink-3);
+  white-space: nowrap;
 }
 
 .timeline-remark {
   margin-top: 4px;
   font-size: 13px;
-  line-height: 1.6;
-  color: #606266;
+  line-height: 1.7;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
 }
 
 .dialog-tip {
   margin: 0 0 12px;
   font-size: 13px;
-  line-height: 1.6;
-  color: #606266;
+  line-height: 1.7;
+  color: var(--zpy-ink-2);
+}
+
+@media (max-width: 900px) {
+  .match-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

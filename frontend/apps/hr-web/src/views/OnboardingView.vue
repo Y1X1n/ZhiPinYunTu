@@ -10,6 +10,7 @@ import {
   uploadQualFile,
 } from '../api';
 import type { CertStatus, Company, CompanyUpsertPayload, QualFile } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { CERT_STATUS_LABEL, CERT_STATUS_TAG, COMPANY_SCALE_OPTIONS } from '../constants/labels';
 import { formatDateTime, getErrorMessage, trimOrNull } from '../utils/format';
 
@@ -226,35 +227,40 @@ onMounted(() => {
 
 <template>
   <div class="onboarding-page" v-loading="loading">
-    <el-result
-      v-if="loadError && !loading"
-      icon="error"
-      title="企业资料加载失败"
-      :sub-title="loadError"
-    >
-      <template #extra>
+    <div v-if="loadError && !loading" class="zpy-card state-card">
+      <ZpyEmpty title="企业资料加载失败" :description="loadError">
         <el-button type="primary" @click="loadCompany">重新加载</el-button>
-      </template>
-    </el-result>
+      </ZpyEmpty>
+    </div>
 
     <template v-else>
-      <el-card shadow="never" class="section-card">
-        <div class="status-bar">
-          <div class="status-info">
-            <span class="status-label">认证状态</span>
-            <el-tag :type="CERT_STATUS_TAG[certStatus]" effect="light" size="large">
-              {{ CERT_STATUS_LABEL[certStatus] }}
-            </el-tag>
-            <span v-if="company?.submittedAt" class="status-meta">
-              提交时间：{{ formatDateTime(company.submittedAt) }}
-            </span>
-            <span v-if="company?.reviewedAt" class="status-meta">
-              审核时间：{{ formatDateTime(company.reviewedAt) }}
-            </span>
-          </div>
+      <div class="page-head">
+        <div class="page-head-main">
+          <h2 class="page-head-title zpy-display">企业认证</h2>
+          <p class="page-head-desc">提交企业资料与资质文件，认证通过后可发布职位</p>
+        </div>
+        <div class="page-head-actions">
+          <el-tag :type="CERT_STATUS_TAG[certStatus]" effect="light" size="large">
+            {{ CERT_STATUS_LABEL[certStatus] }}
+          </el-tag>
           <el-button v-if="certStatus === 'APPROVED'" type="primary" @click="goJobs">
             去发布职位
           </el-button>
+        </div>
+      </div>
+
+      <el-card shadow="never" class="section-card">
+        <div class="status-bar">
+          <div class="status-info">
+            <span class="status-label">认证进度</span>
+            <span v-if="company?.submittedAt" class="status-meta zpy-num">
+              提交时间：{{ formatDateTime(company.submittedAt) }}
+            </span>
+            <span v-if="company?.reviewedAt" class="status-meta zpy-num">
+              审核时间：{{ formatDateTime(company.reviewedAt) }}
+            </span>
+            <span v-if="!company?.submittedAt" class="status-meta">尚未提交认证</span>
+          </div>
         </div>
 
         <el-alert
@@ -404,17 +410,21 @@ onMounted(() => {
           </span>
         </div>
 
-        <el-table v-if="qualFiles.length > 0" :data="qualFiles" size="small" border>
+        <el-table v-if="qualFiles.length > 0" :data="qualFiles" size="small">
           <el-table-column type="index" label="#" width="56" />
           <el-table-column prop="fileName" label="文件名称" min-width="220" />
-          <el-table-column prop="fileKey" label="文件标识" min-width="260" show-overflow-tooltip />
+          <el-table-column prop="fileKey" label="文件标识" min-width="260" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span class="file-key zpy-num">{{ row.fileKey }}</span>
+            </template>
+          </el-table-column>
           <el-table-column v-if="!isReadonly" label="操作" width="90" align="center">
             <template #default="{ $index }">
               <el-button link type="danger" @click="removeQualFile($index)">移除</el-button>
             </template>
           </el-table-column>
         </el-table>
-        <el-empty v-else description="暂无资质文件" :image-size="64" />
+        <ZpyEmpty v-else compact description="暂无资质文件" :size="36" />
       </el-card>
 
       <div v-if="!isReadonly" class="form-actions">
@@ -432,8 +442,8 @@ onMounted(() => {
   min-height: 240px;
 }
 
-.section-card {
-  margin-bottom: 16px;
+.state-card {
+  padding: 16px;
 }
 
 .status-bar {
@@ -452,23 +462,17 @@ onMounted(() => {
 
 .status-label {
   font-size: 14px;
-  font-weight: 600;
-  color: #1f2d3d;
+  font-weight: 500;
+  color: var(--zpy-ink);
 }
 
 .status-meta {
-  font-size: 13px;
-  color: #909399;
+  font-size: 12px;
+  color: var(--zpy-ink-3);
 }
 
 .status-alert {
   margin-top: 16px;
-}
-
-.card-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: #1f2d3d;
 }
 
 .full-width {
@@ -485,13 +489,22 @@ onMounted(() => {
 
 .upload-tip {
   font-size: 13px;
-  color: #909399;
+  color: var(--zpy-ink-3);
+}
+
+.file-key {
+  font-size: 12px;
+  color: var(--zpy-ink-2);
 }
 
 .form-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 12px;
+  gap: 8px;
   padding: 4px 0 8px;
+}
+
+.form-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 </style>

@@ -9,6 +9,7 @@ import {
   sendConversationMessage,
 } from '../api';
 import type { ChatMessage, ConversationListItem } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { formatCompactDateTime, formatDateTime, getErrorMessage } from '../utils/format';
 
 /**
@@ -360,8 +361,15 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="messages-page">
+    <div class="page-head">
+      <div class="page-head-main">
+        <h2 class="page-head-title zpy-display">消息沟通</h2>
+        <p class="page-head-desc">与候选人沟通面试安排与招聘进展，新消息自动同步</p>
+      </div>
+    </div>
+
     <div class="chat-layout">
-      <aside class="conversation-panel">
+      <aside class="conversation-panel zpy-card">
         <div class="panel-header">
           <span class="panel-title">沟通会话</span>
           <el-button link type="primary" size="small" :loading="convLoading" @click="reloadConversations">
@@ -370,13 +378,15 @@ onBeforeUnmount(() => {
         </div>
         <div class="conversation-list" v-loading="convLoading">
           <div v-if="convError && !convLoading" class="list-state">
-            <el-empty description="会话列表加载失败" :image-size="56" />
-            <el-button size="small" @click="reloadConversations">重新加载</el-button>
+            <ZpyEmpty compact title="会话列表加载失败" :size="32">
+              <el-button size="small" @click="reloadConversations">重新加载</el-button>
+            </ZpyEmpty>
           </div>
-          <el-empty
+          <ZpyEmpty
             v-else-if="convLoaded && conversations.length === 0"
+            compact
             description="暂无沟通会话"
-            :image-size="56"
+            :size="32"
           />
           <template v-else>
             <div
@@ -409,7 +419,7 @@ onBeforeUnmount(() => {
         </div>
       </aside>
 
-      <section class="chat-panel">
+      <section class="chat-panel zpy-card">
         <template v-if="activeId !== null">
           <div class="chat-header">
             <div class="chat-peer">
@@ -422,24 +432,19 @@ onBeforeUnmount(() => {
           </div>
 
           <div ref="messageListRef" class="chat-messages" v-loading="messagesLoading">
-            <el-result
-              v-if="messagesError && !messagesLoading"
-              icon="error"
-              title="消息加载失败"
-              :sub-title="messagesError"
-              class="chat-error"
-            >
-              <template #extra>
+            <div v-if="messagesError && !messagesLoading" class="chat-error">
+              <ZpyEmpty compact title="消息加载失败" :description="messagesError" :size="36">
                 <el-button type="primary" size="small" @click="refreshActiveMessages">
                   重新加载
                 </el-button>
-              </template>
-            </el-result>
+              </ZpyEmpty>
+            </div>
             <template v-else>
-              <el-empty
+              <ZpyEmpty
                 v-if="messages.length === 0 && !messagesLoading"
+                compact
                 description="暂无消息，发送第一条消息开始沟通"
-                :image-size="64"
+                :size="36"
               />
               <div
                 v-for="msg in messages"
@@ -449,7 +454,7 @@ onBeforeUnmount(() => {
               >
                 <div class="message-bubble">
                   <div class="message-content">{{ msg.content }}</div>
-                  <div class="message-time">{{ formatDateTime(msg.createdAt) }}</div>
+                  <div class="message-time zpy-num">{{ formatDateTime(msg.createdAt) }}</div>
                 </div>
               </div>
             </template>
@@ -474,7 +479,7 @@ onBeforeUnmount(() => {
           </div>
         </template>
         <div v-else class="chat-placeholder">
-          <el-empty description="请选择左侧会话开始沟通" :image-size="80" />
+          <ZpyEmpty description="请选择左侧会话开始沟通" :size="40" />
         </div>
       </section>
     </div>
@@ -483,40 +488,45 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .messages-page {
-  height: calc(100vh - 96px);
-  min-height: 480px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  height: calc(100vh - 120px);
+  min-height: 520px;
+}
+
+.messages-page .page-head {
+  flex: none;
+  margin-bottom: 0;
 }
 
 .chat-layout {
   display: flex;
+  flex: 1;
   gap: 16px;
-  height: 100%;
   min-height: 0;
 }
 
 .conversation-panel {
   display: flex;
+  flex: none;
   flex-direction: column;
-  flex-shrink: 0;
   width: 320px;
   overflow: hidden;
-  background-color: #ffffff;
-  border: 1px solid #e4e7ed;
-  border-radius: 6px;
 }
 
 .panel-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
-  border-bottom: 1px solid #e4e7ed;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--zpy-line);
 }
 
 .panel-title {
   font-size: 15px;
-  font-weight: 600;
-  color: #1f2d3d;
+  font-weight: 500;
+  color: var(--zpy-ink);
 }
 
 .conversation-list {
@@ -526,28 +536,30 @@ onBeforeUnmount(() => {
 }
 
 .list-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 24px 0;
+  padding: 8px 0;
 }
 
 .conversation-item {
   padding: 12px 16px;
   cursor: pointer;
-  border-bottom: 1px solid #f0f2f5;
-  border-left: 3px solid transparent;
-  transition: background-color 0.15s ease;
+  border-bottom: 1px solid var(--zpy-line);
+  border-left: 2px solid transparent;
+  transition:
+    background-color var(--zpy-dur-fast) var(--zpy-ease),
+    border-color var(--zpy-dur-fast) var(--zpy-ease);
+}
+
+.conversation-item:last-child {
+  border-bottom: none;
 }
 
 .conversation-item:hover {
-  background-color: #f5f7fa;
+  background-color: var(--zpy-surface-2);
 }
 
 .conversation-item.is-active {
-  background-color: #ecf5ff;
-  border-left-color: #409eff;
+  background-color: var(--zpy-accent-soft);
+  border-left-color: var(--zpy-accent);
 }
 
 .conversation-top {
@@ -560,8 +572,8 @@ onBeforeUnmount(() => {
 .conversation-peer {
   overflow: hidden;
   font-size: 14px;
-  font-weight: 600;
-  color: #1f2d3d;
+  font-weight: 500;
+  color: var(--zpy-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -570,11 +582,17 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
+.unread-badge :deep(.el-badge__content) {
+  font-family: var(--zpy-font-mono);
+  background-color: var(--zpy-accent);
+  border: none;
+}
+
 .conversation-job {
   margin-top: 4px;
   overflow: hidden;
   font-size: 12px;
-  color: #909399;
+  color: var(--zpy-ink-3);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -592,15 +610,15 @@ onBeforeUnmount(() => {
   min-width: 0;
   overflow: hidden;
   font-size: 12px;
-  color: #606266;
+  color: var(--zpy-ink-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .conversation-time {
   flex-shrink: 0;
-  font-size: 12px;
-  color: #c0c4cc;
+  font-size: 11px;
+  color: var(--zpy-ink-3);
 }
 
 .chat-panel {
@@ -610,9 +628,6 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background-color: #ffffff;
-  border: 1px solid #e4e7ed;
-  border-radius: 6px;
 }
 
 .chat-header {
@@ -620,8 +635,8 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px;
-  border-bottom: 1px solid #e4e7ed;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--zpy-line);
 }
 
 .chat-peer {
@@ -633,14 +648,14 @@ onBeforeUnmount(() => {
 
 .chat-peer-name {
   font-size: 15px;
-  font-weight: 600;
-  color: #1f2d3d;
+  font-weight: 500;
+  color: var(--zpy-ink);
 }
 
 .chat-job {
   overflow: hidden;
   font-size: 12px;
-  color: #909399;
+  color: var(--zpy-ink-3);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -653,11 +668,11 @@ onBeforeUnmount(() => {
   min-height: 0;
   padding: 16px;
   overflow-y: auto;
-  background-color: #f8f9fb;
+  background-color: var(--zpy-surface-2);
 }
 
 .chat-error {
-  padding: 16px 0;
+  padding: 8px 0;
 }
 
 .message-row {
@@ -672,43 +687,35 @@ onBeforeUnmount(() => {
 .message-bubble {
   max-width: 70%;
   padding: 8px 12px;
-  background-color: #ffffff;
-  border: 1px solid #e4e7ed;
-  border-radius: 6px;
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
 }
 
 .message-row.is-mine .message-bubble {
-  background-color: #409eff;
-  border-color: #409eff;
+  background-color: var(--zpy-accent-soft);
+  border-color: var(--zpy-accent-line);
 }
 
 .message-content {
   font-size: 13px;
   line-height: 1.7;
-  color: #303133;
+  color: var(--zpy-ink);
   white-space: pre-wrap;
   word-break: break-word;
-}
-
-.message-row.is-mine .message-content {
-  color: #ffffff;
 }
 
 .message-time {
   margin-top: 4px;
   font-size: 11px;
-  color: #c0c4cc;
+  color: var(--zpy-ink-3);
   text-align: right;
-}
-
-.message-row.is-mine .message-time {
-  color: rgba(255, 255, 255, 0.78);
 }
 
 .chat-input-area {
   padding: 12px 16px;
-  background-color: #ffffff;
-  border-top: 1px solid #e4e7ed;
+  background-color: var(--zpy-surface);
+  border-top: 1px solid var(--zpy-line);
 }
 
 .chat-input-actions {
@@ -721,7 +728,7 @@ onBeforeUnmount(() => {
 
 .input-hint {
   font-size: 12px;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .chat-placeholder {
@@ -729,5 +736,11 @@ onBeforeUnmount(() => {
   flex: 1;
   align-items: center;
   justify-content: center;
+}
+
+@media (max-width: 1100px) {
+  .messages-page {
+    height: calc(100vh - 108px);
+  }
 }
 </style>

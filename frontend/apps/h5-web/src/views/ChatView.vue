@@ -9,6 +9,7 @@ import {
   sendConversationMessage,
 } from '../api';
 import type { ChatMessage, EntityId } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { formatDateTime, getErrorMessage } from '../utils/format';
 import { goBackOr } from '../utils/navigation';
 
@@ -258,12 +259,16 @@ onBeforeUnmount(() => {
 
       <div v-else-if="loadError" class="state-block">
         <p class="error-text">{{ loadError }}</p>
-        <van-button size="small" round type="primary" plain @click="loadInitial">重试</van-button>
+        <van-button class="quiet-btn" size="small" plain type="primary" @click="loadInitial">
+          重试
+        </van-button>
       </div>
 
-      <van-empty v-else-if="messages.length === 0" description="暂无消息">
-        <p class="chat-empty-tip">发送第一条消息，和 HR 聊聊吧</p>
-      </van-empty>
+      <ZpyEmpty
+        v-else-if="messages.length === 0"
+        description="暂无消息"
+        tip="发送第一条消息，和 HR 聊聊吧"
+      />
 
       <div v-else class="bubble-list">
         <div
@@ -274,7 +279,7 @@ onBeforeUnmount(() => {
         >
           <div class="bubble">
             <p class="bubble-content">{{ message.content }}</p>
-            <span class="bubble-time">{{ formatDateTime(message.createdAt) }}</span>
+            <span class="bubble-time zpy-num">{{ formatDateTime(message.createdAt) }}</span>
           </div>
         </div>
       </div>
@@ -293,7 +298,6 @@ onBeforeUnmount(() => {
       <van-button
         class="chat-send-btn"
         size="small"
-        round
         type="primary"
         :loading="sending"
         :disabled="!canSend"
@@ -309,12 +313,11 @@ onBeforeUnmount(() => {
 .chat-page {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 72px);
   /* 刘海屏：tabbar 高度 = 50px + 安全区，输入栏紧贴 tabbar 上方 */
   height: calc(100vh - max(72px, calc(50px + env(safe-area-inset-bottom))));
   min-height: 0;
   padding-bottom: 0;
-  background-color: #f7f8fa;
+  background-color: var(--zpy-paper);
 }
 
 .chat-page > .van-nav-bar {
@@ -324,15 +327,9 @@ onBeforeUnmount(() => {
 .chat-list {
   flex: 1;
   min-height: 0;
+  padding: 16px;
   overflow-y: auto;
-  padding: 12px;
   -webkit-overflow-scrolling: touch;
-}
-
-.chat-empty-tip {
-  margin: 0;
-  font-size: 12px;
-  color: #969799;
 }
 
 .bubble-list {
@@ -350,41 +347,43 @@ onBeforeUnmount(() => {
   justify-content: flex-end;
 }
 
+/* 对方：白底发丝线；自己：墨蓝 soft 底深墨字 */
 .bubble {
   max-width: 78%;
-  padding: 8px 12px;
-  background-color: #ffffff;
-  border-radius: 12px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  padding: 10px 12px;
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius-lg);
 }
 
 .bubble-row.own .bubble {
-  background-color: #1989fa;
+  background-color: var(--zpy-accent-soft);
+  border-color: transparent;
 }
 
 .bubble-content {
   margin: 0;
   font-size: 14px;
   line-height: 1.6;
-  color: #323233;
+  color: var(--zpy-ink);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .bubble-row.own .bubble-content {
-  color: #ffffff;
+  color: var(--zpy-ink);
 }
 
 .bubble-time {
   display: block;
   margin-top: 4px;
   font-size: 11px;
-  color: #969799;
+  color: var(--zpy-ink-3);
   text-align: right;
 }
 
 .bubble-row.own .bubble-time {
-  color: rgba(255, 255, 255, 0.8);
+  color: var(--zpy-ink-2);
 }
 
 .chat-input-bar {
@@ -393,29 +392,39 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  background-color: #ffffff;
-  border-top: 1px solid #ebedf0;
+  background-color: var(--zpy-surface);
+  border-top: 1px solid var(--zpy-line);
 }
 
 .chat-input {
   flex: 1;
   min-width: 0;
-  height: 36px;
+  height: 38px;
   padding: 0 12px;
   font-family: inherit;
   font-size: 14px;
-  color: #323233;
-  background-color: #f7f8fa;
-  border: 1px solid #ebedf0;
-  border-radius: 18px;
+  color: var(--zpy-ink);
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--van-radius-md);
   outline: none;
+  transition: border-color var(--zpy-dur-fast) var(--zpy-ease);
+}
+
+.chat-input::placeholder {
+  color: var(--zpy-ink-3);
 }
 
 .chat-input:focus {
-  border-color: #1989fa;
+  border-color: var(--zpy-accent-line);
 }
 
-.chat-send-btn {
+.chat-send-btn.van-button {
   flex-shrink: 0;
+  height: 38px;
+  margin-left: 0;
+  padding: 0 16px;
+  font-size: 13px;
+  border-radius: var(--van-radius-md);
 }
 </style>

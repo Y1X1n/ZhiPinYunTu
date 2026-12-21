@@ -31,6 +31,22 @@ export const APPLICATION_STATUS_LABELS: Record<string, string> = {
 
 export type VanTagType = 'primary' | 'success' | 'warning' | 'danger' | 'default';
 
+/** VanTagType → 全局软色标签修饰类（配合 .soft-tag 使用，低饱和底 + 同色系墨字） */
+export function softTagTone(type?: VanTagType | null): string {
+  switch (type) {
+    case 'primary':
+      return 'soft-tag--primary';
+    case 'success':
+      return 'soft-tag--success';
+    case 'warning':
+      return 'soft-tag--warning';
+    case 'danger':
+      return 'soft-tag--danger';
+    default:
+      return 'soft-tag--neutral';
+  }
+}
+
 /** 投递状态对应的标签配色 */
 export const APPLICATION_STATUS_TAG_TYPES: Record<string, VanTagType> = {
   SUBMITTED: 'primary',
@@ -139,19 +155,19 @@ export function recommendStrategyLabel(strategy?: string | null): string {
 export interface SeverityMeta {
   /** 中文标签 */
   label: string;
-  /** 标签底色：HIGH 红 / MEDIUM 橙 / LOW 灰 */
-  color: string;
+  /** 语气：对应软色标签（danger 红 / warning 橙 / neutral 灰） */
+  tone: 'danger' | 'warning' | 'neutral';
 }
 
 const SEVERITY_META: Record<string, SeverityMeta> = {
-  HIGH: { label: '严重', color: '#ee0a24' },
-  MEDIUM: { label: '中等', color: '#ff976a' },
-  LOW: { label: '轻微', color: '#969799' },
+  HIGH: { label: '严重', tone: 'danger' },
+  MEDIUM: { label: '中等', tone: 'warning' },
+  LOW: { label: '轻微', tone: 'neutral' },
 };
 
 export function diagnosisSeverityMeta(severity?: string | null): SeverityMeta {
   const key = (severity ?? '').toUpperCase();
-  return SEVERITY_META[key] ?? { label: severity || '提示', color: '#969799' };
+  return SEVERITY_META[key] ?? { label: severity || '提示', tone: 'neutral' };
 }
 
 /** 招聘会类型中文映射（M3_CONTRACTS §1：job_fairs.type） */

@@ -490,43 +490,54 @@ onBeforeUnmount(() => {
 
     <!-- 题目准备中（40043）：可重试 -->
     <div v-else-if="phase === 'notReady'" class="state-block">
-      <van-icon name="clock-o" size="48" color="#ff976a" />
+      <span class="zpy-mark state-mark" aria-hidden="true"></span>
       <p class="state-title">题目准备中，请稍后重试</p>
-      <p class="muted-text">企业确认邀约后 AI 正在为您生成面试题目，通常只需片刻。</p>
+      <p class="muted-text state-desc">企业确认邀约后 AI 正在为您生成面试题目，通常只需片刻。</p>
       <div class="state-actions">
-        <van-button size="small" round type="primary" @click="enterRoom">重试</van-button>
-        <van-button size="small" round plain @click="backToInterviews">返回邀约列表</van-button>
+        <van-button class="state-btn" size="small" type="primary" @click="enterRoom">重试</van-button>
+        <van-button class="state-btn quiet-btn" size="small" plain @click="backToInterviews">
+          返回邀约列表
+        </van-button>
       </div>
     </div>
 
     <!-- 邀约已过期（40042） -->
     <div v-else-if="phase === 'expired'" class="state-block">
-      <van-icon name="warning-o" size="48" color="#ee0a24" />
+      <span class="zpy-mark state-mark" aria-hidden="true"></span>
       <p class="state-title">邀约已过期</p>
-      <p class="muted-text">本次面试邀约已超过作答截止时间，无法继续作答。</p>
-      <van-button size="small" round type="primary" @click="backToInterviews">返回邀约列表</van-button>
+      <p class="muted-text state-desc">本次面试邀约已超过作答截止时间，无法继续作答。</p>
+      <van-button class="state-btn" size="small" type="primary" @click="backToInterviews">
+        返回邀约列表
+      </van-button>
     </div>
 
     <!-- 其他错误（40041 / 40044 / 网络异常等） -->
     <div v-else-if="phase === 'error'" class="state-block">
+      <span class="zpy-mark state-mark" aria-hidden="true"></span>
       <p class="error-text">{{ fatalMessage }}</p>
       <div class="state-actions">
-        <van-button v-if="retryable" size="small" round type="primary" @click="enterRoom">
+        <van-button v-if="retryable" class="state-btn" size="small" type="primary" @click="enterRoom">
           重试
         </van-button>
-        <van-button size="small" round plain @click="backToInterviews">返回邀约列表</van-button>
+        <van-button class="state-btn quiet-btn" size="small" plain @click="backToInterviews">
+          返回邀约列表
+        </van-button>
       </div>
     </div>
 
     <!-- 面试完成 -->
     <section v-else-if="phase === 'completed'" class="card completed-card">
-      <van-icon name="checked" size="56" color="#07c160" />
+      <span class="zpy-mark completed-mark" aria-hidden="true"></span>
       <h2 class="completed-title">面试已完成，等待企业评估</h2>
       <p class="completed-tip">
         您的作答已提交，企业将结合 AI 面试评估报告进行综合判断，请留意消息通知。
       </p>
-      <p v-if="completedAtText" class="completed-time">完成时间：{{ completedAtText }}</p>
-      <van-button block round type="primary" @click="backToInterviews">返回面试邀约</van-button>
+      <p v-if="completedAtText" class="completed-time">
+        完成时间：<span class="zpy-num">{{ completedAtText }}</span>
+      </p>
+      <van-button class="completed-btn" block type="primary" @click="backToInterviews">
+        返回面试邀约
+      </van-button>
     </section>
 
     <!-- 作答视图 -->
@@ -534,21 +545,22 @@ onBeforeUnmount(() => {
       <section class="card question-card">
         <div class="question-meta">
           <span class="progress-text">{{ progressText }}</span>
-          <van-tag v-if="dimension" type="primary" plain round>{{ dimension }}</van-tag>
+          <span v-if="dimension" class="soft-tag soft-tag--primary">{{ dimension }}</span>
         </div>
-        <van-progress
-          class="question-progress"
-          :percentage="progressPercent"
-          :show-pivot="false"
-          stroke-width="4"
-          color="#1989fa"
-          track-color="#ebedf0"
-        />
+        <div
+          class="progress-track"
+          role="progressbar"
+          :aria-valuenow="progressPercent"
+          aria-valuemin="0"
+          aria-valuemax="100"
+        >
+          <div class="progress-fill" :style="{ width: `${progressPercent}%` }"></div>
+        </div>
 
         <template v-if="isFollowup">
           <div class="followup-block">
             <div class="followup-head">
-              <van-tag type="warning" round>追问</van-tag>
+              <span class="soft-tag soft-tag--warning">追问</span>
               <span class="followup-tip">面试官针对你的回答发起追问</span>
             </div>
             <p class="question-text">{{ followupText }}</p>
@@ -578,14 +590,14 @@ onBeforeUnmount(() => {
           :disabled="submitting"
         />
         <div class="answer-foot">
-          <span class="answer-count">{{ answerLength }}/{{ MAX_ANSWER_LENGTH }}</span>
+          <span class="answer-count zpy-num">{{ answerLength }}/{{ MAX_ANSWER_LENGTH }}</span>
         </div>
 
         <div v-if="canRecord" class="voice-row">
           <van-button
             v-if="!recording"
+            class="voice-btn"
             size="small"
-            round
             plain
             type="primary"
             :loading="transcribing"
@@ -597,8 +609,8 @@ onBeforeUnmount(() => {
           </van-button>
           <van-button
             v-else
+            class="voice-btn"
             size="small"
-            round
             type="danger"
             :disabled="transcribing"
             @click="stopRecording"
@@ -619,7 +631,6 @@ onBeforeUnmount(() => {
         <van-button
           class="submit-btn"
           block
-          round
           type="primary"
           :loading="submitting"
           loading-text="提交中..."
@@ -634,11 +645,20 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.interview-session-page {
+  padding-bottom: 24px;
+}
+
 .state-title {
   margin: 0;
   font-size: 16px;
   font-weight: 600;
-  color: #323233;
+  line-height: 1.5;
+  color: var(--zpy-ink);
+}
+
+.state-desc {
+  max-width: 280px;
 }
 
 .state-actions {
@@ -646,60 +666,85 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
 }
 
+.state-btn.van-button {
+  height: 32px;
+  margin-left: 0;
+  padding: 0 12px;
+  font-size: 12px;
+  border-radius: var(--van-radius-md);
+}
+
+/* 题目卡：进度细条 + 维度小标签 + 大号题目 */
 .question-card {
-  margin-top: 10px;
+  padding: 20px;
 }
 
 .question-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 
 .progress-text {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
-  color: #323233;
+  color: var(--zpy-ink-2);
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
 }
 
-.question-progress {
-  margin: 10px 0 4px;
+.progress-track {
+  height: 4px;
+  margin-top: 12px;
+  overflow: hidden;
+  background-color: var(--zpy-surface-3);
+  border-radius: var(--zpy-radius-sm);
+}
+
+.progress-fill {
+  height: 100%;
+  background-color: var(--zpy-accent);
+  border-radius: var(--zpy-radius-sm);
 }
 
 .question-text {
-  margin: 12px 0 0;
-  font-size: 16px;
-  font-weight: 500;
-  line-height: 1.7;
-  color: #323233;
+  margin: 16px 0 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.65;
+  color: var(--zpy-ink);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .followup-block {
-  margin-top: 2px;
+  margin-top: 0;
 }
 
 .followup-head {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-top: 16px;
+}
+
+.followup-head + .question-text {
   margin-top: 12px;
 }
 
 .followup-tip {
   font-size: 12px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .main-collapse {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px dashed #ebedf0;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--zpy-line-strong);
 }
 
 .collapse-toggle {
@@ -708,78 +753,97 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   width: 100%;
   padding: 0;
+  font-family: inherit;
   font-size: 13px;
-  color: #1989fa;
+  color: var(--zpy-accent);
+  cursor: pointer;
   background: transparent;
   border: none;
-  cursor: pointer;
 }
 
 .main-question-text {
   margin: 8px 0 0;
   font-size: 14px;
   line-height: 1.7;
-  color: #646566;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
+/* 安静输入区 */
 .answer-card {
-  padding-bottom: 16px;
+  padding: 20px;
 }
 
 .answer-input {
   display: block;
   width: 100%;
-  padding: 10px 12px;
+  min-height: 132px;
+  padding: 12px;
   font-family: inherit;
   font-size: 14px;
   line-height: 1.7;
-  color: #323233;
-  background-color: #f7f8fa;
-  border: 1px solid #ebedf0;
-  border-radius: 8px;
+  color: var(--zpy-ink);
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--van-radius-md);
   outline: none;
   resize: vertical;
+  transition: border-color var(--zpy-dur-fast) var(--zpy-ease);
+}
+
+.answer-input::placeholder {
+  color: var(--zpy-ink-3);
 }
 
 .answer-input:focus {
-  border-color: #1989fa;
+  border-color: var(--zpy-accent-line);
 }
 
 .answer-input:disabled {
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .answer-foot {
   display: flex;
   justify-content: flex-end;
-  margin-top: 6px;
+  margin-top: 8px;
 }
 
 .answer-count {
   font-size: 12px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .voice-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
   margin-top: 8px;
+}
+
+.voice-btn.van-button {
+  height: 32px;
+  margin-left: 0;
+  padding: 0 12px;
+  font-size: 12px;
+  border-radius: var(--van-radius-md);
 }
 
 .voice-tip {
   flex: 1;
-  min-width: 0;
+  min-width: 160px;
   font-size: 12px;
   line-height: 1.5;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
-.submit-btn {
-  margin-top: 14px;
+.submit-btn.van-button {
+  height: 44px;
+  margin-top: 16px;
+  font-size: 15px;
+  border-radius: var(--van-radius-md);
 }
 
 .completed-card {
@@ -791,27 +855,36 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 
+.completed-mark {
+  font-size: 40px;
+  color: var(--zpy-accent);
+  opacity: 0.35;
+}
+
 .completed-title {
   margin: 16px 0 0;
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
-  color: #323233;
+  line-height: 1.5;
+  color: var(--zpy-ink);
 }
 
 .completed-tip {
-  margin: 10px 0 0;
+  margin: 8px 0 0;
   font-size: 13px;
   line-height: 1.7;
-  color: #646566;
+  color: var(--zpy-ink-2);
 }
 
 .completed-time {
-  margin: 8px 0 20px;
+  margin: 12px 0 20px;
   font-size: 12px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
-.completed-card .van-button {
-  margin-top: 8px;
+.completed-btn.van-button {
+  height: 44px;
+  font-size: 15px;
+  border-radius: var(--van-radius-md);
 }
 </style>

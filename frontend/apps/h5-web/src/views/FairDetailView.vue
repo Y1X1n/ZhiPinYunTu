@@ -6,7 +6,8 @@ import { ApiError } from '@zpy/shared';
 import { getFairDetail } from '../api';
 import type { EntityId, FairCompany, FairDetail, FairJob } from '../api';
 import JobCardItem from '../components/JobCard.vue';
-import { fairTypeLabel, fairTypeTagType } from '../utils/constants';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
+import { fairTypeLabel, fairTypeTagType, softTagTone } from '../utils/constants';
 import { formatDateTime, getErrorMessage, toText } from '../utils/format';
 import { goBackOr } from '../utils/navigation';
 
@@ -123,26 +124,32 @@ onMounted(() => {
       <van-loading size="24px" vertical>招聘会加载中…</van-loading>
     </div>
 
-    <van-empty v-else-if="notFound" image="error" description="招聘会不存在或已下线">
-      <van-button round type="primary" size="small" @click="goFairs">返回招聘会列表</van-button>
-    </van-empty>
+    <ZpyEmpty
+      v-else-if="notFound"
+      description="招聘会不存在或已下线"
+      tip="返回招聘会列表查看其他场次"
+      action-text="返回招聘会列表"
+      @action="goFairs"
+    />
 
     <div v-else-if="loadError" class="state-block">
       <p class="error-text">{{ loadError }}</p>
-      <van-button size="small" round type="primary" plain @click="loadFair">重试</van-button>
+      <van-button class="quiet-btn" size="small" plain type="primary" @click="loadFair">
+        重试
+      </van-button>
     </div>
 
     <template v-else-if="fair">
       <section class="card fair-hero">
         <div class="fair-hero-head">
           <h1 class="fair-hero-title">{{ titleText }}</h1>
-          <van-tag :type="fairTypeTagType(fair.type)" plain round class="fair-hero-type">
+          <span class="soft-tag" :class="softTagTone(fairTypeTagType(fair.type))">
             {{ fairTypeLabel(fair.type) }}
-          </van-tag>
+          </span>
         </div>
         <p class="fair-hero-meta">
           <van-icon name="clock-o" class="fair-hero-icon" />
-          <span>{{ timeRangeText }}</span>
+          <span class="zpy-num">{{ timeRangeText }}</span>
         </p>
         <p class="fair-hero-meta">
           <van-icon :name="isOnlineVenue ? 'desktop-o' : 'location-o'" class="fair-hero-icon" />
@@ -172,16 +179,13 @@ onMounted(() => {
       <section class="card fair-section">
         <h2 class="section-title">参展企业（{{ companies.length }}）</h2>
         <div v-if="companies.length > 0" class="fair-company-tags">
-          <van-tag
+          <span
             v-for="company in companies"
             :key="String(company.companyId)"
-            type="primary"
-            plain
-            round
-            size="medium"
+            class="outline-tag"
           >
             {{ companyNameOf(company) }}
-          </van-tag>
+          </span>
         </div>
         <p v-else class="muted-text">暂无参展企业</p>
       </section>
@@ -207,15 +211,11 @@ onMounted(() => {
   padding-bottom: 16px;
 }
 
-.fair-hero {
-  margin-top: 10px;
-}
-
 .fair-hero-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
 }
 
 .fair-hero-title {
@@ -223,25 +223,24 @@ onMounted(() => {
   min-width: 0;
   margin: 0;
   font-size: 20px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.4;
-  color: #323233;
+  color: var(--zpy-ink);
   word-break: break-word;
 }
 
-.fair-hero-type {
-  flex-shrink: 0;
+.fair-hero-head .soft-tag {
   margin-top: 4px;
 }
 
 .fair-hero-meta {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
-  margin: 10px 0 0;
+  gap: 8px;
+  margin: 12px 0 0;
   font-size: 13px;
   line-height: 1.5;
-  color: #646566;
+  color: var(--zpy-ink-2);
   word-break: break-word;
 }
 
@@ -249,24 +248,24 @@ onMounted(() => {
   flex-shrink: 0;
   margin-top: 2px;
   font-size: 14px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .fair-online-link {
-  color: #1989fa;
+  color: var(--zpy-accent);
   text-decoration: underline;
   word-break: break-all;
 }
 
 .fair-section {
-  padding-bottom: 16px;
+  padding-bottom: 20px;
 }
 
 .fair-description {
   margin: 0;
   font-size: 14px;
   line-height: 1.8;
-  color: #3c3d3f;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -278,14 +277,14 @@ onMounted(() => {
 }
 
 .fair-jobs-section {
-  margin: 14px 12px 0;
+  margin: 20px 16px 0;
 }
 
 .fair-jobs-title {
-  margin: 0 2px 10px;
+  margin: 0 4px 12px;
 }
 
 .fair-jobs-empty {
-  padding: 4px 2px;
+  padding: 4px;
 }
 </style>

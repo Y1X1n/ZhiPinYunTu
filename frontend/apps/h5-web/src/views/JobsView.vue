@@ -6,6 +6,7 @@ import { showToast } from 'vant';
 import { searchJobs } from '../api';
 import type { EntityId, JobCard, JobSort } from '../api';
 import JobCardItem from '../components/JobCard.vue';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { getErrorMessage } from '../utils/format';
 
 /**
@@ -176,7 +177,7 @@ onMounted(() => {
 <template>
   <div class="page-shell jobs-page">
     <header class="jobs-header">
-      <h1 class="page-title jobs-title">职位搜索</h1>
+      <h1 class="page-title zpy-display jobs-title">职位搜索</h1>
       <form class="jobs-search-bar" action="/h5/jobs" @submit.prevent="onSearch">
         <div class="jobs-search-inputs">
           <van-field
@@ -202,7 +203,6 @@ onMounted(() => {
           class="jobs-search-btn"
           type="primary"
           size="small"
-          round
           native-type="submit"
         >
           搜索
@@ -222,7 +222,7 @@ onMounted(() => {
           {{ option.label }}
         </button>
         <span v-if="!loading && !errorMessage && total > 0" class="jobs-total">
-          共 {{ total }} 个职位
+          共 <span class="zpy-num">{{ total }}</span> 个职位
         </span>
       </div>
     </header>
@@ -233,12 +233,16 @@ onMounted(() => {
 
     <div v-else-if="errorMessage" class="state-block">
       <p class="error-text">{{ errorMessage }}</p>
-      <van-button size="small" round type="primary" plain @click="performSearch">重试</van-button>
+      <van-button class="quiet-btn" size="small" plain type="primary" @click="performSearch">
+        重试
+      </van-button>
     </div>
 
-    <van-empty v-else-if="items.length === 0" description="没有找到符合条件的职位">
-      <p class="jobs-empty-tip">试试更换关键词或城市</p>
-    </van-empty>
+    <ZpyEmpty
+      v-else-if="items.length === 0"
+      description="没有找到符合条件的职位"
+      tip="试试更换关键词或城市"
+    />
 
     <div v-else class="jobs-list">
       <JobCardItem
@@ -250,10 +254,9 @@ onMounted(() => {
       <div class="list-more">
         <van-button
           v-if="hasMore"
+          class="quiet-btn"
           size="small"
-          round
           plain
-          type="primary"
           :loading="loadingMore"
           loading-text="加载中..."
           @click="loadMore"
@@ -271,13 +274,13 @@ onMounted(() => {
   position: sticky;
   top: 0;
   z-index: 5;
-  padding: 12px 12px 8px;
-  background-color: #ffffff;
-  border-bottom: 1px solid #f2f3f5;
+  padding: 20px 20px 12px;
+  background-color: var(--zpy-paper);
+  border-bottom: 1px solid var(--zpy-line);
 }
 
 .jobs-title {
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
 .jobs-search-bar {
@@ -290,77 +293,93 @@ onMounted(() => {
   display: flex;
   flex: 1;
   min-width: 0;
-  gap: 6px;
+  align-items: center;
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--van-radius-md);
+  transition: border-color var(--zpy-dur-fast) var(--zpy-ease);
+}
+
+.jobs-search-inputs:focus-within {
+  border-color: var(--zpy-accent-line);
 }
 
 .jobs-search-field {
   flex: 1;
   min-width: 0;
-  padding: 7px 8px;
-  background-color: #f7f8fa;
-  border-radius: 8px;
+  padding: 8px 12px;
+  background-color: transparent;
 }
 
 .jobs-city-field {
-  flex: 0 0 88px;
+  flex: 0 0 92px;
+  border-left: 1px solid var(--zpy-line);
 }
 
 .jobs-search-field :deep(.van-field__left-icon) {
   margin-right: 4px;
+  font-size: 14px;
+  color: var(--zpy-ink-3);
 }
 
 .jobs-search-field :deep(.van-field__control) {
   font-size: 13px;
+  line-height: 20px;
+  color: var(--zpy-ink);
 }
 
-.jobs-search-btn {
+.jobs-search-btn.van-button {
   flex-shrink: 0;
+  height: 38px;
   min-width: 56px;
+  margin-left: 0;
+  padding: 0 14px;
+  font-size: 13px;
+  border-radius: var(--van-radius-md);
 }
 
 .jobs-filters {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
 .jobs-filter-label {
   font-size: 12px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .jobs-chip {
-  padding: 3px 14px;
+  height: 28px;
+  padding: 0 12px;
+  font-family: inherit;
   font-size: 12px;
-  line-height: 1.6;
-  color: #646566;
-  background-color: #f7f8fa;
-  border: 1px solid transparent;
-  border-radius: 999px;
+  color: var(--zpy-ink-2);
   cursor: pointer;
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--van-radius-md);
+  transition:
+    color var(--zpy-dur-fast) var(--zpy-ease),
+    background-color var(--zpy-dur-fast) var(--zpy-ease),
+    border-color var(--zpy-dur-fast) var(--zpy-ease);
 }
 
 .jobs-chip.active {
-  color: #1989fa;
-  background-color: #e8f3ff;
-  border-color: #1989fa;
   font-weight: 600;
+  color: var(--zpy-accent);
+  background-color: var(--zpy-accent-soft);
+  border-color: var(--zpy-accent-line);
 }
 
 .jobs-total {
   margin-left: auto;
   font-size: 12px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .jobs-list {
-  padding: 12px 12px 4px;
-}
-
-.jobs-empty-tip {
-  margin: 0;
-  font-size: 12px;
-  color: #969799;
+  padding: 16px 16px 4px;
 }
 </style>

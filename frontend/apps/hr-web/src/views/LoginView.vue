@@ -84,8 +84,10 @@ const rules = computed<FormRules>(() => {
 });
 
 const subtitle = computed(() =>
-  mode.value === 'login' ? '企业 HR 登录（ACC-01、ACC-02）' : '企业 HR 注册（ACC-01）',
+  mode.value === 'login' ? '使用手机号登录企业招聘账号' : '注册企业 HR 账号，注册成功即自动登录',
 );
+
+const heading = computed(() => (mode.value === 'login' ? '登录招聘端' : '注册招聘端'));
 
 const submitText = computed(() => (mode.value === 'login' ? '登录' : '注册并登录'));
 
@@ -172,115 +174,306 @@ async function onSubmit(): Promise<void> {
 
 <template>
   <div class="login-page">
-    <el-card class="login-card" shadow="never">
-      <h1 class="login-title">智聘云图 · 招聘端</h1>
-      <p class="login-subtitle">{{ subtitle }}</p>
-      <el-form
-        ref="formRef"
-        :model="form"
-        :rules="rules"
-        label-position="top"
-        @submit.prevent="onSubmit"
-      >
-        <el-form-item label="手机号" prop="phone">
-          <el-input
-            v-model="form.phone"
-            placeholder="请输入手机号"
-            maxlength="11"
-            autocomplete="tel"
-          />
-        </el-form-item>
-        <el-form-item v-if="mode === 'register'" label="昵称" prop="nickname">
-          <el-input
-            v-model="form.nickname"
-            placeholder="请输入昵称（2-20 个字符）"
-            maxlength="20"
-            autocomplete="nickname"
-          />
-        </el-form-item>
-        <el-form-item label="密码" prop="password">
-          <el-input
-            v-model="form.password"
-            type="password"
-            placeholder="请输入密码（至少 8 位）"
-            show-password
-            :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
-          />
-        </el-form-item>
-        <el-form-item v-if="mode === 'register'" label="确认密码" prop="confirmPassword">
-          <el-input
-            v-model="form.confirmPassword"
-            type="password"
-            placeholder="请再次输入密码"
-            show-password
-            autocomplete="new-password"
-          />
-        </el-form-item>
-        <el-form-item v-if="mode === 'register'" prop="agreed" class="login-agreement">
-          <el-checkbox v-model="form.agreed">我已阅读并同意《用户协议》与《隐私政策》</el-checkbox>
-        </el-form-item>
-        <el-button type="primary" native-type="submit" class="login-submit" :loading="submitting">
-          {{ submitText }}
-        </el-button>
-        <p v-if="errorMessage" class="login-error" role="alert">{{ errorMessage }}</p>
-        <div class="login-switch">
-          <el-button link type="primary" @click="switchMode">{{ switchText }}</el-button>
-        </div>
-      </el-form>
-    </el-card>
+    <!-- 左品牌区：纸底 + 云图等高线纹理 + 宋体品牌字 -->
+    <aside class="login-brand zpy-contour">
+      <div class="brand-strip">
+        <span class="zpy-mark strip-mark" aria-hidden="true"></span>
+        <span class="strip-name zpy-display">智聘云图</span>
+        <span class="strip-role">招聘端</span>
+      </div>
+
+      <div class="brand-hero">
+        <span class="zpy-mark hero-mark" aria-hidden="true"></span>
+        <h1 class="brand-title zpy-display">智聘云图</h1>
+        <p class="brand-slogan">AI 驱动的智能招聘平台</p>
+        <ul class="brand-capabilities">
+          <li>
+            <span class="cap-index zpy-num">01</span>
+            <div class="cap-body">
+              <div class="cap-title">AI 职位画像</div>
+              <div class="cap-desc">自动生成职位描述与岗位能力维度</div>
+            </div>
+          </li>
+          <li>
+            <span class="cap-index zpy-num">02</span>
+            <div class="cap-body">
+              <div class="cap-title">匹配评分与推荐</div>
+              <div class="cap-desc">五维匹配评分，按职位推荐公开简历</div>
+            </div>
+          </li>
+          <li>
+            <span class="cap-index zpy-num">03</span>
+            <div class="cap-body">
+              <div class="cap-title">AI 面试与评估报告</div>
+              <div class="cap-desc">邀约作答、逐题评分与录用建议</div>
+            </div>
+          </li>
+        </ul>
+      </div>
+    </aside>
+
+    <!-- 右侧表单区：登录 / 注册切换与全部校验、接口逻辑保持不变 -->
+    <main class="login-main">
+      <el-card class="login-card" shadow="never">
+        <h2 class="login-heading">{{ heading }}</h2>
+        <p class="login-subtitle">{{ subtitle }}</p>
+        <el-form
+          ref="formRef"
+          :model="form"
+          :rules="rules"
+          label-position="top"
+          @submit.prevent="onSubmit"
+        >
+          <el-form-item label="手机号" prop="phone">
+            <el-input
+              v-model="form.phone"
+              placeholder="请输入手机号"
+              maxlength="11"
+              autocomplete="tel"
+            />
+          </el-form-item>
+          <el-form-item v-if="mode === 'register'" label="昵称" prop="nickname">
+            <el-input
+              v-model="form.nickname"
+              placeholder="请输入昵称（2-20 个字符）"
+              maxlength="20"
+              autocomplete="nickname"
+            />
+          </el-form-item>
+          <el-form-item label="密码" prop="password">
+            <el-input
+              v-model="form.password"
+              type="password"
+              placeholder="请输入密码（至少 8 位）"
+              show-password
+              :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
+            />
+          </el-form-item>
+          <el-form-item v-if="mode === 'register'" label="确认密码" prop="confirmPassword">
+            <el-input
+              v-model="form.confirmPassword"
+              type="password"
+              placeholder="请再次输入密码"
+              show-password
+              autocomplete="new-password"
+            />
+          </el-form-item>
+          <el-form-item v-if="mode === 'register'" prop="agreed" class="login-agreement">
+            <el-checkbox v-model="form.agreed">我已阅读并同意《用户协议》与《隐私政策》</el-checkbox>
+          </el-form-item>
+          <el-button type="primary" native-type="submit" class="login-submit" :loading="submitting">
+            {{ submitText }}
+          </el-button>
+          <p v-if="errorMessage" class="login-error" role="alert">{{ errorMessage }}</p>
+          <div class="login-switch">
+            <el-button link type="primary" @click="switchMode">{{ switchText }}</el-button>
+          </div>
+        </el-form>
+      </el-card>
+    </main>
   </div>
 </template>
 
 <style scoped>
 .login-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  min-height: 100vh;
+  background-color: var(--zpy-paper);
+}
+
+/* ---------- 左品牌区 ---------- */
+.login-brand {
   display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 64px clamp(40px, 6vw, 88px);
+  overflow: hidden;
+  background-color: var(--zpy-paper);
+  border-right: 1px solid var(--zpy-line);
+}
+
+.brand-strip {
+  display: none;
+  align-items: center;
+  gap: 10px;
+}
+
+.strip-mark {
+  font-size: 24px;
+  color: var(--zpy-accent);
+}
+
+.strip-name {
+  font-size: 18px;
+  line-height: 1;
+  color: var(--zpy-ink);
+}
+
+.strip-role {
+  padding: 2px 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--zpy-ink-3);
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius-sm);
+}
+
+.brand-hero {
+  max-width: 460px;
+}
+
+.hero-mark {
+  font-size: 44px;
+  color: var(--zpy-accent);
+}
+
+.brand-title {
+  margin: 20px 0 0;
+  font-size: 46px;
+  line-height: 1.15;
+  color: var(--zpy-ink);
+  letter-spacing: 0.08em;
+}
+
+.brand-slogan {
+  margin: 16px 0 0;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--zpy-ink-2);
+  letter-spacing: 0.02em;
+}
+
+.brand-capabilities {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  margin: 44px 0 0;
+  list-style: none;
+}
+
+.brand-capabilities li {
+  display: flex;
+  gap: 14px;
+  padding: 14px 0;
+  border-top: 1px solid var(--zpy-line);
+}
+
+.brand-capabilities li:last-child {
+  border-bottom: 1px solid var(--zpy-line);
+}
+
+.cap-index {
+  flex: none;
+  width: 22px;
+  font-size: 12px;
+  line-height: 1.9;
+  color: var(--zpy-accent);
+}
+
+.cap-body {
+  min-width: 0;
+}
+
+.cap-title {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--zpy-ink);
+}
+
+.cap-desc {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--zpy-ink-3);
+}
+
+/* ---------- 右表单区 ---------- */
+.login-main {
+  display: flex;
+  flex: 1;
   align-items: center;
   justify-content: center;
-  min-height: 100vh;
-  padding: 24px;
-  background: linear-gradient(180deg, #eef3ff 0%, #f5f7fa 100%);
+  padding: 48px 32px;
+  background-color: var(--zpy-surface-2);
 }
 
 .login-card {
   width: 100%;
-  max-width: 400px;
-  padding: 12px 8px;
+  max-width: 420px;
+  box-shadow: var(--zpy-shadow-sm);
 }
 
-.login-title {
-  margin: 0 0 8px;
-  font-size: 22px;
-  font-weight: 600;
-  color: #1f2d3d;
-  text-align: center;
+.login-card :deep(.el-card__body) {
+  padding: 24px 24px 20px;
+}
+
+.login-heading {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--zpy-ink);
 }
 
 .login-subtitle {
-  margin: 0 0 24px;
+  margin: 8px 0 24px;
   font-size: 13px;
-  color: #909399;
-  text-align: center;
+  line-height: 1.5;
+  color: var(--zpy-ink-3);
 }
 
 .login-submit {
   width: 100%;
-  margin-top: 8px;
+  height: 40px;
+  margin-top: 4px;
 }
 
 .login-error {
   margin: 12px 0 0;
   font-size: 13px;
-  color: #f56c6c;
+  line-height: 1.5;
+  color: var(--zpy-danger);
   text-align: center;
 }
 
 .login-switch {
-  margin-top: 8px;
+  margin-top: 12px;
   text-align: center;
 }
 
 .login-agreement :deep(.el-checkbox__label) {
   font-size: 13px;
-  color: #606266;
+  color: var(--zpy-ink-2);
+}
+
+/* 窄屏：品牌区收为顶部品牌条 */
+@media (max-width: 1023px) {
+  .login-page {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .login-brand {
+    justify-content: flex-start;
+    padding: 20px 24px;
+    border-right: none;
+    border-bottom: 1px solid var(--zpy-line);
+  }
+
+  .brand-strip {
+    display: flex;
+  }
+
+  .brand-hero {
+    display: none;
+  }
+
+  .login-main {
+    align-items: flex-start;
+    padding: 32px 20px 48px;
+  }
 }
 </style>

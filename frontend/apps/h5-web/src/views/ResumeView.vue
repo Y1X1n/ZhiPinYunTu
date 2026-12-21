@@ -12,6 +12,7 @@ import {
   updateResume,
 } from '../api';
 import type { Resume, ResumePayload, ResumeVisibility, WorkType } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { WORK_TYPE_OPTIONS } from '../utils/constants';
 import { formatDateTime, getErrorMessage, toText } from '../utils/format';
 import { goBackOr } from '../utils/navigation';
@@ -368,7 +369,7 @@ async function onDeleteResume(): Promise<void> {
       message: `确定删除「${name}」吗？删除后不可恢复。`,
       confirmButtonText: '删除',
       cancelButtonText: '取消',
-      confirmButtonColor: '#ee0a24',
+      confirmButtonColor: 'var(--zpy-danger)',
     });
   } catch {
     // 用户取消
@@ -751,16 +752,15 @@ onMounted(() => {
 
     <div v-else-if="loadError" class="state-block">
       <p class="error-text">{{ loadError }}</p>
-      <van-button size="small" round type="primary" plain @click="loadResumes">重试</van-button>
+      <van-button class="quiet-btn" size="small" plain type="primary" @click="loadResumes">
+        重试
+      </van-button>
     </div>
 
     <template v-else>
       <!-- 我的简历切换区（M4 §5.1：多份简历 / 默认 / 新建 / 删除） -->
-      <section v-if="resumes.length > 0" class="resume-switcher">
-        <div class="switcher-head">
-          <h2 class="section-title section-title-inline">我的简历</h2>
-          <span class="switcher-count">共 {{ resumes.length }} 份</span>
-        </div>
+      <section v-if="resumes.length > 0" class="resume-switcher card card--compact">
+        <p class="switcher-meta">我的简历 · 共 <span class="zpy-num">{{ resumes.length }}</span> 份</p>
         <div class="resume-chips" role="tablist" aria-label="我的简历列表">
           <button
             v-for="item in resumes"
@@ -773,13 +773,13 @@ onMounted(() => {
             @click="switchResume(item)"
           >
             <span class="resume-chip-name">{{ resumeDisplayName(item) }}</span>
-            <van-tag v-if="item.isDefault" type="primary" round class="resume-chip-tag">默认</van-tag>
+            <span v-if="item.isDefault" class="resume-chip-badge">默认</span>
           </button>
         </div>
         <div class="switcher-ops">
           <van-button
+            class="switcher-op op-primary"
             size="small"
-            round
             plain
             type="primary"
             icon="plus"
@@ -792,10 +792,9 @@ onMounted(() => {
           </van-button>
           <van-button
             v-if="canSetDefault"
+            class="switcher-op op-neutral"
             size="small"
-            round
             plain
-            type="success"
             icon="passed"
             :loading="settingDefault"
             loading-text="设置中..."
@@ -806,8 +805,8 @@ onMounted(() => {
           </van-button>
           <van-button
             v-if="currentId"
+            class="switcher-op op-danger"
             size="small"
-            round
             plain
             type="danger"
             icon="delete-o"
@@ -825,13 +824,15 @@ onMounted(() => {
       <section class="resume-top">
         <div v-if="lastDiagnosis" class="card diagnosis-summary-card">
           <div class="diagnosis-summary-head">
-            <div>
+            <div class="diagnosis-summary-main">
               <p class="diagnosis-summary-label">最近一次 AI 诊断</p>
               <p class="diagnosis-summary-score">
-                完整度 <span class="score-num">{{ lastDiagnosisScore ?? '-' }}</span> 分
+                <span class="score-caption">完整度</span>
+                <span class="score-num zpy-num">{{ lastDiagnosisScore ?? '-' }}</span>
+                <span class="score-unit">分</span>
               </p>
             </div>
-            <van-button size="mini" round type="primary" plain @click="goDiagnosis">
+            <van-button class="quiet-btn" size="small" plain @click="goDiagnosis">
               查看报告
             </van-button>
           </div>
@@ -843,32 +844,34 @@ onMounted(() => {
           </p>
         </div>
 
-        <div class="resume-entries">
-          <van-cell-group inset>
-            <van-cell
-              title="AI 简历诊断"
-              icon="bulb-o"
-              :label="lastDiagnosis ? '查看完整诊断报告与优化建议' : '诊断简历完整度、问题与优化建议'"
-              is-link
-              @click="goDiagnosis"
-            />
-            <van-cell
-              title="上传附件解析"
-              icon="description"
-              label="支持 PDF / DOC / DOCX（≤10MB），解析后可一键回填"
-              is-link
-              @click="goUpload"
-            />
-          </van-cell-group>
-        </div>
+        <section class="card entry-card">
+          <button type="button" class="entry-row" @click="goDiagnosis">
+            <span class="entry-main">
+              <span class="entry-title">AI 简历诊断</span>
+              <span class="entry-desc">
+                {{ lastDiagnosis ? '查看完整诊断报告与优化建议' : '诊断简历完整度、问题与优化建议' }}
+              </span>
+            </span>
+            <van-icon name="arrow" class="entry-arrow" />
+          </button>
+          <button type="button" class="entry-row" @click="goUpload">
+            <span class="entry-main">
+              <span class="entry-title">上传附件解析</span>
+              <span class="entry-desc">支持 PDF / DOC / DOCX（≤10MB），解析后可一键回填</span>
+            </span>
+            <van-icon name="arrow" class="entry-arrow" />
+          </button>
+        </section>
       </section>
 
       <!-- 无简历：引导创建 -->
       <div v-if="!editing" class="resume-empty">
-        <van-empty description="还没有在线简历">
-          <van-button round type="primary" icon="plus" @click="onCreateClick">创建简历</van-button>
-        </van-empty>
-        <p class="resume-empty-tip">也可以上传已有简历附件，AI 解析后自动回填生成在线简历</p>
+        <ZpyEmpty
+          description="还没有在线简历"
+          tip="也可以上传已有简历附件，AI 解析后自动回填生成在线简历"
+          action-text="创建简历"
+          @action="onCreateClick"
+        />
       </div>
 
       <!-- 编辑表单 -->
@@ -879,25 +882,19 @@ onMounted(() => {
         </div>
 
         <!-- 可见性开关（M4 §5.1：允许 HR 人才搜索；仅已保存的当前简历显示） -->
-        <van-cell-group v-if="currentId && currentResume" inset class="visibility-group">
-          <van-cell
-            title="允许 HR 搜索到我的简历"
-            label="开启后可被企业 HR 在人才搜索中发现（推荐机会）"
-            center
-            class="visibility-cell"
-          >
-            <template #right-icon>
-              <van-switch
-                :model-value="visibilityOpen"
-                :loading="visibilitySaving"
-                size="22px"
-                active-color="#1989fa"
-                aria-label="允许 HR 搜索到我的简历"
-                @update:model-value="onToggleVisibility"
-              />
-            </template>
-          </van-cell>
-        </van-cell-group>
+        <section v-if="currentId && currentResume" class="card visibility-card">
+          <div class="visibility-main">
+            <p class="visibility-title">允许 HR 搜索到我的简历</p>
+            <p class="visibility-desc">开启后可被企业 HR 在人才搜索中发现（推荐机会）</p>
+          </div>
+          <van-switch
+            :model-value="visibilityOpen"
+            :loading="visibilitySaving"
+            size="22px"
+            aria-label="允许 HR 搜索到我的简历"
+            @update:model-value="onToggleVisibility"
+          />
+        </section>
 
         <section class="card form-section">
           <h2 class="section-title">基础信息</h2>
@@ -977,7 +974,7 @@ onMounted(() => {
         <section class="card form-section">
           <div class="section-head">
             <h2 class="section-title section-title-inline">教育经历</h2>
-            <van-button size="mini" round type="primary" plain icon="plus" @click="addEducation">
+            <van-button class="section-add-btn" size="mini" type="primary" plain icon="plus" @click="addEducation">
               添加
             </van-button>
           </div>
@@ -1002,7 +999,7 @@ onMounted(() => {
         <section class="card form-section">
           <div class="section-head">
             <h2 class="section-title section-title-inline">工作经历</h2>
-            <van-button size="mini" round type="primary" plain icon="plus" @click="addExperience">
+            <van-button class="section-add-btn" size="mini" type="primary" plain icon="plus" @click="addExperience">
               添加
             </van-button>
           </div>
@@ -1036,7 +1033,7 @@ onMounted(() => {
         <section class="card form-section">
           <div class="section-head">
             <h2 class="section-title section-title-inline">项目经历</h2>
-            <van-button size="mini" round type="primary" plain icon="plus" @click="addProject">
+            <van-button class="section-add-btn" size="mini" type="primary" plain icon="plus" @click="addProject">
               添加
             </van-button>
           </div>
@@ -1078,7 +1075,7 @@ onMounted(() => {
               clearable
               :border="false"
             />
-            <van-button size="small" round type="primary" native-type="submit" class="skill-add-btn">
+            <van-button class="skill-add-btn" size="small" type="primary" native-type="submit">
               添加
             </van-button>
           </form>
@@ -1087,9 +1084,7 @@ onMounted(() => {
               v-for="(skill, index) in form.skills"
               :key="`${skill}-${index}`"
               closeable
-              type="primary"
-              plain
-              size="medium"
+              class="skill-tag"
               @close="removeSkill(index)"
             >
               {{ skill }}
@@ -1116,8 +1111,8 @@ onMounted(() => {
 
     <div v-if="!loading && !loadError && editing" class="action-bar">
       <van-button
+        class="save-btn"
         block
-        round
         type="primary"
         :loading="saving"
         loading-text="保存中..."
@@ -1131,22 +1126,15 @@ onMounted(() => {
 
 <style scoped>
 .resume-switcher {
-  margin: 10px 12px 0;
-  padding: 12px;
-  background-color: #ffffff;
-  border-radius: 10px;
+  margin-top: 12px;
 }
 
-.switcher-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
-}
-
-.switcher-count {
+.switcher-meta {
+  margin: 0 0 12px;
   font-size: 12px;
-  color: #969799;
+  line-height: 1.4;
+  color: var(--zpy-ink-3);
+  letter-spacing: 0.02em;
 }
 
 .resume-chips {
@@ -1161,23 +1149,29 @@ onMounted(() => {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   max-width: 220px;
-  padding: 7px 12px;
+  height: 32px;
+  padding: 0 12px;
+  font-family: inherit;
   font-size: 13px;
-  line-height: 1.4;
-  color: #646566;
-  background-color: #f7f8fa;
-  border: 1px solid transparent;
-  border-radius: 999px;
+  line-height: 1;
+  color: var(--zpy-ink-2);
   cursor: pointer;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--van-radius-md);
+  transition:
+    color var(--zpy-dur-fast) var(--zpy-ease),
+    background-color var(--zpy-dur-fast) var(--zpy-ease),
+    border-color var(--zpy-dur-fast) var(--zpy-ease);
 }
 
 .resume-chip.active {
   font-weight: 600;
-  color: #1989fa;
-  background-color: #e8f3ff;
-  border-color: #1989fa;
+  color: var(--zpy-accent);
+  background-color: var(--zpy-accent-soft);
+  border-color: var(--zpy-accent-line);
 }
 
 .resume-chip-name {
@@ -1186,121 +1180,246 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-.resume-chip-tag {
+.resume-chip-badge {
   flex-shrink: 0;
-  transform: scale(0.85);
+  padding: 1px 4px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--zpy-surface);
+  background-color: var(--zpy-accent);
+  border-radius: var(--zpy-radius-sm);
 }
 
 .switcher-ops {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
-.switcher-ops .van-button {
+.switcher-op.van-button {
+  height: 32px;
   margin-left: 0;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: var(--van-radius-md);
 }
 
-.visibility-group {
-  margin-top: 10px;
+.switcher-op.op-primary.van-button {
+  color: var(--zpy-accent);
+  background-color: var(--zpy-surface);
+  border-color: var(--zpy-accent-line);
 }
 
-.visibility-cell :deep(.van-cell__label) {
+.switcher-op.op-primary.van-button:active {
+  background-color: var(--zpy-accent-soft);
+}
+
+.switcher-op.op-neutral.van-button {
+  color: var(--zpy-ink-2);
+  background-color: var(--zpy-surface);
+  border-color: var(--zpy-line-strong);
+}
+
+.switcher-op.op-neutral.van-button:active {
+  background-color: var(--zpy-surface-2);
+}
+
+.switcher-op.op-danger.van-button {
+  color: var(--zpy-danger);
+  background-color: var(--zpy-surface);
+  border-color: var(--zpy-line-strong);
+}
+
+.switcher-op.op-danger.van-button:active {
+  background-color: var(--zpy-danger-soft);
+}
+
+/* 可见性开关行：白卡 + 说明 + 开关 */
+.visibility-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+}
+
+.visibility-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.visibility-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
   line-height: 1.5;
+  color: var(--zpy-ink);
 }
 
-.resume-top {
-  padding-top: 10px;
-}
-
-.diagnosis-summary-card {
-  margin-top: 0;
+.visibility-desc {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--zpy-ink-3);
 }
 
 .diagnosis-summary-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
+}
+
+.diagnosis-summary-main {
+  min-width: 0;
 }
 
 .diagnosis-summary-label {
   margin: 0;
   font-size: 12px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .diagnosis-summary-score {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
   margin: 4px 0 0;
-  font-size: 14px;
-  color: #323233;
+  line-height: 1.2;
+}
+
+.score-caption {
+  margin-right: 4px;
+  font-size: 13px;
+  color: var(--zpy-ink-2);
 }
 
 .score-num {
-  font-size: 22px;
-  font-weight: 700;
-  color: #1989fa;
+  font-size: 24px;
+  font-weight: 500;
+  color: var(--zpy-accent);
+}
+
+.score-unit {
+  font-size: 12px;
+  color: var(--zpy-ink-3);
 }
 
 .diagnosis-summary-text {
-  margin: 8px 0 0;
+  margin: 12px 0 0;
   overflow: hidden;
   font-size: 13px;
   line-height: 1.6;
-  color: #646566;
+  color: var(--zpy-ink-2);
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
 
 .diagnosis-summary-time {
-  margin: 6px 0 0;
+  margin: 8px 0 0;
   font-size: 12px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
-.resume-entries {
-  margin-top: 10px;
+.entry-card {
+  padding: 4px 20px;
+}
+
+.entry-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 0;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  border: none;
+}
+
+.entry-row + .entry-row {
+  border-top: 1px solid var(--zpy-line);
+}
+
+.entry-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.entry-title {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--zpy-ink);
+  transition: color var(--zpy-dur-fast) var(--zpy-ease);
+}
+
+.entry-desc {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--zpy-ink-3);
+}
+
+.entry-arrow {
+  flex-shrink: 0;
+  font-size: 14px;
+  color: var(--zpy-ink-3);
+}
+
+.entry-row:active .entry-title {
+  color: var(--zpy-accent);
 }
 
 .resume-empty {
-  padding-top: 8px;
-}
-
-.resume-empty-tip {
-  margin: 0;
-  padding: 0 32px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: #969799;
-  text-align: center;
+  padding-top: 4px;
 }
 
 .resume-new-tip {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
-  margin: 10px 12px 0;
+  gap: 8px;
+  margin: 12px 16px 0;
   padding: 10px 12px;
   font-size: 12px;
   line-height: 1.6;
-  color: #1989fa;
-  background-color: #e8f3ff;
-  border-radius: 8px;
+  color: var(--zpy-accent-strong);
+  background-color: var(--zpy-accent-soft);
+  border-radius: var(--zpy-radius);
+}
+
+.resume-new-tip .van-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  font-size: 14px;
 }
 
 .form-section :deep(.van-cell) {
-  padding-right: 0;
-  padding-left: 0;
+  padding: 10px 0;
+  background-color: transparent;
+}
+
+.form-section :deep(.van-cell::after) {
+  right: 0;
+  left: 0;
+  border-color: var(--zpy-line);
 }
 
 .form-section :deep(.van-field__label) {
   width: 6.2em;
+  color: var(--zpy-ink-2);
 }
 
 .form-section :deep(.van-field__control) {
   font-size: 14px;
+  color: var(--zpy-ink);
 }
 
 .worktype-row {
@@ -1313,7 +1432,7 @@ onMounted(() => {
   flex: 0 0 6.2em;
   padding-right: 12px;
   font-size: 14px;
-  color: #646566;
+  color: var(--zpy-ink-2);
 }
 
 .worktype-options {
@@ -1324,69 +1443,93 @@ onMounted(() => {
 
 .worktype-chip {
   flex: 1;
-  padding: 6px 0;
+  height: 32px;
+  padding: 0;
+  font-family: inherit;
   font-size: 13px;
-  color: #646566;
-  background-color: #f7f8fa;
-  border: 1px solid transparent;
-  border-radius: 999px;
+  color: var(--zpy-ink-2);
   cursor: pointer;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--van-radius-md);
+  transition:
+    color var(--zpy-dur-fast) var(--zpy-ease),
+    background-color var(--zpy-dur-fast) var(--zpy-ease),
+    border-color var(--zpy-dur-fast) var(--zpy-ease);
 }
 
 .worktype-chip.active {
   font-weight: 600;
-  color: #1989fa;
-  background-color: #e8f3ff;
-  border-color: #1989fa;
+  color: var(--zpy-accent);
+  background-color: var(--zpy-accent-soft);
+  border-color: var(--zpy-accent-line);
 }
 
 .section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 6px;
+  gap: 12px;
+  margin-bottom: 8px;
 }
 
-.section-title-inline {
+.section-head .section-title {
   margin-bottom: 0;
+}
+
+.section-add-btn.van-button {
+  height: 28px;
+  margin-left: 0;
+  padding: 0 10px;
+  font-size: 12px;
+  color: var(--zpy-accent);
+  background-color: var(--zpy-surface);
+  border-color: var(--zpy-accent-line);
+  border-radius: var(--van-radius-md);
+}
+
+.section-add-btn.van-button:active {
+  background-color: var(--zpy-accent-soft);
 }
 
 .empty-inline {
   margin: 4px 0 0;
   font-size: 13px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .sub-card {
-  margin-top: 10px;
-  padding: 4px 10px 2px;
-  background-color: #f7f8fa;
-  border-radius: 8px;
+  margin-top: 12px;
+  padding: 8px 12px 4px;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
 }
 
 .sub-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 0 2px;
+  padding: 4px 0;
 }
 
 .sub-card-title {
   font-size: 13px;
   font-weight: 600;
-  color: #646566;
+  color: var(--zpy-ink-2);
 }
 
 .remove-btn {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   padding: 2px 4px;
+  font-family: inherit;
   font-size: 12px;
-  color: #ee0a24;
+  color: var(--zpy-danger);
+  cursor: pointer;
   background: transparent;
   border: none;
-  cursor: pointer;
 }
 
 .sub-card :deep(.van-cell) {
@@ -1395,23 +1538,40 @@ onMounted(() => {
   background-color: transparent;
 }
 
+.sub-card :deep(.van-cell::after) {
+  border-color: var(--zpy-line);
+}
+
+.sub-card :deep(.van-cell:last-child::after) {
+  display: none;
+}
+
 .skill-input-row {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
-.skill-field {
+.skill-input-row .skill-field {
   flex: 1;
-  padding-right: 8px;
-  padding-left: 8px;
-  background-color: #f7f8fa;
-  border-radius: 8px;
+  padding: 8px 12px;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--van-radius-md);
 }
 
-.skill-add-btn {
+.skill-input-row .skill-field:focus-within {
+  border-color: var(--zpy-accent-line);
+}
+
+.skill-add-btn.van-button {
   flex-shrink: 0;
+  height: 36px;
   min-width: 56px;
+  margin-left: 0;
+  padding: 0 14px;
+  font-size: 13px;
+  border-radius: var(--van-radius-md);
 }
 
 .skill-tags {
@@ -1419,5 +1579,27 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
+}
+
+.skill-tag {
+  padding: 3px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--zpy-ink-2);
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line-strong);
+  border-radius: var(--zpy-radius-sm);
+}
+
+.skill-tags :deep(.van-tag__close) {
+  margin-left: 6px;
+  font-size: 10px;
+  color: var(--zpy-ink-3);
+}
+
+.save-btn.van-button {
+  height: 44px;
+  font-size: 15px;
+  border-radius: var(--van-radius-md);
 }
 </style>

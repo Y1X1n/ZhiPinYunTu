@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { fetchApplications, fetchMyJobs } from '../api';
 import type { ApplicationListItem, ApplicationStatus, JobCard } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { applicationStatusLabel, applicationStatusTag, matchStatusLabel } from '../constants/labels';
 import { formatDateTime, getErrorMessage } from '../utils/format';
 
@@ -89,7 +90,17 @@ onMounted(() => {
 
 <template>
   <div class="candidate-list-page">
-    <el-card shadow="never" class="table-card">
+    <div class="page-head">
+      <div class="page-head-main">
+        <h2 class="page-head-title zpy-display">候选人</h2>
+        <p class="page-head-desc">查看投递候选人、匹配分与当前处理状态</p>
+      </div>
+      <div class="page-head-actions">
+        <el-button :loading="loading" @click="loadApplications">刷新</el-button>
+      </div>
+    </div>
+
+    <div class="zpy-card table-card">
       <div class="toolbar">
         <div class="toolbar-left">
           <span class="filter-label">职位</span>
@@ -125,7 +136,7 @@ onMounted(() => {
 
           <span class="click-tip">点击候选人行可查看简历与匹配详情</span>
         </div>
-        <el-button :loading="loading" @click="loadApplications">刷新</el-button>
+        <span class="toolbar-meta">共 {{ total }} 条投递</span>
       </div>
 
       <el-table
@@ -136,7 +147,7 @@ onMounted(() => {
         @row-click="onRowClick"
       >
         <template #empty>
-          <el-empty description="暂无候选人投递" :image-size="80" />
+          <ZpyEmpty compact description="暂无候选人投递" :size="40" />
         </template>
 
         <el-table-column label="候选人" min-width="140">
@@ -166,7 +177,7 @@ onMounted(() => {
             <el-tag v-else-if="row.matchStatus === 'PENDING'" type="info" effect="plain" size="small">
               {{ matchStatusLabel(row.matchStatus) }}
             </el-tag>
-            <span v-else-if="typeof row.matchScore === 'number'" class="match-score">
+            <span v-else-if="typeof row.matchScore === 'number'" class="match-score zpy-num">
               {{ row.matchScore }}
             </span>
             <span v-else class="match-score-empty">-</span>
@@ -174,7 +185,9 @@ onMounted(() => {
         </el-table-column>
 
         <el-table-column label="投递时间" width="170">
-          <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
+          <template #default="{ row }">
+            <span class="time-num zpy-num">{{ formatDateTime(row.createdAt) }}</span>
+          </template>
         </el-table-column>
       </el-table>
 
@@ -188,30 +201,18 @@ onMounted(() => {
           @current-change="onPageChange"
         />
       </div>
-    </el-card>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.toolbar-left {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
+.table-card {
+  padding: 20px 24px;
 }
 
 .filter-label {
   font-size: 13px;
-  color: #606266;
+  color: var(--zpy-ink-2);
 }
 
 .job-select {
@@ -225,7 +226,7 @@ onMounted(() => {
 .click-tip {
   margin-left: 4px;
   font-size: 12px;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .candidate-table :deep(.el-table__row) {
@@ -234,22 +235,21 @@ onMounted(() => {
 
 .seeker-name {
   font-weight: 500;
-  color: #1f2d3d;
+  color: var(--zpy-ink);
 }
 
 .match-score {
   font-size: 16px;
-  font-weight: 600;
-  color: #409eff;
+  font-weight: 500;
+  color: var(--zpy-accent);
 }
 
 .match-score-empty {
-  color: #c0c4cc;
+  color: var(--zpy-ink-3);
 }
 
-.pagination-bar {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
+.time-num {
+  font-size: 12px;
+  color: var(--zpy-ink-2);
 }
 </style>

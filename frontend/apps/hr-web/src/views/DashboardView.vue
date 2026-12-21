@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { fetchApplications, fetchMyCompany, fetchMyJobs } from '../api';
 import type { ApplicationListItem, Company } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import {
   CERT_STATUS_LABEL,
   CERT_STATUS_TAG,
@@ -125,76 +126,75 @@ onMounted(() => {
 
 <template>
   <div class="dashboard-page">
-    <el-card shadow="never" class="welcome-card">
-      <div class="welcome-bar">
-        <div>
-          <h2 class="welcome-title">工作台</h2>
-          <p class="welcome-desc">企业认证、职位管理与候选人投递概览。</p>
-        </div>
-        <div class="welcome-actions">
-          <el-button @click="goOnboarding">企业认证</el-button>
-          <el-button @click="goJobs">职位管理</el-button>
-          <el-button @click="goAnalytics">查看招聘数据</el-button>
-          <el-button type="primary" @click="goJobCreate">发布职位</el-button>
-        </div>
+    <div class="page-head">
+      <div class="page-head-main">
+        <h2 class="page-head-title zpy-display">工作台</h2>
+        <p class="page-head-desc">企业认证、职位管理与候选人投递概览</p>
       </div>
-    </el-card>
+      <div class="page-head-actions">
+        <el-button @click="goOnboarding">企业认证</el-button>
+        <el-button @click="goJobs">职位管理</el-button>
+        <el-button @click="goAnalytics">查看招聘数据</el-button>
+        <el-button type="primary" @click="goJobCreate">发布职位</el-button>
+      </div>
+    </div>
 
-    <el-row :gutter="16" class="stat-row">
-      <el-col :span="8">
-        <el-card shadow="never" class="stat-card" v-loading="companyLoading">
-          <div class="stat-label">企业认证状态</div>
-          <template v-if="companyFailed">
-            <div class="stat-value">--</div>
-            <div class="stat-sub">数据加载失败，请稍后重试</div>
-          </template>
-          <template v-else>
-            <div class="stat-value stat-value-inline">
-              <el-tag :type="certTag" effect="light" size="large">{{ certLabel }}</el-tag>
-            </div>
-            <div class="stat-sub">{{ company ? company.name : '尚未填写企业资料' }}</div>
-          </template>
-        </el-card>
-      </el-col>
+    <div class="kpi-grid">
+      <div v-loading="companyLoading" class="kpi-card zpy-card is-wide">
+        <div class="kpi-label">企业认证状态</div>
+        <template v-if="companyFailed">
+          <div class="kpi-value zpy-num is-empty">--</div>
+          <div class="kpi-sub">数据加载失败，请稍后重试</div>
+        </template>
+        <template v-else>
+          <div class="kpi-status">
+            <el-tag :type="certTag" effect="light" size="large">{{ certLabel }}</el-tag>
+          </div>
+          <div class="kpi-sub kpi-sub-ellipsis" :title="company ? company.name : ''">
+            {{ company ? company.name : '尚未填写企业资料' }}
+          </div>
+        </template>
+      </div>
 
-      <el-col :span="8">
-        <el-card shadow="never" class="stat-card" v-loading="jobsLoading">
-          <div class="stat-label">职位总数</div>
-          <template v-if="jobsFailed">
-            <div class="stat-value">--</div>
-            <div class="stat-sub">数据加载失败，请稍后重试</div>
-          </template>
-          <template v-else>
-            <div class="stat-value">{{ jobsTotal }}</div>
-            <div class="stat-sub">招聘中 {{ publishedCount }} · 审核中 {{ reviewingCount }}</div>
-          </template>
-        </el-card>
-      </el-col>
+      <div v-loading="jobsLoading" class="kpi-card zpy-card">
+        <div class="kpi-label">职位总数</div>
+        <template v-if="jobsFailed">
+          <div class="kpi-value zpy-num is-empty">--</div>
+          <div class="kpi-sub">数据加载失败，请稍后重试</div>
+        </template>
+        <template v-else>
+          <div class="kpi-value zpy-num">{{ jobsTotal }}</div>
+          <div class="kpi-sub">招聘中 {{ publishedCount }} · 审核中 {{ reviewingCount }}</div>
+        </template>
+      </div>
 
-      <el-col :span="8">
-        <el-card shadow="never" class="stat-card" v-loading="appsLoading">
-          <div class="stat-label">投递总数</div>
-          <template v-if="appsFailed">
-            <div class="stat-value">--</div>
-            <div class="stat-sub">数据加载失败，请稍后重试</div>
-          </template>
-          <template v-else>
-            <div class="stat-value">{{ appsTotal }}</div>
-            <div class="stat-sub">下方展示最新 {{ latestApps.length }} 条投递</div>
-          </template>
-        </el-card>
-      </el-col>
-    </el-row>
+      <div v-loading="appsLoading" class="kpi-card zpy-card">
+        <div class="kpi-label">投递总数</div>
+        <template v-if="appsFailed">
+          <div class="kpi-value zpy-num is-empty">--</div>
+          <div class="kpi-sub">数据加载失败，请稍后重试</div>
+        </template>
+        <template v-else>
+          <div class="kpi-value zpy-num">{{ appsTotal }}</div>
+          <div class="kpi-sub">下方展示最新 {{ latestApps.length }} 条投递</div>
+        </template>
+      </div>
+    </div>
 
-    <el-card shadow="never" class="section-card">
-      <template #header>
-        <div class="card-header">
-          <span class="card-title">最新投递</span>
-          <el-button link type="primary" @click="goCandidates">查看全部</el-button>
+    <section class="zpy-card latest-card">
+      <div class="card-header latest-head">
+        <div>
+          <div class="card-title">最新投递</div>
+          <div class="card-extra">按投递时间展示最近 {{ latestApps.length }} 条</div>
         </div>
-      </template>
+        <el-button link type="primary" @click="goCandidates">查看全部</el-button>
+      </div>
 
-      <el-empty v-if="appsFailed" description="暂时无法获取投递数据，请稍后重试" :image-size="72" />
+      <ZpyEmpty
+        v-if="appsFailed"
+        title="投递数据加载失败"
+        description="暂时无法获取投递数据，请稍后重试"
+      />
       <el-table
         v-else
         v-loading="appsLoading"
@@ -205,7 +205,7 @@ onMounted(() => {
         @row-click="goCandidateDetail"
       >
         <template #empty>
-          <el-empty description="暂无候选人投递" :image-size="72" />
+          <ZpyEmpty compact description="暂无候选人投递" :size="36" />
         </template>
         <el-table-column label="候选人" min-width="120">
           <template #default="{ row }">{{ row.seekerName || '未命名候选人' }}</template>
@@ -219,96 +219,104 @@ onMounted(() => {
           </template>
         </el-table-column>
         <el-table-column label="投递时间" width="170">
-          <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
+          <template #default="{ row }">
+            <span class="time-num zpy-num">{{ formatDateTime(row.createdAt) }}</span>
+          </template>
         </el-table-column>
       </el-table>
-    </el-card>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.welcome-card {
+.kpi-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr;
+  gap: 16px;
   margin-bottom: 16px;
 }
 
-.welcome-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+.kpi-card {
+  min-height: 124px;
+  padding: 20px 24px;
 }
 
-.welcome-title {
-  margin: 0 0 6px;
+.kpi-label {
+  font-size: 13px;
+  color: var(--zpy-ink-3);
+}
+
+.kpi-value {
+  margin-top: 12px;
+  font-size: 30px;
+  font-weight: 500;
+  line-height: 1.1;
+  color: var(--zpy-ink);
+}
+
+.kpi-value.is-empty {
   font-size: 20px;
-  font-weight: 600;
-  color: #1f2d3d;
+  line-height: 1.6;
+  color: var(--zpy-ink-3);
 }
 
-.welcome-desc {
-  margin: 0;
-  font-size: 13px;
-  color: #909399;
-}
-
-.welcome-actions {
+.kpi-status {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.welcome-actions :deep(.el-button + .el-button) {
-  margin-left: 0;
-}
-
-.stat-row {
-  margin-bottom: 16px;
-}
-
-.stat-card {
-  min-height: 118px;
-}
-
-.stat-label {
-  font-size: 13px;
-  color: #909399;
-}
-
-.stat-value {
+  align-items: center;
+  min-height: 33px;
   margin-top: 10px;
-  font-size: 28px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: #1f2d3d;
 }
 
-.stat-value-inline {
-  font-size: 16px;
+.kpi-status :deep(.el-tag) {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 14px;
 }
 
-.stat-sub {
-  margin-top: 8px;
+.kpi-sub {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--zpy-ink-3);
+}
+
+.kpi-sub-ellipsis {
   overflow: hidden;
-  font-size: 13px;
-  color: #606266;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.latest-card {
+  overflow: hidden;
 }
 
-.card-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: #1f2d3d;
+.latest-head {
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--zpy-line);
+}
+
+.latest-table {
+  width: 100%;
 }
 
 .latest-table :deep(.el-table__row) {
   cursor: pointer;
+}
+
+.time-num {
+  font-size: 12px;
+  color: var(--zpy-ink-2);
+}
+
+@media (max-width: 1100px) {
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .kpi-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

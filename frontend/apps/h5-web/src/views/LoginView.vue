@@ -67,7 +67,7 @@ const confirmRules: FieldRule[] = [
 ];
 
 const subtitle = computed(() =>
-  mode.value === 'login' ? '手机号登录（ACC-01、ACC-02）' : '手机号注册 · 求职者（ACC-01）',
+  mode.value === 'login' ? '手机号登录' : '手机号注册 · 求职者',
 );
 
 const submitText = computed(() => (mode.value === 'login' ? '登录' : '注册并登录'));
@@ -150,119 +150,206 @@ async function onSubmit(): Promise<void> {
 
 <template>
   <div class="h5-login">
-    <div class="h5-login-header">
-      <h1 class="h5-login-title">智聘云图</h1>
-      <p class="h5-login-subtitle">{{ subtitle }}</p>
-    </div>
-    <van-form ref="formRef" @submit="onSubmit">
-      <van-cell-group inset>
-        <van-field
-          v-model="form.phone"
-          name="phone"
-          type="tel"
-          label="手机号"
-          placeholder="请输入手机号"
-          maxlength="11"
-          autocomplete="tel"
-          :rules="phoneRules"
-        />
-        <van-field
-          v-if="mode === 'register'"
-          v-model="form.nickname"
-          name="nickname"
-          label="昵称"
-          placeholder="请输入昵称（2-20 个字符）"
-          maxlength="20"
-          :rules="nicknameRules"
-        />
-        <van-field
-          v-model="form.password"
-          name="password"
-          type="password"
-          label="密码"
-          placeholder="请输入密码（至少 8 位）"
-          :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
-          :rules="passwordRules"
-        />
-        <van-field
-          v-if="mode === 'register'"
-          v-model="form.confirmPassword"
-          name="confirmPassword"
-          type="password"
-          label="确认密码"
-          placeholder="请再次输入密码"
-          autocomplete="new-password"
-          :rules="confirmRules"
-        />
-      </van-cell-group>
-      <div v-if="mode === 'register'" class="h5-login-agreement">
-        <van-checkbox v-model="form.agreed" icon-size="16px">
-          我已阅读并同意《用户协议》与《隐私政策》
-        </van-checkbox>
+    <!-- 品牌 hero（Moment）：等高线纹理 + 云图坐标环 + 宋体品牌字 + 一句定位 -->
+    <header class="login-hero zpy-contour">
+      <span class="zpy-mark login-mark" aria-hidden="true"></span>
+      <h1 class="login-title zpy-display">智聘云图</h1>
+      <p class="login-slogan">AI 驱动的智能招聘平台</p>
+    </header>
+
+    <section class="login-card">
+      <div class="login-card-head">
+        <h2 class="login-card-title">{{ mode === 'login' ? '登录' : '注册' }}</h2>
+        <p class="login-card-sub">{{ subtitle }}</p>
       </div>
-      <div class="h5-login-actions">
-        <van-button
-          round
-          block
-          type="primary"
-          native-type="submit"
-          :loading="submitting"
-          loading-text="提交中..."
-        >
-          {{ submitText }}
-        </van-button>
-        <p v-if="errorMessage" class="h5-login-error" role="alert">{{ errorMessage }}</p>
-        <div class="h5-login-switch">
-          <button type="button" class="h5-login-switch-btn" @click="switchMode">
-            {{ switchText }}
-          </button>
+      <van-form ref="formRef" @submit="onSubmit">
+        <van-cell-group>
+          <van-field
+            v-model="form.phone"
+            name="phone"
+            type="tel"
+            label="手机号"
+            placeholder="请输入手机号"
+            maxlength="11"
+            autocomplete="tel"
+            :rules="phoneRules"
+          />
+          <van-field
+            v-if="mode === 'register'"
+            v-model="form.nickname"
+            name="nickname"
+            label="昵称"
+            placeholder="请输入昵称（2-20 个字符）"
+            maxlength="20"
+            :rules="nicknameRules"
+          />
+          <van-field
+            v-model="form.password"
+            name="password"
+            type="password"
+            label="密码"
+            placeholder="请输入密码（至少 8 位）"
+            :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
+            :rules="passwordRules"
+          />
+          <van-field
+            v-if="mode === 'register'"
+            v-model="form.confirmPassword"
+            name="confirmPassword"
+            type="password"
+            label="确认密码"
+            placeholder="请再次输入密码"
+            autocomplete="new-password"
+            :rules="confirmRules"
+          />
+        </van-cell-group>
+        <div v-if="mode === 'register'" class="h5-login-agreement">
+          <van-checkbox v-model="form.agreed" icon-size="16px">
+            我已阅读并同意《用户协议》与《隐私政策》
+          </van-checkbox>
         </div>
-      </div>
-    </van-form>
+        <div class="h5-login-actions">
+          <van-button
+            block
+            type="primary"
+            native-type="submit"
+            :loading="submitting"
+            loading-text="提交中..."
+          >
+            {{ submitText }}
+          </van-button>
+          <p v-if="errorMessage" class="h5-login-error" role="alert">{{ errorMessage }}</p>
+          <div class="h5-login-switch">
+            <button type="button" class="h5-login-switch-btn" @click="switchMode">
+              {{ switchText }}
+            </button>
+          </div>
+        </div>
+      </van-form>
+    </section>
+
+    <p class="login-foot zpy-eyebrow">智聘云图 · 应聘端</p>
   </div>
 </template>
 
 <style scoped>
 .h5-login {
   min-height: 100vh;
-  padding-top: 64px;
+  padding-bottom: 24px;
+  background-color: var(--zpy-paper);
 }
 
-.h5-login-header {
-  padding: 0 24px 24px;
+.login-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 56px 24px 32px;
   text-align: center;
+  background-color: var(--zpy-paper);
 }
 
-.h5-login-title {
-  margin: 0 0 8px;
-  font-size: 24px;
-  font-weight: 600;
-  color: #323233;
+.login-mark {
+  font-size: 32px;
+  color: var(--zpy-accent);
 }
 
-.h5-login-subtitle {
-  margin: 0;
+.login-title {
+  margin: 12px 0 0;
+  font-size: 28px;
+  line-height: 1.3;
+  letter-spacing: 0.12em;
+  color: var(--zpy-ink);
+}
+
+.login-slogan {
+  margin: 8px 0 0;
   font-size: 13px;
-  color: #969799;
+  line-height: 1.6;
+  color: var(--zpy-ink-2);
+  letter-spacing: 0.08em;
+}
+
+.login-card {
+  margin: 0 16px;
+  padding: 20px;
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius-xl);
+  box-shadow: var(--zpy-shadow-sm);
+}
+
+.login-card-head {
+  margin-bottom: 4px;
+}
+
+.login-card-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--zpy-ink);
+}
+
+.login-card-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--zpy-ink-3);
+}
+
+.login-card :deep(.van-cell-group) {
+  background-color: transparent;
+}
+
+.login-card :deep(.van-cell) {
+  padding: 12px 0;
+  background-color: transparent;
+}
+
+.login-card :deep(.van-cell::after) {
+  right: 0;
+  left: 0;
+  border-color: var(--zpy-line);
+}
+
+.login-card :deep(.van-cell:last-child::after) {
+  display: none;
+}
+
+.login-card :deep(.van-field__label) {
+  width: 5em;
+  color: var(--zpy-ink-2);
+}
+
+.login-card :deep(.van-field__control) {
+  font-size: 14px;
+  color: var(--zpy-ink);
 }
 
 .h5-login-agreement {
-  padding: 16px 24px 0;
+  padding-top: 16px;
 }
 
 .h5-login-agreement :deep(.van-checkbox__label) {
   font-size: 12px;
-  color: #646566;
+  color: var(--zpy-ink-2);
 }
 
 .h5-login-actions {
-  padding: 24px 16px 0;
+  padding-top: 20px;
+}
+
+.h5-login-actions .van-button {
+  height: 44px;
+  font-size: 15px;
+  border-radius: var(--van-radius-md);
 }
 
 .h5-login-error {
   margin: 12px 0 0;
   font-size: 13px;
-  color: #ee0a24;
+  line-height: 1.5;
+  color: var(--zpy-danger);
   text-align: center;
 }
 
@@ -273,10 +360,20 @@ async function onSubmit(): Promise<void> {
 
 .h5-login-switch-btn {
   padding: 4px 8px;
+  font-family: inherit;
   font-size: 13px;
-  color: #1989fa;
+  color: var(--zpy-accent);
+  cursor: pointer;
   background: transparent;
   border: none;
-  cursor: pointer;
+}
+
+.h5-login-switch-btn:active {
+  color: var(--zpy-accent-strong);
+}
+
+.login-foot {
+  margin: 24px 0 0;
+  text-align: center;
 }
 </style>

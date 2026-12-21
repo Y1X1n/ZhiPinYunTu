@@ -100,6 +100,15 @@
 - 新增截图：`hr_candidate_withdraw.png`、`admin_company_audits_freeze.png`。
 - 相关提交：`fb2858b`（M6 契约）、`948656c`（M6-A 撤回）、`61d10c8`（M6-B 冻结+过期）。
 
+## 3.4 前端视觉重设计（unslop，2026-12-21 下午）
+
+- 依据 `docs/DESIGN_SYSTEM.md`：方向「云图与坐标纸」——暖纸底 `#f5f2eb`、三级墨色、唯一强调色墨蓝 `#2946c4`、低饱和语义色、发丝线、宋体品牌/页题、等宽数字、云图坐标环 `.zpy-mark` + 等高线纹理 `.zpy-contour`。
+- 共享主题 `frontend/packages/shared/src/theme.css`（Element Plus / Vant 变量全量覆盖 + 工具类），三端 `main.ts` 引入。
+- hr-web：分屏品牌登录页、232px 分组侧栏（移除 M1 调试徽标）、看板定制图表（KPI 等宽大数字/状态排行细条/墨蓝趋势柱/双转化块）、候选人详情 SVG 环形分数仪 + 五维细条 + 点线时间线、全站页面头/表格/自绘空态。
+- admin-web：分屏登录、三分组侧栏、数据总览/数据报表（不等宽 KPI、中文状态排行、双系列趋势）、审核/风控/举报/用户/招聘会/日志页统一规范、自绘空态。
+- h5-web：品牌 hero 登录、首页（宋体主标题/搜索胶囊/墨蓝描边招聘会卡/重构 JobCard）、简历多份 chips + 可见性开关（修复标题重复）、面试房间/聊天气泡/助手/时间线统一、全部自绘空态。
+- 验收：三端 `pnpm --filter <app> build` 通过；Headless Chrome 重截 37 张（`docs/acceptance/screenshots/redesign/`，脚本 `scripts/e2e/ui_shots_redesign.mjs`），仅登录页 favicon 404；同时修复实测发现的 analytics 数值 bug（`avg_match_score` numeric→Double 转换异常被吞导致投递统计为 0）与本地 PG 连接上限治理（`max_connections=300` + 各服务 Hikari 池 5）。
+
 ## 4. 明确未完成 / 延期项（如实记录，M0–M6 后更新）
 
 | 项 | 状态 | 原因/说明 |

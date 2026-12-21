@@ -9,21 +9,46 @@ interface MenuItem {
   title: string;
 }
 
-const menuItems: MenuItem[] = [
-  { path: '/dashboard', title: '工作台' },
-  { path: '/onboarding', title: '企业认证' },
-  { path: '/members', title: '企业成员' },
-  { path: '/company', title: '企业主页' },
-  { path: '/jobs', title: '职位管理' },
-  { path: '/candidates', title: '候选人' },
-  { path: '/talent', title: '人才搜索' },
-  { path: '/messages', title: '消息沟通' },
-  { path: '/interviews', title: '面试管理' },
-  { path: '/offers', title: 'Offer 管理' },
-  { path: '/fairs', title: '招聘会' },
-  { path: '/analytics', title: '招聘数据' },
-  { path: '/settings', title: '账号设置' },
+interface MenuGroup {
+  label: string;
+  items: MenuItem[];
+}
+
+/** 侧栏分组（纯文字菜单，组标签用 .zpy-eyebrow） */
+const menuGroups: MenuGroup[] = [
+  {
+    label: '概览',
+    items: [
+      { path: '/dashboard', title: '工作台' },
+      { path: '/analytics', title: '招聘数据' },
+    ],
+  },
+  {
+    label: '招聘',
+    items: [
+      { path: '/jobs', title: '职位管理' },
+      { path: '/candidates', title: '候选人' },
+      { path: '/talent', title: '人才搜索' },
+      { path: '/interviews', title: '面试管理' },
+      { path: '/offers', title: 'Offer 管理' },
+      { path: '/messages', title: '消息沟通' },
+    ],
+  },
+  {
+    label: '企业',
+    items: [
+      { path: '/onboarding', title: '企业认证' },
+      { path: '/company', title: '企业主页' },
+      { path: '/members', title: '企业成员' },
+      { path: '/fairs', title: '招聘会' },
+    ],
+  },
 ];
+
+/** 侧栏底部固定：账号设置 */
+const footMenu: MenuItem[] = [{ path: '/settings', title: '账号设置' }];
+
+const menuItems: MenuItem[] = [...menuGroups.flatMap((group) => group.items), ...footMenu];
 
 const route = useRoute();
 const router = useRouter();
@@ -31,6 +56,20 @@ const router = useRouter();
 // 顶栏展示的当前用户昵称（登录 / 注册成功时由 setAuth 写入本地；无昵称回退手机号）
 const currentUser = getUser();
 const nickname = currentUser?.nickname || currentUser?.phone || '未登录';
+const avatarText = nickname.slice(0, 1);
+
+const ROLE_LABEL: Record<string, string> = {
+  HR: '企业 HR',
+  SEEKER: '求职者',
+  ADMIN: '平台管理员',
+};
+const roleLabel = computed(() => {
+  const role = currentUser?.role;
+  if (!role) {
+    return '未登录';
+  }
+  return ROLE_LABEL[role] ?? role;
+});
 
 // 退出登录（ACC-02）：清除本地 token / 用户信息并回到登录页
 function onLogout(): void {
@@ -53,28 +92,46 @@ const pageTitle = computed(() => (typeof route.meta.title === 'string' ? route.m
 
 <template>
   <el-container class="layout">
-    <el-aside width="220px" class="layout-aside">
+    <el-aside width="232px" class="layout-aside">
       <div class="layout-brand">
-        智聘云图
-        <span>招聘端</span>
+        <span class="zpy-mark brand-mark" aria-hidden="true"></span>
+        <span class="brand-name zpy-display">智聘云图</span>
+        <span class="brand-role">招聘端</span>
       </div>
-      <el-menu :default-active="activeMenu" router class="layout-menu">
-        <el-menu-item v-for="item in menuItems" :key="item.path" :index="item.path">
-          {{ item.title }}
-        </el-menu-item>
-      </el-menu>
+      <nav class="layout-nav" aria-label="主导航">
+        <section v-for="group in menuGroups" :key="group.label" class="menu-group">
+          <div class="menu-group-label zpy-eyebrow">{{ group.label }}</div>
+          <el-menu :default-active="activeMenu" router class="layout-menu">
+            <el-menu-item v-for="item in group.items" :key="item.path" :index="item.path">
+              {{ item.title }}
+            </el-menu-item>
+          </el-menu>
+        </section>
+        <div class="layout-nav-foot">
+          <el-menu :default-active="activeMenu" router class="layout-menu">
+            <el-menu-item v-for="item in footMenu" :key="item.path" :index="item.path">
+              {{ item.title }}
+            </el-menu-item>
+          </el-menu>
+        </div>
+      </nav>
     </el-aside>
     <el-container class="layout-body">
-      <el-header class="layout-header" height="56px">
-        <span class="layout-title">{{ pageTitle }}</span>
+      <el-header class="layout-header" height="64px">
+        <span class="layout-title zpy-display">{{ pageTitle }}</span>
         <div class="layout-user">
-          <el-tag type="info" effect="plain" size="small">M1</el-tag>
-          <span class="layout-nickname" :title="nickname">{{ nickname }}</span>
-          <el-button link type="primary" size="small" @click="onLogout">退出登录</el-button>
+          <span class="user-avatar" aria-hidden="true">{{ avatarText }}</span>
+          <div class="user-meta">
+            <span class="layout-nickname" :title="nickname">{{ nickname }}</span>
+            <span class="user-role">{{ roleLabel }}</span>
+          </div>
+          <el-button link class="logout-btn" @click="onLogout">退出登录</el-button>
         </div>
       </el-header>
       <el-main class="layout-main">
-        <router-view />
+        <div class="page-stage">
+          <router-view />
+        </div>
       </el-main>
     </el-container>
   </el-container>
@@ -83,38 +140,122 @@ const pageTitle = computed(() => (typeof route.meta.title === 'string' ? route.m
 <style scoped>
 .layout {
   height: 100%;
+  background-color: var(--zpy-paper);
 }
 
 .layout-aside {
   display: flex;
   flex-direction: column;
-  background-color: #ffffff;
-  border-right: 1px solid #e4e7ed;
+  width: 232px;
+  background-color: var(--zpy-surface);
+  border-right: 1px solid var(--zpy-line);
 }
 
 .layout-brand {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 6px;
-  height: 56px;
+  gap: 10px;
+  height: 64px;
   padding: 0 20px;
-  font-size: 18px;
-  font-weight: 600;
-  color: #1f2d3d;
   white-space: nowrap;
-  border-bottom: 1px solid #e4e7ed;
+  border-bottom: 1px solid var(--zpy-line);
 }
 
-.layout-brand span {
-  font-size: 12px;
-  font-weight: 400;
-  color: #909399;
+.brand-mark {
+  font-size: 24px;
+  color: var(--zpy-accent);
+}
+
+.brand-name {
+  font-size: 18px;
+  line-height: 1;
+  color: var(--zpy-ink);
+}
+
+.brand-role {
+  padding: 2px 6px;
+  margin-left: 2px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--zpy-ink-3);
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius-sm);
+}
+
+.layout-nav {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 12px 12px 16px;
+  overflow-y: auto;
+}
+
+.menu-group {
+  margin-bottom: 4px;
+}
+
+.menu-group-label {
+  padding: 12px 12px 6px;
 }
 
 .layout-menu {
-  flex: 1;
-  overflow-y: auto;
+  padding: 0;
+  background-color: transparent;
   border-right: none;
+  --el-menu-bg-color: transparent;
+  --el-menu-text-color: var(--zpy-ink-2);
+  --el-menu-active-color: var(--zpy-accent);
+  --el-menu-hover-bg-color: var(--zpy-surface-2);
+  --el-menu-item-height: 38px;
+  --el-menu-item-font-size: 14px;
+  --el-menu-base-level-padding: 12px;
+  --el-menu-level-padding: 12px;
+}
+
+.layout-menu :deep(.el-menu-item) {
+  position: relative;
+  height: 38px;
+  margin-bottom: 2px;
+  line-height: 38px;
+  border-radius: 8px;
+  transition:
+    color var(--zpy-dur-fast) var(--zpy-ease),
+    background-color var(--zpy-dur-fast) var(--zpy-ease);
+}
+
+.layout-menu :deep(.el-menu-item:hover) {
+  color: var(--zpy-ink);
+  background-color: var(--zpy-surface-2);
+}
+
+.layout-menu :deep(.el-menu-item.is-active) {
+  font-weight: 500;
+  color: var(--zpy-accent);
+  background-color: var(--zpy-accent-soft);
+}
+
+.layout-menu :deep(.el-menu-item.is-active:hover) {
+  background-color: var(--zpy-accent-soft);
+}
+
+.layout-menu :deep(.el-menu-item.is-active::before) {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 0;
+  width: 2px;
+  content: '';
+  background-color: var(--zpy-accent);
+  border-radius: 1px;
+}
+
+.layout-nav-foot {
+  padding-top: 12px;
+  margin-top: auto;
+  border-top: 1px solid var(--zpy-line);
 }
 
 .layout-body {
@@ -125,34 +266,94 @@ const pageTitle = computed(() => (typeof route.meta.title === 'string' ? route.m
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background-color: #ffffff;
-  border-bottom: 1px solid #e4e7ed;
+  gap: 16px;
+  height: 64px;
+  padding: 0 32px;
+  background-color: var(--zpy-surface);
+  border-bottom: 1px solid var(--zpy-line);
 }
 
 .layout-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #1f2d3d;
+  overflow: hidden;
+  font-size: 20px;
+  line-height: 1.2;
+  color: var(--zpy-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .layout-user {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 12px;
   min-width: 0;
 }
 
+.user-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--zpy-accent);
+  background-color: var(--zpy-accent-soft);
+  border-radius: 50%;
+}
+
+.user-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  line-height: 1.3;
+}
+
 .layout-nickname {
-  max-width: 160px;
+  max-width: 140px;
   overflow: hidden;
-  font-size: 14px;
-  color: #606266;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--zpy-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.user-role {
+  font-size: 11px;
+  color: var(--zpy-ink-3);
+  letter-spacing: 0.02em;
+}
+
+.layout-user .logout-btn {
+  font-weight: 400;
+  color: var(--zpy-ink-3);
+}
+
+.layout-user .logout-btn:hover {
+  color: var(--zpy-accent);
+}
+
 .layout-main {
-  padding: 20px;
+  padding: 24px 32px 32px;
   overflow-y: auto;
+  background-color: var(--zpy-paper);
+}
+
+.page-stage {
+  max-width: 1440px;
+  margin: 0 auto;
+}
+
+@media (max-width: 1100px) {
+  .layout-header {
+    padding: 0 20px;
+  }
+
+  .layout-main {
+    padding: 20px 20px 24px;
+  }
 }
 </style>

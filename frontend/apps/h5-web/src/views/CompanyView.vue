@@ -5,6 +5,7 @@ import { showToast } from 'vant';
 import { ApiError } from '@zpy/shared';
 import { getCompanyPublic } from '../api';
 import type { CompanyPublic } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { getErrorMessage, toText } from '../utils/format';
 import { goBackOr } from '../utils/navigation';
 
@@ -76,45 +77,61 @@ onMounted(() => {
       <van-loading size="24px" vertical>企业信息加载中…</van-loading>
     </div>
 
-    <van-empty v-else-if="notFound" image="error" description="企业信息不存在或暂未通过认证">
-      <van-button round type="primary" size="small" @click="goJobs">看看其他职位</van-button>
-    </van-empty>
+    <ZpyEmpty
+      v-else-if="notFound"
+      description="企业信息不存在或暂未通过认证"
+      tip="看看其他在招职位"
+      action-text="看看其他职位"
+      @action="goJobs"
+    />
 
     <div v-else-if="errorMessage" class="state-block">
       <p class="error-text">{{ errorMessage }}</p>
-      <van-button size="small" round type="primary" plain @click="loadCompany">重试</van-button>
+      <van-button class="quiet-btn" size="small" plain type="primary" @click="loadCompany">
+        重试
+      </van-button>
     </div>
 
     <template v-else-if="company">
       <section class="card company-hero">
         <van-image
           v-if="toText(company.logoUrl)"
-          round
+          class="company-logo"
           width="56"
           height="56"
           :src="company.logoUrl || ''"
           fit="cover"
           alt="企业 Logo"
         />
-        <div v-else class="company-logo-fallback" aria-hidden="true">{{ logoText }}</div>
+        <div v-else class="company-logo-fallback zpy-display" aria-hidden="true">{{ logoText }}</div>
         <div class="company-hero-info">
           <h1 class="company-hero-name">{{ companyName }}</h1>
           <div v-if="companyTags.length > 0" class="company-tags">
-            <van-tag v-for="tag in companyTags" :key="tag" type="primary" plain round>
-              {{ tag }}
-            </van-tag>
+            <span v-for="tag in companyTags" :key="tag" class="outline-tag">{{ tag }}</span>
           </div>
         </div>
       </section>
 
       <section class="card company-section">
         <h2 class="section-title">企业信息</h2>
-        <van-cell-group :border="false">
-          <van-cell title="所属行业" :value="toText(company.industry) || '-'" />
-          <van-cell title="企业规模" :value="toText(company.scale) || '-'" />
-          <van-cell title="所在城市" :value="toText(company.city) || '-'" />
-          <van-cell title="企业地址" :value="toText(company.address) || '-'" />
-        </van-cell-group>
+        <dl class="company-info">
+          <div class="company-info-row">
+            <dt>所属行业</dt>
+            <dd>{{ toText(company.industry) || '-' }}</dd>
+          </div>
+          <div class="company-info-row">
+            <dt>企业规模</dt>
+            <dd>{{ toText(company.scale) || '-' }}</dd>
+          </div>
+          <div class="company-info-row">
+            <dt>所在城市</dt>
+            <dd>{{ toText(company.city) || '-' }}</dd>
+          </div>
+          <div class="company-info-row">
+            <dt>企业地址</dt>
+            <dd>{{ toText(company.address) || '-' }}</dd>
+          </div>
+        </dl>
       </section>
 
       <section class="card company-section">
@@ -130,8 +147,14 @@ onMounted(() => {
 .company-hero {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-top: 10px;
+  gap: 16px;
+}
+
+.company-logo {
+  flex-shrink: 0;
+  overflow: hidden;
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
 }
 
 .company-logo-fallback {
@@ -142,10 +165,10 @@ onMounted(() => {
   width: 56px;
   height: 56px;
   font-size: 22px;
-  font-weight: 600;
-  color: #ffffff;
-  background: linear-gradient(135deg, #1989fa 0%, #5aa9ff 100%);
-  border-radius: 50%;
+  color: var(--zpy-ink-2);
+  background-color: var(--zpy-surface-3);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
 }
 
 .company-hero-info {
@@ -158,28 +181,52 @@ onMounted(() => {
   font-size: 18px;
   font-weight: 600;
   line-height: 1.4;
-  color: #323233;
+  color: var(--zpy-ink);
   word-break: break-word;
 }
 
 .company-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   margin-top: 8px;
 }
 
-.company-section :deep(.van-cell) {
-  padding-right: 0;
-  padding-left: 0;
+.company-info {
+  margin: 0;
+}
+
+.company-info-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
   font-size: 13px;
+  line-height: 1.6;
+}
+
+.company-info-row + .company-info-row {
+  border-top: 1px solid var(--zpy-line);
+}
+
+.company-info-row dt {
+  flex-shrink: 0;
+  color: var(--zpy-ink-3);
+}
+
+.company-info-row dd {
+  margin: 0;
+  color: var(--zpy-ink);
+  text-align: right;
+  word-break: break-word;
 }
 
 .company-desc {
   margin: 0;
   font-size: 14px;
   line-height: 1.8;
-  color: #3c3d3f;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
 }

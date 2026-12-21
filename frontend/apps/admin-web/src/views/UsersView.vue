@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { ApiError, fetchAdminUsers, updateAdminUserStatus } from '../api';
 import type { AdminUserItem, UserStatus } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { userRoleMeta, userStatusMeta } from '../utils/dict';
 import { displayText, formatDateTime } from '../utils/format';
 
@@ -169,12 +170,22 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="users-page">
-    <el-card shadow="never" class="main-card">
-      <div class="toolbar">
+  <div class="admin-page users-page">
+    <header class="page-head">
+      <div class="page-head-main">
+        <h1 class="page-head-title zpy-display">平台用户</h1>
+        <p class="page-head-desc">查询平台注册用户，可按角色、状态与关键词筛选，支持禁用或启用账号</p>
+      </div>
+      <div class="page-head-actions">
+        <el-button :loading="loading" @click="onRefresh">刷新</el-button>
+      </div>
+    </header>
+
+    <section class="zpy-card admin-panel">
+      <div class="filter-bar">
         <el-select
           v-model="roleFilter"
-          class="toolbar-select"
+          class="filter-select"
           placeholder="全部角色"
           @change="onFilterChange"
         >
@@ -187,7 +198,7 @@ onMounted(() => {
         </el-select>
         <el-select
           v-model="statusFilter"
-          class="toolbar-select"
+          class="filter-select"
           placeholder="全部状态"
           @change="onFilterChange"
         >
@@ -200,7 +211,7 @@ onMounted(() => {
         </el-select>
         <el-input
           v-model="keyword"
-          class="toolbar-input"
+          class="filter-input"
           placeholder="搜索手机号 / 昵称"
           clearable
           @keyup.enter="onSearch"
@@ -208,26 +219,17 @@ onMounted(() => {
         />
         <el-button type="primary" @click="onSearch">搜索</el-button>
         <el-button @click="onReset">重置</el-button>
-        <div class="toolbar-spacer" />
-        <el-button :loading="loading" @click="onRefresh">刷新</el-button>
       </div>
 
-      <el-table
-        v-loading="loading"
-        :data="items"
-        row-key="id"
-        border
-        stripe
-        class="data-table"
-      >
+      <el-table v-loading="loading" :data="items" row-key="id" class="data-table">
         <el-table-column prop="phone" label="手机号" min-width="130">
           <template #default="{ row }">
-            {{ displayText(row.phone) }}
+            <span class="cell-time zpy-num">{{ displayText(row.phone) }}</span>
           </template>
         </el-table-column>
         <el-table-column prop="nickname" label="昵称" min-width="140" show-overflow-tooltip>
           <template #default="{ row }">
-            {{ displayText(row.nickname) }}
+            <span class="cell-primary">{{ displayText(row.nickname) }}</span>
           </template>
         </el-table-column>
         <el-table-column label="角色" width="100" align="center">
@@ -244,12 +246,12 @@ onMounted(() => {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="createdAt" label="注册时间" min-width="160">
+        <el-table-column prop="createdAt" label="注册时间" min-width="148">
           <template #default="{ row }">
-            {{ formatDateTime(row.createdAt) }}
+            <span class="cell-time zpy-num">{{ formatDateTime(row.createdAt) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="110" align="center" fixed="right">
+        <el-table-column label="操作" width="100" align="center" fixed="right">
           <template #default="{ row }">
             <template v-if="canOperate(row)">
               <el-button
@@ -266,7 +268,7 @@ onMounted(() => {
           </template>
         </el-table-column>
         <template #empty>
-          <el-empty :description="emptyText" :image-size="72" />
+          <ZpyEmpty :description="emptyText" compact />
         </template>
       </el-table>
 
@@ -276,58 +278,23 @@ onMounted(() => {
           :page-size="PAGE_SIZE"
           :total="total"
           layout="total, prev, pager, next, jumper"
-          background
           @current-change="onPageChange"
         />
       </div>
-    </el-card>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.users-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+.filter-select {
+  width: 132px;
 }
 
-.main-card {
-  border-radius: 6px;
-}
-
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 16px;
-}
-
-.toolbar-select {
-  width: 130px;
-}
-
-.toolbar-input {
+.filter-input {
   width: 220px;
-}
-
-.toolbar-spacer {
-  flex: 1;
-  min-width: 8px;
 }
 
 .data-table {
   width: 100%;
-}
-
-.pagination-wrap {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
-}
-
-.muted-text {
-  font-size: 12px;
-  color: #909399;
 }
 </style>

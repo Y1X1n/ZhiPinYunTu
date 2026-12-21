@@ -116,7 +116,7 @@ function experiencePeriod(exp: TalentLatestExperience): string {
 </script>
 
 <template>
-  <el-card shadow="hover" class="talent-card">
+  <el-card shadow="never" class="talent-card">
     <div class="talent-head">
       <div class="talent-head-left">
         <span class="talent-name">{{ item.name || '匿名候选人' }}</span>
@@ -126,14 +126,14 @@ function experiencePeriod(exp: TalentLatestExperience): string {
         <el-tag
           v-if="showMatchCount"
           type="success"
-          effect="dark"
+          effect="light"
           size="small"
           class="match-count-tag"
         >
           {{ matchCountText }}
         </el-tag>
       </div>
-      <span class="talent-updated">更新于 {{ formatDateTime(item.updatedAt) }}</span>
+      <span class="talent-updated zpy-num">更新于 {{ formatDateTime(item.updatedAt) }}</span>
     </div>
 
     <div class="talent-fields">
@@ -147,7 +147,7 @@ function experiencePeriod(exp: TalentLatestExperience): string {
       </div>
       <div class="talent-field">
         <span class="field-label">期望薪资</span>
-        <span class="field-value">{{ formatExpectedSalary(item) }}</span>
+        <span class="field-value zpy-num">{{ formatExpectedSalary(item) }}</span>
       </div>
     </div>
 
@@ -200,6 +200,14 @@ function experiencePeriod(exp: TalentLatestExperience): string {
 </template>
 
 <style scoped>
+.talent-card {
+  transition: border-color var(--zpy-dur-fast) var(--zpy-ease);
+}
+
+.talent-card:hover {
+  border-color: var(--zpy-line-strong);
+}
+
 .talent-card :deep(.el-card__body) {
   padding: 16px 20px;
 }
@@ -223,20 +231,20 @@ function experiencePeriod(exp: TalentLatestExperience): string {
 .talent-name {
   font-size: 16px;
   font-weight: 600;
-  color: #1f2d3d;
+  color: var(--zpy-ink);
 }
 
 .talent-updated {
   flex-shrink: 0;
   font-size: 12px;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .talent-fields {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 32px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
 .talent-field {
@@ -248,13 +256,13 @@ function experiencePeriod(exp: TalentLatestExperience): string {
 
 .field-label {
   flex-shrink: 0;
-  font-size: 13px;
-  color: #909399;
+  font-size: 12px;
+  color: var(--zpy-ink-3);
 }
 
 .field-value {
-  font-size: 14px;
-  color: #303133;
+  font-size: 13px;
+  color: var(--zpy-ink);
 }
 
 .talent-row {
@@ -262,7 +270,7 @@ function experiencePeriod(exp: TalentLatestExperience): string {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
 .talent-row:last-child {
@@ -270,14 +278,14 @@ function experiencePeriod(exp: TalentLatestExperience): string {
 }
 
 .match-row {
-  padding: 8px 10px;
-  background-color: #f0f9eb;
-  border: 1px solid #e1f3d8;
-  border-radius: 4px;
+  padding: 8px 12px;
+  background-color: var(--zpy-success-soft);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
 }
 
 .match-row .field-label {
-  color: #529b2e;
+  color: var(--zpy-success);
 }
 
 .skill-tags {
@@ -292,17 +300,17 @@ function experiencePeriod(exp: TalentLatestExperience): string {
 }
 
 .exp-main {
-  font-size: 14px;
-  color: #303133;
+  font-size: 13px;
+  color: var(--zpy-ink);
 }
 
 .exp-period {
   font-size: 12px;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .field-empty {
   font-size: 13px;
-  color: #c0c4cc;
+  color: var(--zpy-ink-3);
 }
 </style>

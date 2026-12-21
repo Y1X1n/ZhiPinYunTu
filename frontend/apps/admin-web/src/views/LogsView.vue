@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { ApiError, getAuditLogs, getHubTasks } from '../api';
 import type { AuditLogItem, HubTaskItem } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import {
   LOG_TYPE,
   TASK_STATUS,
@@ -200,21 +201,45 @@ function onTabChange(name: string | number): void {
   }
 }
 
+/** 页面头刷新：刷新当前 Tab 的数据 */
+function onRefreshActive(): void {
+  if (activeTab.value === 'tasks') {
+    onTaskRefresh();
+  } else {
+    onAuditRefresh();
+  }
+}
+
 onMounted(() => {
   void loadAuditLogs();
 });
 </script>
 
 <template>
-  <div class="logs-page">
-    <el-card shadow="never" class="main-card">
-      <el-tabs v-model="activeTab" class="logs-tabs" @tab-change="onTabChange">
+  <div class="admin-page logs-page">
+    <header class="page-head">
+      <div class="page-head-main">
+        <h1 class="page-head-title zpy-display">操作日志与中枢任务</h1>
+        <p class="page-head-desc">查看管理操作留痕与 AI 中枢任务执行状态</p>
+      </div>
+      <div class="page-head-actions">
+        <el-button
+          :loading="activeTab === 'tasks' ? taskLoading : auditLoading"
+          @click="onRefreshActive"
+        >
+          刷新
+        </el-button>
+      </div>
+    </header>
+
+    <section class="zpy-card admin-panel">
+      <el-tabs v-model="activeTab" class="panel-tabs" @tab-change="onTabChange">
         <!-- Tab 1：操作日志 -->
         <el-tab-pane label="操作日志" name="audit">
-          <div class="toolbar">
+          <div class="filter-bar">
             <el-select
               v-model="auditType"
-              class="toolbar-select"
+              class="filter-select"
               placeholder="全部类型"
               @change="onAuditTypeChange"
             >
@@ -225,52 +250,43 @@ onMounted(() => {
                 :value="opt.value"
               />
             </el-select>
-            <div class="toolbar-spacer" />
-            <el-button :loading="auditLoading" @click="onAuditRefresh">刷新</el-button>
           </div>
 
-          <el-table
-            v-loading="auditLoading"
-            :data="auditItems"
-            row-key="id"
-            border
-            stripe
-            class="data-table"
-          >
-            <el-table-column prop="createdAt" label="时间" width="150">
+          <el-table v-loading="auditLoading" :data="auditItems" row-key="id" class="data-table">
+            <el-table-column prop="createdAt" label="时间" width="148">
               <template #default="{ row }">
-                {{ formatDateTime(row.createdAt) }}
+                <span class="cell-time zpy-num">{{ formatDateTime(row.createdAt) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="类型" width="100" align="center">
+            <el-table-column label="类型" width="96" align="center">
               <template #default="{ row }">
                 <el-tag :type="logTypeMeta(row.logType).type" effect="light">
                   {{ logTypeMeta(row.logType).label }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="actorId" label="操作人" width="90" align="center">
+            <el-table-column prop="actorId" label="操作人" width="84" align="center">
               <template #default="{ row }">
-                {{ displayText(row.actorId) }}
+                <span class="zpy-num">{{ displayText(row.actorId) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="对象" min-width="120">
+            <el-table-column label="对象" min-width="110">
               <template #default="{ row }">
                 {{ targetObjectText(row) }}
               </template>
             </el-table-column>
-            <el-table-column prop="summary" label="摘要" min-width="180" show-overflow-tooltip>
+            <el-table-column prop="summary" label="摘要" min-width="170" show-overflow-tooltip>
               <template #default="{ row }">
                 {{ displayText(row.summary) }}
               </template>
             </el-table-column>
-            <el-table-column prop="detail" label="详情" min-width="240" show-overflow-tooltip>
+            <el-table-column prop="detail" label="详情" min-width="220" show-overflow-tooltip>
               <template #default="{ row }">
                 {{ displayText(row.detail) }}
               </template>
             </el-table-column>
             <template #empty>
-              <el-empty :description="auditEmptyText" :image-size="72" />
+              <ZpyEmpty :description="auditEmptyText" compact />
             </template>
           </el-table>
 
@@ -280,7 +296,6 @@ onMounted(() => {
               :page-size="PAGE_SIZE"
               :total="auditTotal"
               layout="total, prev, pager, next, jumper"
-              background
               @current-change="onAuditPageChange"
             />
           </div>
@@ -288,8 +303,8 @@ onMounted(() => {
 
         <!-- Tab 2：中枢任务 -->
         <el-tab-pane label="中枢任务" name="tasks">
-          <div class="toolbar">
-            <el-select v-model="taskStatus" class="toolbar-select" placeholder="全部状态">
+          <div class="filter-bar">
+            <el-select v-model="taskStatus" class="filter-select" placeholder="全部状态">
               <el-option
                 v-for="opt in TASK_STATUS_OPTIONS"
                 :key="`task-status-${opt.value || 'all'}`"
@@ -297,7 +312,7 @@ onMounted(() => {
                 :value="opt.value"
               />
             </el-select>
-            <el-select v-model="taskType" class="toolbar-select" placeholder="全部类型">
+            <el-select v-model="taskType" class="filter-select" placeholder="全部类型">
               <el-option
                 v-for="opt in TASK_TYPE_OPTIONS"
                 :key="`task-type-${opt.value || 'all'}`"
@@ -307,7 +322,7 @@ onMounted(() => {
             </el-select>
             <el-input
               v-model="taskKeyword"
-              class="toolbar-input"
+              class="filter-input"
               placeholder="业务 ID 关键词"
               clearable
               @keyup.enter="onTaskSearch"
@@ -315,69 +330,60 @@ onMounted(() => {
             />
             <el-button type="primary" @click="onTaskSearch">查询</el-button>
             <el-button @click="onTaskReset">重置</el-button>
-            <div class="toolbar-spacer" />
-            <el-button :loading="taskLoading" @click="onTaskRefresh">刷新</el-button>
           </div>
 
-          <el-table
-            v-loading="taskLoading"
-            :data="taskItems"
-            row-key="id"
-            border
-            stripe
-            class="data-table"
-          >
-            <el-table-column prop="id" label="ID" width="80" align="center">
+          <el-table v-loading="taskLoading" :data="taskItems" row-key="id" class="data-table">
+            <el-table-column prop="id" label="ID" width="64" align="center">
               <template #default="{ row }">
-                {{ displayText(row.id) }}
+                <span class="zpy-num">{{ displayText(row.id) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="类型" width="110" align="center">
+            <el-table-column label="类型" width="100" align="center">
               <template #default="{ row }">
                 <el-tag :type="taskTypeMeta(row.taskType).type" effect="light">
                   {{ taskTypeMeta(row.taskType).label }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="bizId" label="业务 ID" min-width="130" show-overflow-tooltip>
+            <el-table-column prop="bizId" label="业务 ID" min-width="118" show-overflow-tooltip>
               <template #default="{ row }">
-                {{ displayText(row.bizId) }}
+                <span class="cell-code">{{ displayText(row.bizId) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="状态" width="96" align="center">
+            <el-table-column label="状态" width="88" align="center">
               <template #default="{ row }">
                 <el-tag :type="taskStatusMeta(row.status).type" effect="light">
                   {{ taskStatusMeta(row.status).label }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="retryCount" label="重试次数" width="90" align="center">
+            <el-table-column prop="retryCount" label="重试次数" width="84" align="center">
               <template #default="{ row }">
-                {{ displayText(row.retryCount) }}
+                <span class="zpy-num">{{ displayText(row.retryCount) }}</span>
               </template>
             </el-table-column>
-            <el-table-column prop="errorMsg" label="错误信息" min-width="200" show-overflow-tooltip>
+            <el-table-column prop="errorMsg" label="错误信息" min-width="170" show-overflow-tooltip>
               <template #default="{ row }">
                 {{ displayText(row.errorMsg) }}
               </template>
             </el-table-column>
-            <el-table-column prop="traceId" label="traceId" min-width="180" show-overflow-tooltip>
+            <el-table-column prop="traceId" label="traceId" min-width="150" show-overflow-tooltip>
               <template #default="{ row }">
-                <span class="mono-text">{{ displayText(row.traceId) }}</span>
+                <span class="cell-code">{{ displayText(row.traceId) }}</span>
               </template>
             </el-table-column>
-            <el-table-column prop="createdAt" label="创建时间" width="150">
+            <el-table-column prop="createdAt" label="创建时间" width="148">
               <template #default="{ row }">
-                {{ formatDateTime(row.createdAt) }}
+                <span class="cell-time zpy-num">{{ formatDateTime(row.createdAt) }}</span>
               </template>
             </el-table-column>
-            <el-table-column prop="updatedAt" label="更新时间" width="150">
+            <el-table-column prop="updatedAt" label="更新时间" width="148">
               <template #default="{ row }">
-                {{ formatDateTime(row.updatedAt) }}
+                <span class="cell-time zpy-num">{{ formatDateTime(row.updatedAt) }}</span>
               </template>
             </el-table-column>
             <template #empty>
-              <el-empty :description="taskEmptyText" :image-size="72" />
+              <ZpyEmpty :description="taskEmptyText" compact />
             </template>
           </el-table>
 
@@ -387,64 +393,25 @@ onMounted(() => {
               :page-size="PAGE_SIZE"
               :total="taskTotal"
               layout="total, prev, pager, next, jumper"
-              background
               @current-change="onTaskPageChange"
             />
           </div>
         </el-tab-pane>
       </el-tabs>
-    </el-card>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.logs-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+.filter-select {
+  width: 132px;
 }
 
-.main-card {
-  border-radius: 6px;
-}
-
-.logs-tabs {
-  margin-bottom: 4px;
-}
-
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 16px;
-}
-
-.toolbar-select {
-  width: 130px;
-}
-
-.toolbar-input {
+.filter-input {
   width: 220px;
-}
-
-.toolbar-spacer {
-  flex: 1;
-  min-width: 8px;
 }
 
 .data-table {
   width: 100%;
-}
-
-.pagination-wrap {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
-}
-
-.mono-text {
-  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
-  font-size: 12px;
 }
 </style>

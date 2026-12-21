@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { fetchInterviewInvites } from '../api';
 import type { InterviewInviteListItem, InviteStatus } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import {
   INVITE_STATUS_FILTER_OPTIONS,
   inviteStatusLabel,
@@ -81,7 +82,17 @@ onMounted(() => {
 
 <template>
   <div class="interview-list-page">
-    <el-card shadow="never" class="table-card">
+    <div class="page-head">
+      <div class="page-head-main">
+        <h2 class="page-head-title zpy-display">面试管理</h2>
+        <p class="page-head-desc">查看面试邀约状态、作答进度与评估报告</p>
+      </div>
+      <div class="page-head-actions">
+        <el-button :loading="loading" @click="loadInvites">刷新</el-button>
+      </div>
+    </div>
+
+    <div class="zpy-card table-card">
       <div class="toolbar">
         <div class="toolbar-left">
           <el-radio-group :model-value="statusFilter" @change="onStatusChange">
@@ -94,12 +105,12 @@ onMounted(() => {
             </el-radio-button>
           </el-radio-group>
         </div>
-        <el-button :loading="loading" @click="loadInvites">刷新</el-button>
+        <span class="toolbar-meta">共 {{ total }} 条邀约</span>
       </div>
 
       <el-table v-loading="loading" :data="items" row-key="id" class="invite-table">
         <template #empty>
-          <el-empty description="暂无面试邀约" :image-size="80" />
+          <ZpyEmpty compact description="暂无面试邀约" :size="40" />
         </template>
 
         <el-table-column label="候选人" min-width="120">
@@ -119,11 +130,15 @@ onMounted(() => {
         </el-table-column>
 
         <el-table-column label="确认截止" width="160">
-          <template #default="{ row }">{{ formatDateTime(row.confirmDeadline) }}</template>
+          <template #default="{ row }">
+            <span class="time-num zpy-num">{{ formatDateTime(row.confirmDeadline) }}</span>
+          </template>
         </el-table-column>
 
         <el-table-column label="作答截止" width="160">
-          <template #default="{ row }">{{ formatDateTime(row.answerDeadline) }}</template>
+          <template #default="{ row }">
+            <span class="time-num zpy-num">{{ formatDateTime(row.answerDeadline) }}</span>
+          </template>
         </el-table-column>
 
         <el-table-column label="进度 / 报告" width="190">
@@ -144,7 +159,9 @@ onMounted(() => {
         </el-table-column>
 
         <el-table-column label="发起时间" width="160">
-          <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
+          <template #default="{ row }">
+            <span class="time-num zpy-num">{{ formatDateTime(row.createdAt) }}</span>
+          </template>
         </el-table-column>
 
         <el-table-column label="操作" width="130" fixed="right">
@@ -167,30 +184,23 @@ onMounted(() => {
           @current-change="onPageChange"
         />
       </div>
-    </el-card>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.toolbar-left {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
+.table-card {
+  padding: 20px 24px;
 }
 
 .seeker-name {
   font-weight: 500;
-  color: #1f2d3d;
+  color: var(--zpy-ink);
+}
+
+.time-num {
+  font-size: 12px;
+  color: var(--zpy-ink-2);
 }
 
 .progress-tags {
@@ -201,12 +211,6 @@ onMounted(() => {
 
 .pending-hint {
   font-size: 12px;
-  color: #909399;
-}
-
-.pagination-bar {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
+  color: var(--zpy-ink-3);
 }
 </style>

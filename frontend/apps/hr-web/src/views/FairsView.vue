@@ -12,6 +12,7 @@ import {
   removeFairJob,
 } from '../api';
 import type { FairJobLink, FairSummary, FairType, JobCard, MyFairDetail, MyFairItem } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import {
   fairStatusLabel,
   fairStatusTag,
@@ -322,6 +323,13 @@ onMounted(() => {
 
 <template>
   <div class="fairs-page">
+    <div class="page-head">
+      <div class="page-head-main">
+        <h2 class="page-head-title zpy-display">招聘会</h2>
+        <p class="page-head-desc">浏览平台招聘会，报名参展并管理本企业关联职位</p>
+      </div>
+    </div>
+
     <el-card shadow="never" class="fairs-card">
       <el-tabs v-model="activeTab" @tab-change="onTabChange">
         <!-- Tab 1：已发布招聘会 -->
@@ -341,19 +349,17 @@ onMounted(() => {
             <el-button :loading="fairsLoading" @click="loadFairs">刷新</el-button>
           </div>
 
-          <el-empty
-            v-if="fairsError && fairs.length === 0"
-            :description="fairsError"
-            :image-size="80"
-          >
-            <el-button type="primary" :loading="fairsLoading" @click="loadFairs">重试</el-button>
-          </el-empty>
+          <div v-if="fairsError && fairs.length === 0" class="state-block">
+            <ZpyEmpty title="招聘会列表加载失败" :description="fairsError || ''">
+              <el-button type="primary" :loading="fairsLoading" @click="loadFairs">重试</el-button>
+            </ZpyEmpty>
+          </div>
 
           <div v-else v-loading="fairsLoading" class="fair-list-wrap">
-            <el-empty
+            <ZpyEmpty
               v-if="!fairsLoading && fairs.length === 0"
               description="暂无已发布的招聘会"
-              :image-size="80"
+              :size="40"
             />
             <el-row v-else :gutter="16">
               <el-col
@@ -364,7 +370,7 @@ onMounted(() => {
                 :lg="8"
                 class="fair-col"
               >
-                <el-card shadow="hover" class="fair-item" @click="openDetail(fair.id)">
+                <el-card shadow="never" class="fair-item" @click="openDetail(fair.id)">
                   <div class="fair-item-head">
                     <span class="fair-item-title" :title="fair.title">{{ fair.title }}</span>
                     <el-tag :type="fairTypeTag(fair.type)" effect="light" size="small">
@@ -408,13 +414,11 @@ onMounted(() => {
             <el-button :loading="myFairsLoading" @click="loadMyFairs">刷新</el-button>
           </div>
 
-          <el-empty
-            v-if="myFairsError && myFairs.length === 0"
-            :description="myFairsError"
-            :image-size="80"
-          >
-            <el-button type="primary" :loading="myFairsLoading" @click="loadMyFairs">重试</el-button>
-          </el-empty>
+          <div v-if="myFairsError && myFairs.length === 0" class="state-block">
+            <ZpyEmpty title="报名记录加载失败" :description="myFairsError || ''">
+              <el-button type="primary" :loading="myFairsLoading" @click="loadMyFairs">重试</el-button>
+            </ZpyEmpty>
+          </div>
 
           <template v-else>
             <el-table
@@ -424,7 +428,7 @@ onMounted(() => {
               class="my-fair-table"
             >
               <template #empty>
-                <el-empty description="暂无招聘会报名记录" :image-size="80" />
+                <ZpyEmpty compact description="暂无招聘会报名记录" :size="36" />
               </template>
 
               <el-table-column label="招聘会标题" min-width="200" show-overflow-tooltip>
@@ -496,9 +500,13 @@ onMounted(() => {
     >
       <div class="drawer-body">
         <el-skeleton v-if="detailLoading && !detail" :rows="8" animated />
-        <el-empty v-else-if="detailError && !detail" :description="detailError" :image-size="80">
+        <ZpyEmpty
+          v-else-if="detailError && !detail"
+          title="招聘会详情加载失败"
+          :description="detailError || ''"
+        >
           <el-button type="primary" :loading="detailLoading" @click="retryDetail">重试</el-button>
-        </el-empty>
+        </ZpyEmpty>
 
         <template v-else-if="detail && detailFair">
           <section class="detail-section">
@@ -583,10 +591,11 @@ onMounted(() => {
                 <el-button type="primary" size="small" @click="openAddDialog">添加职位</el-button>
               </div>
 
-              <el-empty
+              <ZpyEmpty
                 v-if="participationJobs.length === 0"
+                compact
                 description="尚未关联职位，点击「添加职位」将本企业招聘中的职位关联到本场招聘会"
-                :image-size="64"
+                :size="36"
               />
 
               <div v-else class="linked-list">
@@ -624,11 +633,11 @@ onMounted(() => {
     >
       <p class="dialog-tip">仅展示本企业「招聘中」且尚未关联到本场招聘会的职位。</p>
 
-      <el-empty v-if="availableError" :description="availableError" :image-size="72">
+      <ZpyEmpty v-if="availableError" title="职位加载失败" :description="availableError || ''" compact>
         <el-button type="primary" :loading="availableLoading" @click="loadAvailableJobs">
           重试
         </el-button>
-      </el-empty>
+      </ZpyEmpty>
 
       <el-table
         v-else
@@ -638,7 +647,7 @@ onMounted(() => {
         max-height="360"
       >
         <template #empty>
-          <el-empty description="暂无可关联的招聘中职位" :image-size="72" />
+          <ZpyEmpty compact description="暂无可关联的招聘中职位" :size="36" />
         </template>
 
         <el-table-column prop="title" label="职位名称" min-width="180" show-overflow-tooltip />
@@ -678,25 +687,13 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.toolbar-left {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
+.state-block {
+  padding: 16px 0;
 }
 
 .toolbar-tip {
   font-size: 13px;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .fair-list-wrap {
@@ -710,11 +707,14 @@ onMounted(() => {
 .fair-item {
   height: 100%;
   cursor: pointer;
-  transition: border-color 0.2s;
+  transition:
+    border-color var(--zpy-dur-fast) var(--zpy-ease),
+    background-color var(--zpy-dur-fast) var(--zpy-ease);
 }
 
 .fair-item:hover {
-  border-color: #409eff;
+  background-color: var(--zpy-surface-2);
+  border-color: var(--zpy-line-strong);
 }
 
 .fair-item-head {
@@ -722,7 +722,7 @@ onMounted(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
 .fair-item-title {
@@ -730,8 +730,8 @@ onMounted(() => {
   min-width: 0;
   overflow: hidden;
   font-size: 15px;
-  font-weight: 600;
-  color: #1f2d3d;
+  font-weight: 500;
+  color: var(--zpy-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -742,31 +742,25 @@ onMounted(() => {
   margin-bottom: 6px;
   font-size: 13px;
   line-height: 1.5;
-  color: #606266;
+  color: var(--zpy-ink-2);
 }
 
 .meta-label {
   flex: none;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .fair-item-desc {
   display: -webkit-box;
   min-height: 42px;
-  margin: 10px 0 0;
+  margin: 12px 0 0;
   overflow: hidden;
   font-size: 13px;
   line-height: 1.6;
-  color: #909399;
+  color: var(--zpy-ink-3);
   word-break: break-all;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
-}
-
-.pagination-bar {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
 }
 
 /* 详情抽屉 */
@@ -775,7 +769,7 @@ onMounted(() => {
 }
 
 .detail-section {
-  margin-bottom: 20px;
+  margin-bottom: 24px;
 }
 
 .detail-title-row {
@@ -789,8 +783,8 @@ onMounted(() => {
 .detail-title {
   margin: 0;
   font-size: 17px;
-  font-weight: 600;
-  color: #1f2d3d;
+  font-weight: 500;
+  color: var(--zpy-ink);
   word-break: break-all;
 }
 
@@ -819,22 +813,22 @@ onMounted(() => {
 .section-title {
   margin: 0;
   font-size: 15px;
-  font-weight: 600;
-  color: #1f2d3d;
+  font-weight: 500;
+  color: var(--zpy-ink);
 }
 
 .participation-box {
-  padding: 14px 16px;
-  background-color: #f5f7fa;
-  border: 1px solid #e4e7ed;
-  border-radius: 6px;
+  padding: 16px;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
 }
 
 .participation-tip {
   margin: 0 0 12px;
   font-size: 13px;
   line-height: 1.7;
-  color: #606266;
+  color: var(--zpy-ink-2);
 }
 
 .participation-tip:last-child {
@@ -842,11 +836,11 @@ onMounted(() => {
 }
 
 .participation-tip-muted {
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .reject-reason {
-  color: #f56c6c;
+  color: var(--zpy-danger);
   word-break: break-all;
 }
 
@@ -854,13 +848,13 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
 .linked-title {
   font-size: 13px;
-  font-weight: 600;
-  color: #303133;
+  font-weight: 500;
+  color: var(--zpy-ink);
 }
 
 .linked-list {
@@ -875,9 +869,9 @@ onMounted(() => {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  background-color: #ffffff;
-  border: 1px solid #e4e7ed;
-  border-radius: 4px;
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
+  border-radius: 8px;
 }
 
 .linked-item-main {
@@ -890,8 +884,8 @@ onMounted(() => {
 
 .linked-item-title {
   overflow: hidden;
-  font-size: 14px;
-  color: #1f2d3d;
+  font-size: 13px;
+  color: var(--zpy-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -899,6 +893,6 @@ onMounted(() => {
 .dialog-tip {
   margin: 0 0 12px;
   font-size: 13px;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 </style>

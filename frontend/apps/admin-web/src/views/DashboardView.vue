@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus';
 import { ApiError, fetchAdminDashboard } from '../api';
 import type { AdminDashboardStats } from '../api';
 import StatCard from '../components/StatCard.vue';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { formatNumber, formatPercent } from '../utils/format';
 
 /**
@@ -80,60 +81,71 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="dashboard-page">
+  <div class="admin-page dashboard-page">
+    <header class="page-head">
+      <div class="page-head-main">
+        <h1 class="page-head-title zpy-display">平台运行概览</h1>
+        <p class="page-head-desc">用户、企业、职位、投递与中枢任务的核心指标</p>
+      </div>
+      <div class="page-head-actions">
+        <el-button :loading="loading" @click="loadStats">刷新</el-button>
+        <el-button type="primary" @click="go('/admin/analytics')">查看完整数据分析</el-button>
+      </div>
+    </header>
+
     <!-- 核心指标精简总览 -->
-    <el-card shadow="never" class="main-card">
-      <div class="section-head">
-        <h3 class="section-title">核心指标</h3>
-        <div class="section-actions">
-          <el-button :loading="loading" @click="loadStats">刷新</el-button>
-          <el-button type="primary" plain @click="go('/admin/analytics')">查看完整数据分析</el-button>
-        </div>
+    <section class="zpy-card admin-panel">
+      <div class="panel-head">
+        <h2 class="panel-title">核心指标</h2>
+        <span v-if="stats" class="panel-sub">数据来自平台实时统计</span>
       </div>
 
-      <el-skeleton v-if="loading && !stats" :rows="4" animated />
+      <el-skeleton v-if="loading && !stats" :rows="4" />
 
       <div v-else-if="error && !stats" class="degrade-block">
-        <el-empty description="数据总览暂时不可用" :image-size="72">
-          <template #default>
-            <p class="degrade-text">{{ error }}</p>
-            <el-button type="primary" :loading="loading" @click="loadStats">重试</el-button>
-          </template>
-        </el-empty>
+        <ZpyEmpty title="数据总览暂时不可用" :description="error">
+          <el-button type="primary" :loading="loading" @click="loadStats">重试</el-button>
+        </ZpyEmpty>
       </div>
 
       <div v-else-if="stats" class="stat-grid">
         <StatCard
+          class="kpi kpi--hero"
           label="用户总数"
           :value="formatNumber(userTotal)"
           :hint="`求职者 ${formatNumber(stats.users.seekers)} · HR ${formatNumber(stats.users.hrs)} · 管理员 ${formatNumber(stats.users.admins)}`"
           tone="primary"
         />
         <StatCard
-          label="企业总数"
-          :value="formatNumber(stats.companies.total)"
-          :hint="`已认证 ${formatNumber(stats.companies.approved)}`"
-          tone="success"
-        />
-        <StatCard
+          class="kpi kpi--hero"
           label="职位总数"
           :value="formatNumber(stats.jobs.total)"
-          :hint="`招聘中 ${formatNumber(stats.jobs.published)}`"
+          :hint="`招聘中 ${formatNumber(stats.jobs.published)} · 审核中 ${formatNumber(stats.jobs.reviewing)} · 下线 ${formatNumber(stats.jobs.offline)}`"
           tone="primary"
         />
         <StatCard
+          class="kpi kpi--compact"
+          label="企业总数"
+          :value="formatNumber(stats.companies.total)"
+          :hint="`已认证 ${formatNumber(stats.companies.approved)} · 审核中 ${formatNumber(stats.companies.reviewing)}`"
+          tone="success"
+        />
+        <StatCard
+          class="kpi kpi--compact"
           label="投递总数"
           :value="formatNumber(stats.applications.total)"
           :hint="`面试总数 ${formatNumber(stats.interviews.total)}`"
           tone="default"
         />
         <StatCard
+          class="kpi kpi--compact"
           label="Offer 已接受"
           :value="formatNumber(stats.offers.accepted)"
           :hint="`Offer 总数 ${formatNumber(stats.offers.total)}`"
           tone="success"
         />
         <StatCard
+          class="kpi kpi--compact"
           label="中枢失败数"
           :value="formatNumber(stats.hub.failed)"
           :hint="`失败率 ${formatPercent(stats.hub.failRate)} · 完成 ${formatNumber(stats.hub.done)}`"
@@ -142,83 +154,68 @@ onMounted(() => {
       </div>
 
       <div v-else class="degrade-block">
-        <el-empty description="暂无数据总览指标" :image-size="72" />
+        <ZpyEmpty description="暂无数据总览指标" compact />
       </div>
-    </el-card>
+    </section>
 
     <!-- 快捷入口 -->
-    <el-card shadow="never" class="main-card">
-      <div class="section-head">
-        <h3 class="section-title">快捷入口</h3>
+    <section class="zpy-card admin-panel">
+      <div class="panel-head">
+        <h2 class="panel-title">快捷入口</h2>
       </div>
       <div class="shortcut-grid">
         <button
-          v-for="item in SHORTCUTS"
+          v-for="(item, index) in SHORTCUTS"
           :key="item.path"
           type="button"
           class="shortcut-item"
           @click="go(item.path)"
         >
-          <span class="shortcut-title">{{ item.title }}</span>
+          <span class="shortcut-head">
+            <span class="shortcut-index zpy-num">{{ String(index + 1).padStart(2, '0') }}</span>
+            <span class="shortcut-title">{{ item.title }}</span>
+          </span>
           <span class="shortcut-desc">{{ item.desc }}</span>
         </button>
       </div>
-    </el-card>
+    </section>
   </div>
 </template>
 
 <style scoped>
 .dashboard-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.main-card {
-  border-radius: 6px;
-}
-
-.section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.section-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: #1f2d3d;
-}
-
-.section-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.stat-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 12px;
+  gap: 20px;
 }
 
 .degrade-block {
-  padding: 12px 0;
+  padding: 8px 0;
 }
 
-.degrade-text {
-  margin: 0 0 12px;
-  font-size: 13px;
-  color: #909399;
-  word-break: break-word;
+/* KPI 不等宽栅格：2 大（跨 6 列）+ 4 小（跨 3 列） */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 16px;
 }
 
+.kpi {
+  min-width: 0;
+}
+
+.kpi--hero {
+  grid-column: span 6;
+  --stat-value-size: 32px;
+}
+
+.kpi--compact {
+  grid-column: span 3;
+  --stat-value-size: 28px;
+}
+
+/* 快捷入口 */
 .shortcut-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -226,28 +223,68 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 14px 16px;
+  padding: 16px;
+  font-family: inherit;
   text-align: left;
   cursor: pointer;
-  background-color: #f8fafc;
-  border: 1px solid #e4e7ed;
-  border-radius: 6px;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
+  transition: background-color var(--zpy-dur-fast) var(--zpy-ease),
+    border-color var(--zpy-dur-fast) var(--zpy-ease);
 }
 
 .shortcut-item:hover {
-  background-color: #ecf5ff;
-  border-color: #b3d8ff;
+  background-color: var(--zpy-surface);
+  border-color: var(--zpy-line-strong);
+}
+
+.shortcut-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.shortcut-index {
+  font-size: 11px;
+  color: var(--zpy-ink-3);
 }
 
 .shortcut-title {
   font-size: 14px;
-  font-weight: 600;
-  color: #303133;
+  font-weight: 500;
+  color: var(--zpy-ink);
 }
 
 .shortcut-desc {
   font-size: 12px;
-  color: #909399;
+  line-height: 1.5;
+  color: var(--zpy-ink-3);
+}
+
+@media (max-width: 1280px) {
+  .kpi--compact {
+    grid-column: span 6;
+  }
+}
+
+@media (max-width: 1024px) {
+  .kpi--hero {
+    grid-column: span 12;
+  }
+
+  .shortcut-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .kpi--compact {
+    grid-column: span 12;
+  }
+
+  .shortcut-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

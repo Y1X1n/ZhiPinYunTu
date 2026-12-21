@@ -55,14 +55,46 @@ function onTabChange(name: number | string): void {
 </template>
 
 <style scoped>
+.h5-layout {
+  min-height: 100vh;
+  background-color: var(--zpy-paper);
+}
+
 .h5-layout-content {
   min-height: 100vh;
   padding-bottom: 72px;
 }
 
+/* 安静 tabbar：白底 + 顶部发丝线 + 墨蓝选中 */
 .h5-tabbar {
+  --van-tabbar-background: var(--zpy-surface);
+  --van-tabbar-item-text-color: var(--zpy-ink-3);
+  --van-tabbar-item-active-color: var(--zpy-accent);
+  --van-tabbar-item-active-background: var(--zpy-surface);
+  --van-tabbar-item-icon-size: 20px;
+  --van-tabbar-item-font-size: 11px;
+  --van-tabbar-item-icon-margin-bottom: 2px;
   left: 50%;
   max-width: 480px;
   transform: translateX(-50%);
+}
+
+/* 顶部 1px 发丝线（不改变 Vant tabbar 高度） */
+.h5-tabbar::before {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 1px;
+  content: '';
+  background-color: var(--zpy-line);
+}
+
+.h5-tabbar :deep(.van-tabbar-item) {
+  letter-spacing: 0.02em;
+}
+
+.h5-tabbar :deep(.van-tabbar-item--active) {
+  font-weight: 500;
 }
 </style>

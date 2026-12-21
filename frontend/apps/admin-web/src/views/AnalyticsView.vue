@@ -4,18 +4,20 @@ import { ElMessage } from 'element-plus';
 import { ApiError, fetchAdminDashboard, fetchAdminInsight } from '../api';
 import type { AdminDashboardStats, AnalyticsInsight } from '../api';
 import StatCard from '../components/StatCard.vue';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { applicationStatusMeta } from '../utils/dict';
+import type { TagType } from '../utils/dict';
 import { formatNumber, formatPercent } from '../utils/format';
 
 /**
  * 数据分析（PRD 8.3 / ADM-ANA-01 ~ ADM-ANA-03，M3_CONTRACTS §2、§6.3）：
- * - GET /api/analytics/admin/dashboard 一次加载：核心指标卡片、申请状态分布（中文 + 占比条）、
+ * - GET /api/analytics/admin/dashboard 一次加载：核心指标卡片、申请状态分布（中文排行 + 细条）、
  *   近 7 天趋势（投递 / 新增职位两个系列，纯 CSS 柱状）；
  * - 「AI 运营分析」按钮 → POST /api/analytics/admin/insight（loading）→ 展示 summary / highlights / suggestions 卡片；
  * - 刷新按钮；loading / 错误重试 / 空态。
  */
 
-/** 投递状态展示顺序（其余未知状态排在末尾并按字母序） */
+/** 投递状态展示顺序（数量相同时按流程顺序，其余未知状态排在末尾并按字母序） */
 const APPLICATION_STATUS_ORDER = [
   'SUBMITTED',
   'MATCHING',
@@ -76,11 +78,12 @@ const userTotal = computed(() => {
   return users ? users.seekers + users.hrs + users.admins : 0;
 });
 
-/* ------------------------------ 申请状态分布 ------------------------------ */
+/* ------------------------------ 申请状态分布（排行列表 + 细条） ------------------------------ */
 
 interface StatusRow {
   status: string;
   label: string;
+  tone: TagType;
   count: number;
   percentText: string;
   barWidth: number;
@@ -96,7 +99,11 @@ const statusRows = computed<StatusRow[]>(() => {
   );
   const counted = entries.reduce((sum, [, count]) => sum + count, 0);
   const base = counted > 0 ? counted : applications.total;
-  entries.sort(([a], [b]) => {
+  // 排行：数量降序，数量相同时按投递流程顺序，再按状态字母序
+  entries.sort(([a, aCount], [b, bCount]) => {
+    if (bCount !== aCount) {
+      return bCount - aCount;
+    }
     const diff = statusRank(a) - statusRank(b);
     return diff !== 0 ? diff : a.localeCompare(b);
   });
@@ -104,9 +111,11 @@ const statusRows = computed<StatusRow[]>(() => {
     const ratio = base > 0 ? count / base : 0;
     const percent = Math.round(ratio * 1000) / 10;
     const barWidth = count > 0 ? Math.min(100, Math.max(2, percent)) : 0;
+    const meta = applicationStatusMeta(status);
     return {
       status,
-      label: applicationStatusMeta(status).label,
+      label: meta.label,
+      tone: meta.type,
       count,
       percentText: `${percent}%`,
       barWidth,
@@ -125,17 +134,51 @@ interface TrendRow {
   jobHeight: number;
 }
 
+interface TrendTick {
+  value: number;
+  label: string;
+  bottom: number;
+}
+
+interface TrendModel {
+  rows: TrendRow[];
+  ticks: TrendTick[];
+}
+
+/** 柱高占绘图区比例（顶部预留 20% 给数值标签） */
 const MAX_BAR_HEIGHT = 80;
 
-const trendRows = computed<TrendRow[]>(() => {
+/** 取「整齐」的刻度上限（1 / 1.2 / 1.5 / 2 / 2.5 / 3 / 4 / 5 / 6 / 8 / 10 × 10^n） */
+function niceCeil(value: number): number {
+  if (value <= 4) {
+    return 4;
+  }
+  const exponent = Math.floor(Math.log10(value));
+  const base = Math.pow(10, exponent);
+  const fraction = value / base;
+  const steps = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+  const niceFraction = steps.find((step) => fraction <= step) ?? 10;
+  return Number((niceFraction * base).toPrecision(12));
+}
+
+function tickLabel(value: number): string {
+  return Number.isInteger(value) ? String(value) : String(Math.round(value * 10) / 10);
+}
+
+const trendModel = computed<TrendModel>(() => {
   const trend = stats.value?.trend ?? [];
   if (trend.length === 0) {
-    return [];
+    return { rows: [], ticks: [] };
   }
-  const max = Math.max(1, ...trend.map((item) => Math.max(item.applications, item.jobs)));
-  const toHeight = (value: number): number =>
-    value > 0 ? Math.max(2, Math.round((value / max) * MAX_BAR_HEIGHT)) : 0;
-  return trend.map((item) => ({
+  const maxValue = Math.max(1, ...trend.map((item) => Math.max(item.applications, item.jobs)));
+  const top = niceCeil(maxValue);
+  const toHeight = (value: number): number => {
+    if (value <= 0) {
+      return 0;
+    }
+    return Math.min(MAX_BAR_HEIGHT, Math.max(2, Math.round((value / top) * MAX_BAR_HEIGHT)));
+  };
+  const rows: TrendRow[] = trend.map((item) => ({
     date: item.date,
     label: item.date.length >= 10 ? item.date.slice(5) : item.date,
     applications: item.applications,
@@ -143,6 +186,12 @@ const trendRows = computed<TrendRow[]>(() => {
     appHeight: toHeight(item.applications),
     jobHeight: toHeight(item.jobs),
   }));
+  const ticks: TrendTick[] = [top, top / 2, 0].map((value) => ({
+    value,
+    label: tickLabel(value),
+    bottom: (value / top) * MAX_BAR_HEIGHT,
+  }));
+  return { rows, ticks };
 });
 
 /* ------------------------------ AI 运营分析 ------------------------------ */
@@ -174,200 +223,229 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="analytics-page">
-    <div class="page-toolbar">
-      <h3 class="page-title">平台运营数据</h3>
-      <div class="toolbar-spacer" />
-      <el-button :loading="loading" @click="loadStats">刷新</el-button>
-      <el-button type="primary" :loading="insightLoading" @click="onGenerateInsight">
-        AI 运营分析
-      </el-button>
-    </div>
+  <div class="admin-page analytics-page">
+    <header class="page-head">
+      <div class="page-head-main">
+        <h1 class="page-head-title zpy-display">平台运营数据</h1>
+        <p class="page-head-desc">核心指标、申请状态分布、近 7 天趋势与 AI 运营分析</p>
+      </div>
+      <div class="page-head-actions">
+        <el-button :loading="loading" @click="loadStats">刷新</el-button>
+        <el-button type="primary" :loading="insightLoading" @click="onGenerateInsight">
+          AI 运营分析
+        </el-button>
+      </div>
+    </header>
 
     <!-- 加载中（首次加载） -->
-    <el-card v-if="loading && !stats" shadow="never" class="main-card">
-      <el-skeleton :rows="8" animated />
-    </el-card>
+    <section v-if="loading && !stats" class="zpy-card admin-panel">
+      <el-skeleton :rows="8" />
+    </section>
 
     <!-- 加载失败：错误提示 + 重试 -->
-    <el-card v-else-if="error && !stats" shadow="never" class="main-card">
-      <el-result icon="error" title="数据加载失败" :sub-title="error">
-        <template #extra>
-          <el-button type="primary" :loading="loading" @click="loadStats">重试</el-button>
-        </template>
-      </el-result>
-    </el-card>
+    <section v-else-if="error && !stats" class="zpy-card admin-panel">
+      <ZpyEmpty title="数据加载失败" :description="error">
+        <el-button type="primary" :loading="loading" @click="loadStats">重试</el-button>
+      </ZpyEmpty>
+    </section>
 
     <template v-else-if="stats">
-      <!-- 核心指标卡片 -->
-      <el-card shadow="never" class="main-card">
-        <div class="section-head">
-          <h3 class="section-title">核心指标</h3>
+      <!-- 核心指标卡片：3 宽（跨 4 列）+ 4 紧凑（跨 3 列） -->
+      <section class="zpy-card admin-panel">
+        <div class="panel-head">
+          <h2 class="panel-title">核心指标</h2>
+          <span class="panel-sub">数据来自平台实时统计</span>
         </div>
         <div class="stat-grid">
           <StatCard
+            class="kpi kpi--wide"
             label="用户总数"
             :value="formatNumber(userTotal)"
             :hint="`求职者 ${formatNumber(stats.users.seekers)} · HR ${formatNumber(stats.users.hrs)} · 管理员 ${formatNumber(stats.users.admins)}`"
             tone="primary"
           />
           <StatCard
+            class="kpi kpi--wide"
             label="企业总数"
             :value="formatNumber(stats.companies.total)"
             :hint="`已认证 ${formatNumber(stats.companies.approved)} · 审核中 ${formatNumber(stats.companies.reviewing)} · 已驳回 ${formatNumber(stats.companies.rejected)}`"
             tone="success"
           />
           <StatCard
+            class="kpi kpi--wide"
             label="职位总数"
             :value="formatNumber(stats.jobs.total)"
-            :hint="`招聘中 ${formatNumber(stats.jobs.published)} · 审核中 ${formatNumber(stats.jobs.reviewing)} · 已暂停 ${formatNumber(stats.jobs.paused)} · 已下线 ${formatNumber(stats.jobs.offline)}`"
+            :hint="`招聘中 ${formatNumber(stats.jobs.published)} · 审核中 ${formatNumber(stats.jobs.reviewing)} · 暂停 ${formatNumber(stats.jobs.paused)} · 下线 ${formatNumber(stats.jobs.offline)}`"
             tone="primary"
           />
           <StatCard
+            class="kpi kpi--compact"
             label="投递总数"
             :value="formatNumber(stats.applications.total)"
             hint="全部候选人投递记录"
             tone="default"
           />
           <StatCard
+            class="kpi kpi--compact"
             label="面试完成"
             :value="formatNumber(stats.interviews.completed)"
             :hint="`面试总数 ${formatNumber(stats.interviews.total)}`"
             tone="default"
           />
           <StatCard
+            class="kpi kpi--compact"
             label="Offer 已接受"
             :value="formatNumber(stats.offers.accepted)"
-            :hint="`Offer 总数 ${formatNumber(stats.offers.total)} · 待接受 ${formatNumber(stats.offers.sent)} · 已拒绝 ${formatNumber(stats.offers.declined)} · 已过期 ${formatNumber(stats.offers.expired)}`"
+            :hint="`Offer ${formatNumber(stats.offers.total)} · 待接受 ${formatNumber(stats.offers.sent)} · 拒绝 ${formatNumber(stats.offers.declined)} · 过期 ${formatNumber(stats.offers.expired)}`"
             tone="success"
           />
           <StatCard
+            class="kpi kpi--compact"
             label="中枢任务失败"
             :value="formatNumber(stats.hub.failed)"
-            :hint="`失败率 ${formatPercent(stats.hub.failRate)} · 完成 ${formatNumber(stats.hub.done)} · 运行中 ${formatNumber(stats.hub.running)} · 待处理 ${formatNumber(stats.hub.pending)}`"
+            :hint="`失败率 ${formatPercent(stats.hub.failRate)} · 完成 ${formatNumber(stats.hub.done)} · 运行 ${formatNumber(stats.hub.running)} · 待处理 ${formatNumber(stats.hub.pending)}`"
             :tone="stats.hub.failed > 0 ? 'danger' : 'default'"
           />
         </div>
-      </el-card>
+      </section>
 
       <div class="two-col">
-        <!-- 申请状态分布 -->
-        <el-card shadow="never" class="main-card">
-          <div class="section-head">
-            <h3 class="section-title">申请状态分布</h3>
-            <span class="section-sub">投递总数 {{ formatNumber(stats.applications.total) }}</span>
+        <!-- 申请状态分布：排行列表 + 细条 -->
+        <section class="zpy-card admin-panel status-panel">
+          <div class="panel-head">
+            <h2 class="panel-title">申请状态分布</h2>
+            <span class="panel-sub">
+              投递总数 <span class="zpy-num">{{ formatNumber(stats.applications.total) }}</span>
+            </span>
           </div>
-          <div v-if="statusRows.length > 0" class="status-list">
-            <div v-for="row in statusRows" :key="row.status" class="status-row">
-              <div class="status-head">
-                <span class="status-name">
-                  <el-tag :type="applicationStatusMeta(row.status).type" size="small" effect="light">
-                    {{ row.label }}
-                  </el-tag>
-                  <span class="status-key">{{ row.status }}</span>
-                </span>
-                <span class="status-count">
-                  {{ formatNumber(row.count) }}
-                  <span class="muted-text">（{{ row.percentText }}）</span>
-                </span>
-              </div>
-              <div class="status-bar">
-                <div
-                  class="status-bar-inner"
-                  :class="`status-bar-inner--${applicationStatusMeta(row.status).type}`"
+          <ol v-if="statusRows.length > 0" class="status-list">
+            <li v-for="row in statusRows" :key="row.status" class="status-row">
+              <span class="status-name" :title="row.label">{{ row.label }}</span>
+              <span class="status-track" aria-hidden="true">
+                <span
+                  class="status-fill"
+                  :class="`status-fill--${row.tone}`"
                   :style="{ width: `${row.barWidth}%` }"
                 />
-              </div>
-            </div>
-          </div>
-          <el-empty v-else description="暂无投递状态数据" :image-size="60" />
-        </el-card>
+              </span>
+              <span class="status-count zpy-num">{{ formatNumber(row.count) }}</span>
+              <span class="status-percent zpy-num">{{ row.percentText }}</span>
+            </li>
+          </ol>
+          <ZpyEmpty v-else description="暂无投递状态数据" compact />
+        </section>
 
-        <!-- 近 7 天趋势 -->
-        <el-card shadow="never" class="main-card">
-          <div class="section-head">
-            <h3 class="section-title">近 7 天趋势</h3>
+        <!-- 近 7 天趋势：墨蓝主系列 + 中性第二系列 -->
+        <section class="zpy-card admin-panel trend-panel">
+          <div class="panel-head">
+            <h2 class="panel-title">近 7 天趋势</h2>
             <div class="trend-legend">
               <span class="legend-item">
-                <i class="legend-dot legend-dot--applications" />投递数
+                <i class="legend-swatch legend-swatch--applications" aria-hidden="true" />投递数
               </span>
               <span class="legend-item">
-                <i class="legend-dot legend-dot--jobs" />新增职位数
+                <i class="legend-swatch legend-swatch--jobs" aria-hidden="true" />新增职位
               </span>
             </div>
           </div>
-          <div v-if="trendRows.length > 0" class="trend-chart">
-            <div v-for="row in trendRows" :key="row.date" class="trend-col">
-              <div class="trend-bars">
-                <div class="trend-bar-wrap">
-                  <span class="trend-value">{{ row.applications }}</span>
-                  <div
-                    class="trend-bar trend-bar--applications"
-                    :style="{ height: `${row.appHeight}%` }"
-                    :title="`${row.date} 投递：${row.applications}`"
+
+          <div v-if="trendModel.rows.length > 0" class="trend-chart">
+            <div class="trend-yaxis" aria-hidden="true">
+              <span
+                v-for="tick in trendModel.ticks"
+                :key="`tick-${tick.value}`"
+                class="trend-tick zpy-num"
+                :style="{ bottom: `${tick.bottom}%` }"
+              >
+                {{ tick.label }}
+              </span>
+            </div>
+            <div class="trend-plot">
+              <div class="trend-bars-area">
+                <div class="trend-gridlines" aria-hidden="true">
+                  <span
+                    v-for="tick in trendModel.ticks"
+                    :key="`line-${tick.value}`"
+                    class="trend-gridline"
+                    :class="{ 'is-base': tick.value === 0 }"
+                    :style="{ bottom: `${tick.bottom}%` }"
                   />
                 </div>
-                <div class="trend-bar-wrap">
-                  <span class="trend-value">{{ row.jobs }}</span>
-                  <div
-                    class="trend-bar trend-bar--jobs"
-                    :style="{ height: `${row.jobHeight}%` }"
-                    :title="`${row.date} 新增职位：${row.jobs}`"
-                  />
+                <div class="trend-groups">
+                  <div v-for="row in trendModel.rows" :key="row.date" class="trend-group">
+                    <div class="trend-bar-wrap">
+                      <span class="trend-value zpy-num">{{ row.applications }}</span>
+                      <span
+                        class="trend-bar trend-bar--applications"
+                        :style="{ height: `${row.appHeight}%` }"
+                        :title="`${row.date} 投递：${row.applications}`"
+                      />
+                    </div>
+                    <div class="trend-bar-wrap">
+                      <span class="trend-value trend-value--secondary zpy-num">{{ row.jobs }}</span>
+                      <span
+                        class="trend-bar trend-bar--jobs"
+                        :style="{ height: `${row.jobHeight}%` }"
+                        :title="`${row.date} 新增职位：${row.jobs}`"
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
-              <div class="trend-date">{{ row.label }}</div>
+              <div class="trend-dates">
+                <span v-for="row in trendModel.rows" :key="`date-${row.date}`" class="trend-date zpy-num">
+                  {{ row.label }}
+                </span>
+              </div>
             </div>
           </div>
-          <el-empty v-else description="暂无趋势数据" :image-size="60" />
-        </el-card>
+          <ZpyEmpty v-else description="暂无趋势数据" compact />
+        </section>
       </div>
 
       <!-- AI 运营分析 -->
-      <el-card shadow="never" class="main-card">
-        <div class="section-head">
-          <h3 class="section-title">AI 运营分析</h3>
-          <el-button
-            type="primary"
-            plain
-            :loading="insightLoading"
-            @click="onGenerateInsight"
-          >
+      <section class="zpy-card admin-panel">
+        <div class="panel-head">
+          <h2 class="panel-title">AI 运营分析</h2>
+          <el-button type="primary" plain :loading="insightLoading" @click="onGenerateInsight">
             {{ insight ? '重新生成' : '生成分析' }}
           </el-button>
         </div>
 
-        <el-skeleton v-if="insightLoading" :rows="4" animated />
+        <el-skeleton v-if="insightLoading" :rows="4" />
 
         <template v-else-if="insight">
-          <div class="insight-block">
+          <div class="insight-summary-block">
             <div class="insight-label">总体分析</div>
             <p class="insight-summary">{{ insight.summary || '暂无总体分析' }}</p>
           </div>
-          <div class="insight-block">
-            <div class="insight-label">核心发现</div>
-            <ul v-if="insight.highlights.length > 0" class="insight-list">
-              <li v-for="(item, idx) in insight.highlights" :key="`highlight-${idx}`">{{ item }}</li>
-            </ul>
-            <p v-else class="muted-text">暂无核心发现</p>
-          </div>
-          <div class="insight-block">
-            <div class="insight-label">运营建议</div>
-            <ul v-if="insight.suggestions.length > 0" class="insight-list">
-              <li v-for="(item, idx) in insight.suggestions" :key="`suggestion-${idx}`">{{ item }}</li>
-            </ul>
-            <p v-else class="muted-text">暂无运营建议</p>
+          <div class="insight-cols">
+            <div class="insight-block">
+              <div class="insight-label">核心发现</div>
+              <ul v-if="insight.highlights.length > 0" class="insight-list">
+                <li v-for="(item, idx) in insight.highlights" :key="`highlight-${idx}`">{{ item }}</li>
+              </ul>
+              <p v-else class="muted-text">暂无核心发现</p>
+            </div>
+            <div class="insight-block">
+              <div class="insight-label">运营建议</div>
+              <ul v-if="insight.suggestions.length > 0" class="insight-list">
+                <li v-for="(item, idx) in insight.suggestions" :key="`suggestion-${idx}`">{{ item }}</li>
+              </ul>
+              <p v-else class="muted-text">暂无运营建议</p>
+            </div>
           </div>
         </template>
 
-        <div v-else class="insight-empty">
-          <p class="muted-text">
-            {{
-              insightError
-                ? `生成失败：${insightError}`
-                : '点击「AI 运营分析」，基于当前平台统计数据生成运营洞察与建议。'
-            }}
-          </p>
+        <ZpyEmpty
+          v-else
+          compact
+          :description="
+            insightError
+              ? `生成失败：${insightError}`
+              : '点击「AI 运营分析」，基于当前平台统计数据生成运营洞察与建议。'
+          "
+        >
           <el-button
             v-if="insightError"
             type="primary"
@@ -377,146 +455,133 @@ onMounted(() => {
           >
             重试
           </el-button>
-        </div>
-      </el-card>
+        </ZpyEmpty>
+      </section>
     </template>
 
     <!-- 空态 -->
-    <el-card v-else shadow="never" class="main-card">
-      <el-empty description="暂无统计数据" :image-size="72">
+    <section v-else class="zpy-card admin-panel">
+      <ZpyEmpty description="暂无统计数据">
         <el-button type="primary" @click="loadStats">重新加载</el-button>
-      </el-empty>
-    </el-card>
+      </ZpyEmpty>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.analytics-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+.degrade-block {
+  padding: 8px 0;
 }
 
-.page-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.page-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: #1f2d3d;
-}
-
-.toolbar-spacer {
-  flex: 1;
-}
-
-.main-card {
-  border-radius: 6px;
-}
-
-.section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.section-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: #1f2d3d;
-}
-
-.section-sub {
-  font-size: 13px;
-  color: #909399;
-}
-
+/* ---------- 核心指标：不等宽栅格 ---------- */
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 12px;
-}
-
-.two-col {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 16px;
-  align-items: stretch;
 }
 
-/* 申请状态分布 */
-.status-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.status-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-
-.status-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+.kpi {
   min-width: 0;
 }
 
-.status-key {
-  font-size: 12px;
-  color: #c0c4cc;
+.kpi--wide {
+  grid-column: span 4;
+  --stat-value-size: 30px;
+}
+
+.kpi--compact {
+  grid-column: span 3;
+  --stat-value-size: 28px;
+}
+
+/* ---------- 双列：状态分布 + 趋势 ---------- */
+.two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 0.96fr) minmax(0, 1.04fr);
+  gap: 20px;
+  align-items: stretch;
+}
+
+.status-panel,
+.trend-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* 申请状态分布：排行列表 + 细条 */
+.status-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.status-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) 44px 52px;
+  gap: 12px;
+  align-items: center;
+  padding: 7px 0;
+}
+
+.status-row + .status-row {
+  border-top: 1px solid var(--zpy-line);
+}
+
+.status-name {
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--zpy-ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-track {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  background-color: var(--zpy-surface-3);
+  border-radius: 3px;
+}
+
+.status-fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+}
+
+.status-fill--primary {
+  background-color: var(--zpy-accent);
+}
+
+.status-fill--success {
+  background-color: var(--zpy-success);
+}
+
+.status-fill--warning {
+  background-color: var(--zpy-warning);
+}
+
+.status-fill--danger {
+  background-color: var(--zpy-danger);
+}
+
+.status-fill--info {
+  background-color: var(--zpy-ink-3);
 }
 
 .status-count {
   font-size: 13px;
-  font-weight: 600;
-  color: #303133;
-  white-space: nowrap;
+  color: var(--zpy-ink);
+  text-align: right;
 }
 
-.status-bar {
-  height: 8px;
-  overflow: hidden;
-  background-color: #f0f2f5;
-  border-radius: 4px;
-}
-
-.status-bar-inner {
-  height: 100%;
-  border-radius: 4px;
-  background-color: #909399;
-  transition: width 0.3s ease;
-}
-
-.status-bar-inner--primary {
-  background-color: #409eff;
-}
-
-.status-bar-inner--success {
-  background-color: #67c23a;
-}
-
-.status-bar-inner--warning {
-  background-color: #e6a23c;
-}
-
-.status-bar-inner--danger {
-  background-color: #f56c6c;
-}
-
-.status-bar-inner--info {
-  background-color: #a8abb2;
+.status-percent {
+  font-size: 12px;
+  color: var(--zpy-ink-3);
+  text-align: right;
 }
 
 /* 近 7 天趋势 */
@@ -525,7 +590,7 @@ onMounted(() => {
   align-items: center;
   gap: 14px;
   font-size: 12px;
-  color: #606266;
+  color: var(--zpy-ink-2);
 }
 
 .legend-item {
@@ -534,40 +599,89 @@ onMounted(() => {
   gap: 6px;
 }
 
-.legend-dot {
+.legend-swatch {
   display: inline-block;
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: 2px;
 }
 
-.legend-dot--applications {
-  background-color: #409eff;
+.legend-swatch--applications {
+  background-color: var(--zpy-accent);
 }
 
-.legend-dot--jobs {
-  background-color: #67c23a;
+.legend-swatch--jobs {
+  background-color: var(--zpy-ink-3);
 }
 
 .trend-chart {
   display: flex;
-  align-items: flex-end;
+  flex: 1;
   gap: 8px;
-  padding: 8px 4px 0;
+  min-height: 280px;
+  padding-top: 8px;
 }
 
-.trend-col {
+.trend-yaxis {
+  position: relative;
+  flex: none;
+  width: 28px;
+  margin-bottom: 24px;
+}
+
+.trend-tick {
+  position: absolute;
+  right: 0;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--zpy-ink-3);
+  transform: translateY(50%);
+}
+
+.trend-plot {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-width: 0;
 }
 
-.trend-bars {
+.trend-bars-area {
+  position: relative;
+  flex: 1;
+  min-height: 200px;
+}
+
+.trend-gridlines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.trend-gridline {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background-color: var(--zpy-line);
+}
+
+.trend-gridline.is-base {
+  background-color: var(--zpy-line-strong);
+}
+
+.trend-groups {
+  position: absolute;
+  inset: 0;
   display: flex;
-  align-items: flex-end;
+  gap: 8px;
+}
+
+.trend-group {
+  display: flex;
+  flex: 1;
   justify-content: center;
-  gap: 4px;
-  height: 170px;
-  border-bottom: 1px solid #ebeef5;
+  min-width: 0;
+  gap: 6px;
 }
 
 .trend-bar-wrap {
@@ -575,67 +689,83 @@ onMounted(() => {
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
-  width: 50%;
-  max-width: 26px;
+  width: 18px;
   height: 100%;
 }
 
 .trend-value {
   margin-bottom: 4px;
   font-size: 11px;
-  color: #909399;
+  line-height: 1;
+  color: var(--zpy-ink);
+}
+
+.trend-value--secondary {
+  color: var(--zpy-ink-2);
 }
 
 .trend-bar {
+  display: block;
   width: 100%;
-  min-width: 10px;
   border-radius: 3px 3px 0 0;
-  transition: height 0.3s ease;
 }
 
 .trend-bar--applications {
-  background-color: #409eff;
+  background-color: var(--zpy-accent);
 }
 
 .trend-bar--jobs {
-  background-color: #67c23a;
+  background-color: var(--zpy-ink-3);
+}
+
+.trend-dates {
+  display: flex;
+  gap: 8px;
+  height: 24px;
 }
 
 .trend-date {
-  margin-top: 8px;
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
-  font-size: 12px;
-  color: #909399;
+  font-size: 11px;
+  line-height: 24px;
+  color: var(--zpy-ink-3);
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 /* AI 运营分析 */
-.insight-block + .insight-block {
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid #ebeef5;
-}
-
 .insight-label {
   margin-bottom: 8px;
   font-size: 13px;
-  font-weight: 600;
-  color: #606266;
+  font-weight: 500;
+  color: var(--zpy-ink-2);
 }
 
 .insight-summary {
   margin: 0;
-  padding: 12px 14px;
-  font-size: 14px;
+  padding: 16px 20px;
+  font-size: 13px;
   line-height: 1.8;
-  color: #303133;
+  color: var(--zpy-ink);
   white-space: pre-wrap;
   word-break: break-word;
-  background-color: #f8fafc;
-  border: 1px solid #ebeef5;
-  border-radius: 6px;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
+}
+
+.insight-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px 32px;
+  margin-top: 20px;
+}
+
+.insight-block {
+  min-width: 0;
 }
 
 .insight-list {
@@ -643,26 +773,55 @@ onMounted(() => {
   flex-direction: column;
   gap: 8px;
   margin: 0;
-  padding-left: 20px;
+  padding: 0;
   font-size: 13px;
   line-height: 1.7;
-  color: #303133;
+  color: var(--zpy-ink-2);
+  list-style: none;
   word-break: break-word;
 }
 
-.insight-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 0 8px;
-  text-align: center;
+.insight-list li {
+  position: relative;
+  padding-left: 14px;
 }
 
-.muted-text {
-  margin: 0;
-  font-size: 13px;
-  color: #909399;
-  word-break: break-word;
+.insight-list li::before {
+  position: absolute;
+  top: 0.66em;
+  left: 0;
+  width: 5px;
+  height: 5px;
+  content: '';
+  background-color: var(--zpy-accent);
+  border-radius: 50%;
+  opacity: 0.55;
+}
+
+@media (max-width: 1280px) {
+  .kpi--compact {
+    grid-column: span 6;
+  }
+}
+
+@media (max-width: 1180px) {
+  .kpi--wide {
+    grid-column: span 6;
+  }
+
+  .two-col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .kpi--wide,
+  .kpi--compact {
+    grid-column: span 12;
+  }
+
+  .insight-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

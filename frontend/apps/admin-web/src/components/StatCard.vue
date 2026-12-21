@@ -1,7 +1,9 @@
 <script setup lang="ts">
 /**
  * 统计指标卡片（数据总览 / 数据分析复用）：
- * 展示指标名称、数值与可选补充说明；不内置任何假数据。
+ * 小标签（muted 13px）+ 大数字（.zpy-num 28–32px / 500）+ 一行说明（muted 12px）。
+ * 不加迷你图 / 图标装饰 / 左色条；父级可通过 --stat-value-size 调整数字字号。
+ * 不内置任何假数据。
  */
 withDefaults(
   defineProps<{
@@ -20,71 +22,54 @@ withDefaults(
 <template>
   <div class="stat-card" :class="`stat-card--${tone}`">
     <div class="stat-label">{{ label }}</div>
-    <div class="stat-value">{{ value }}</div>
+    <div class="stat-value zpy-num">{{ value }}</div>
     <div v-if="hint" class="stat-hint" :title="hint">{{ hint }}</div>
   </div>
 </template>
 
 <style scoped>
 .stat-card {
-  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
-  padding: 16px 18px;
-  overflow: hidden;
-  background-color: #ffffff;
-  border: 1px solid #e4e7ed;
-  border-radius: 6px;
-}
-
-.stat-card::before {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 3px;
-  content: '';
-  background-color: #dcdfe6;
-}
-
-.stat-card--primary::before {
-  background-color: #409eff;
-}
-
-.stat-card--success::before {
-  background-color: #67c23a;
-}
-
-.stat-card--warning::before {
-  background-color: #e6a23c;
-}
-
-.stat-card--danger::before {
-  background-color: #f56c6c;
+  padding: 20px;
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius-lg);
+  box-shadow: var(--zpy-shadow-xs);
 }
 
 .stat-label {
   overflow: hidden;
   font-size: 13px;
-  color: #909399;
+  line-height: 1.4;
+  color: var(--zpy-ink-3);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .stat-value {
-  font-size: 26px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: #1f2d3d;
-  word-break: break-all;
+  font-size: var(--stat-value-size, 30px);
+  font-weight: 500;
+  line-height: 1.15;
+  color: var(--zpy-ink);
+  overflow-wrap: anywhere;
+}
+
+.stat-card--primary .stat-value {
+  color: var(--zpy-accent);
+}
+
+.stat-card--danger .stat-value {
+  color: var(--zpy-danger);
 }
 
 .stat-hint {
   overflow: hidden;
   font-size: 12px;
-  color: #909399;
+  line-height: 1.5;
+  color: var(--zpy-ink-3);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

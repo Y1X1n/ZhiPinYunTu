@@ -4,7 +4,12 @@ import { useRouter } from 'vue-router';
 import { showToast } from 'vant';
 import { getMyApplications } from '../api';
 import type { ApplicationListItem } from '../api';
-import { applicationStatusLabel, applicationStatusTagType } from '../utils/constants';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
+import {
+  applicationStatusLabel,
+  applicationStatusTagType,
+  softTagTone,
+} from '../utils/constants';
 import { formatDateTime, getErrorMessage, toText } from '../utils/format';
 
 /**
@@ -80,7 +85,10 @@ onMounted(() => {
 <template>
   <div class="page-shell applications-page">
     <header class="page-header">
-      <h1 class="page-title">投递记录</h1>
+      <h1 class="page-title zpy-display">投递记录</h1>
+      <p v-if="!loading && !errorMessage && total > 0" class="page-subtitle">
+        共 <span class="zpy-num">{{ total }}</span> 条投递记录
+      </p>
     </header>
 
     <div v-if="loading" class="state-block">
@@ -89,12 +97,18 @@ onMounted(() => {
 
     <div v-else-if="errorMessage" class="state-block">
       <p class="error-text">{{ errorMessage }}</p>
-      <van-button size="small" round type="primary" plain @click="loadFirstPage">重试</van-button>
+      <van-button class="quiet-btn" size="small" plain type="primary" @click="loadFirstPage">
+        重试
+      </van-button>
     </div>
 
-    <van-empty v-else-if="items.length === 0" description="还没有投递记录">
-      <van-button round type="primary" size="small" @click="goJobs">去找工作</van-button>
-    </van-empty>
+    <ZpyEmpty
+      v-else-if="items.length === 0"
+      description="还没有投递记录"
+      tip="投出第一份简历后，招聘进展会在这里同步"
+      action-text="去找工作"
+      @action="goJobs"
+    />
 
     <div v-else class="application-list">
       <article
@@ -108,13 +122,15 @@ onMounted(() => {
       >
         <div class="app-card-head">
           <h2 class="app-job-title">{{ item.jobTitle }}</h2>
-          <van-tag :type="applicationStatusTagType(item.status)" plain round>
+          <span class="soft-tag" :class="softTagTone(applicationStatusTagType(item.status))">
             {{ applicationStatusLabel(item.status) }}
-          </van-tag>
+          </span>
         </div>
         <p class="app-company">{{ toText(item.companyName) || '企业名称待完善' }}</p>
         <div class="app-card-foot">
-          <span class="app-time">投递时间：{{ formatDateTime(item.createdAt) }}</span>
+          <span class="app-time">
+            投递时间：<span class="zpy-num">{{ formatDateTime(item.createdAt) }}</span>
+          </span>
           <van-icon name="arrow" class="app-arrow" />
         </div>
       </article>
@@ -122,10 +138,9 @@ onMounted(() => {
       <div class="list-more">
         <van-button
           v-if="hasMore"
+          class="quiet-btn"
           size="small"
-          round
           plain
-          type="primary"
           :loading="loadingMore"
           loading-text="加载中..."
           @click="loadMore"
@@ -140,32 +155,41 @@ onMounted(() => {
 
 <style scoped>
 .page-header {
-  padding: 16px 16px 4px;
-  background-color: #ffffff;
-  border-bottom: 1px solid #f2f3f5;
+  padding: 20px 20px 4px;
 }
 
 .application-list {
-  padding: 12px 12px 4px;
+  padding: 16px 16px 4px;
 }
 
 .app-card {
-  margin-bottom: 10px;
-  padding: 14px;
-  background-color: #ffffff;
-  border-radius: 10px;
+  margin-bottom: 12px;
+  padding: 16px 20px;
   cursor: pointer;
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius-lg);
+  transition:
+    background-color var(--zpy-dur-fast) var(--zpy-ease),
+    border-color var(--zpy-dur-fast) var(--zpy-ease);
+}
+
+@media (hover: hover) {
+  .app-card:hover {
+    background-color: var(--zpy-surface-2);
+    border-color: var(--zpy-line-strong);
+  }
 }
 
 .app-card:active {
-  background-color: #f7f8fa;
+  background-color: var(--zpy-surface-3);
 }
 
 .app-card-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 
 .app-job-title {
@@ -176,7 +200,7 @@ onMounted(() => {
   font-size: 16px;
   font-weight: 600;
   line-height: 1.4;
-  color: #323233;
+  color: var(--zpy-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -184,22 +208,26 @@ onMounted(() => {
 .app-company {
   margin: 8px 0 0;
   font-size: 13px;
-  color: #646566;
+  line-height: 1.5;
+  color: var(--zpy-ink-2);
 }
 
 .app-card-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 10px;
+  gap: 12px;
+  margin-top: 12px;
 }
 
 .app-time {
   font-size: 12px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .app-arrow {
-  color: #c8c9cc;
+  flex-shrink: 0;
+  font-size: 14px;
+  color: var(--zpy-ink-3);
 }
 </style>

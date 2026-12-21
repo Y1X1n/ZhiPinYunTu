@@ -18,6 +18,7 @@ import type {
   JobUpdatePayload,
   WorkType,
 } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { JOB_STATUS_LABEL, JOB_STATUS_TAG, WORK_TYPE_OPTIONS } from '../constants/labels';
 import { formatWeight, getErrorMessage, toDateInputValue, trimOrNull } from '../utils/format';
 
@@ -414,24 +415,22 @@ function onReload(): void {
 
 <template>
   <div class="job-edit-page" v-loading="loading">
-    <el-result
-      v-if="loadError && !loading"
-      icon="error"
-      title="职位信息加载失败"
-      :sub-title="loadError"
-    >
-      <template #extra>
+    <div v-if="loadError && !loading" class="zpy-card state-card">
+      <ZpyEmpty title="职位信息加载失败" :description="loadError">
         <el-button @click="goBack">返回列表</el-button>
         <el-button v-if="jobId !== null" type="primary" @click="onReload">重新加载</el-button>
-      </template>
-    </el-result>
+      </ZpyEmpty>
+    </div>
 
     <template v-else>
-      <div class="page-header">
-        <div class="page-header-left">
-          <el-button @click="goBack">返回列表</el-button>
-          <span class="page-title">{{ isEdit ? '编辑职位' : '新建职位' }}</span>
-          <el-tag v-if="jobStatus" :type="statusTag" effect="light">{{ statusLabel }}</el-tag>
+      <div class="page-head">
+        <div class="page-head-main">
+          <div class="page-head-side">
+            <el-button @click="goBack">返回列表</el-button>
+            <h2 class="page-head-title zpy-display">{{ isEdit ? '编辑职位' : '新建职位' }}</h2>
+            <el-tag v-if="jobStatus" :type="statusTag" effect="light">{{ statusLabel }}</el-tag>
+          </div>
+          <p class="page-head-desc">完善职位信息，可使用 AI 生成职位描述与岗位画像</p>
         </div>
       </div>
 
@@ -634,10 +633,12 @@ function onReload(): void {
 
               <div class="profile-block">
                 <div class="profile-label">能力维度</div>
-                <el-table v-if="profile.dimensions.length > 0" :data="profile.dimensions" size="small" border>
+                <el-table v-if="profile.dimensions.length > 0" :data="profile.dimensions" size="small">
                   <el-table-column prop="name" label="维度" width="180" />
                   <el-table-column label="权重" width="100" align="center">
-                    <template #default="{ row }">{{ formatWeight(row.weight) }}</template>
+                    <template #default="{ row }">
+                      <span class="zpy-num">{{ formatWeight(row.weight) }}</span>
+                    </template>
                   </el-table-column>
                   <el-table-column prop="requirement" label="要求说明" min-width="260" />
                 </el-table>
@@ -650,10 +651,11 @@ function onReload(): void {
                 <span v-else class="empty-text">暂无画像总结</span>
               </div>
             </template>
-            <el-empty
+            <ZpyEmpty
               v-else
+              compact
               description="尚未生成岗位画像，点击右上角「AI 生成职位描述与画像」生成"
-              :image-size="72"
+              :size="40"
             />
           </div>
         </el-card>
@@ -685,38 +687,12 @@ function onReload(): void {
   min-height: 240px;
 }
 
-.page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-
-.page-header-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.page-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #1f2d3d;
+.state-card {
+  padding: 16px;
 }
 
 .page-alert {
   margin-bottom: 16px;
-}
-
-.section-card {
-  margin-bottom: 16px;
-}
-
-.card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
 }
 
 .card-header-left {
@@ -726,15 +702,9 @@ function onReload(): void {
   gap: 10px;
 }
 
-.card-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: #1f2d3d;
-}
-
 .ai-hint {
   font-size: 12px;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .full-width {
@@ -746,20 +716,25 @@ function onReload(): void {
 }
 
 .profile-title {
-  margin-bottom: 12px;
+  margin-bottom: 16px;
   font-size: 14px;
-  font-weight: 600;
-  color: #1f2d3d;
+  font-weight: 500;
+  color: var(--zpy-ink);
 }
 
 .profile-block {
   margin-bottom: 16px;
 }
 
+.profile-block:last-child {
+  margin-bottom: 0;
+}
+
 .profile-label {
   margin-bottom: 8px;
-  font-size: 13px;
-  color: #606266;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--zpy-ink-3);
 }
 
 .skill-tags {
@@ -769,25 +744,25 @@ function onReload(): void {
 }
 
 .profile-summary {
+  padding: 12px 16px;
   margin: 0;
-  padding: 12px;
   font-size: 13px;
-  line-height: 1.7;
-  color: #606266;
+  line-height: 1.8;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
-  background-color: #f5f7fa;
-  border-radius: 4px;
-}
-
-.empty-text {
-  font-size: 13px;
-  color: #909399;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
 }
 
 .form-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 12px;
+  gap: 8px;
   padding: 4px 0 8px;
+}
+
+.form-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 </style>

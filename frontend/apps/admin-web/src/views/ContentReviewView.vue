@@ -11,6 +11,7 @@ import {
   rejectJobReview,
 } from '../api';
 import type { AdminJobDetailResult, JobReviewHitItem, JobReviewListItem } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { jobStatusMeta, reviewDecisionLabel, riskLevelMeta, workTypeLabel } from '../utils/dict';
 import { displayText, formatDateTime, formatSalary, formatWeight } from '../utils/format';
 
@@ -376,12 +377,22 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="content-review-page">
-    <el-card shadow="never" class="main-card">
-      <div class="toolbar">
+  <div class="admin-page content-review-page">
+    <header class="page-head">
+      <div class="page-head-main">
+        <h1 class="page-head-title zpy-display">职位内容风控</h1>
+        <p class="page-head-desc">审核待发布职位信息，查看风险等级、命中项与岗位画像</p>
+      </div>
+      <div class="page-head-actions">
+        <el-button :loading="loading" @click="onRefresh">刷新</el-button>
+      </div>
+    </header>
+
+    <section class="zpy-card admin-panel">
+      <div class="filter-bar">
         <el-input
           v-model="keyword"
-          class="toolbar-input"
+          class="filter-input"
           placeholder="搜索职位名称 / 公司名称"
           clearable
           @keyup.enter="onSearch"
@@ -389,51 +400,42 @@ onMounted(() => {
         />
         <el-button type="primary" @click="onSearch">搜索</el-button>
         <el-button @click="onReset">重置</el-button>
-        <div class="toolbar-spacer" />
-        <el-button :loading="loading" @click="onRefresh">刷新</el-button>
       </div>
 
-      <el-table
-        v-loading="loading"
-        :data="items"
-        row-key="jobId"
-        border
-        stripe
-        class="data-table"
-      >
-        <el-table-column prop="title" label="职位" min-width="170" show-overflow-tooltip>
+      <el-table v-loading="loading" :data="items" row-key="jobId" class="data-table">
+        <el-table-column prop="title" label="职位" min-width="160" show-overflow-tooltip>
           <template #default="{ row }">
-            {{ displayText(row.title) }}
+            <span class="cell-primary">{{ displayText(row.title) }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="companyName" label="公司" min-width="150" show-overflow-tooltip>
+        <el-table-column prop="companyName" label="公司" min-width="140" show-overflow-tooltip>
           <template #default="{ row }">
             {{ displayText(row.companyName) }}
           </template>
         </el-table-column>
-        <el-table-column prop="city" label="城市" min-width="90" show-overflow-tooltip>
+        <el-table-column prop="city" label="城市" min-width="80" show-overflow-tooltip>
           <template #default="{ row }">
             {{ displayText(row.city) }}
           </template>
         </el-table-column>
-        <el-table-column label="薪资（元/月）" min-width="140">
+        <el-table-column label="薪资（元/月）" min-width="130">
           <template #default="{ row }">
-            {{ formatSalary(row.salaryMin, row.salaryMax) }}
+            <span class="cell-time zpy-num">{{ formatSalary(row.salaryMin, row.salaryMax) }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="submittedAt" label="提交时间" min-width="160">
+        <el-table-column prop="submittedAt" label="提交时间" min-width="150">
           <template #default="{ row }">
-            {{ formatDateTime(row.submittedAt) }}
+            <span class="cell-time zpy-num">{{ formatDateTime(row.submittedAt) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="风险等级" width="100" align="center">
+        <el-table-column label="风险等级" width="90" align="center">
           <template #default="{ row }">
             <el-tag :type="riskLevelMeta(row.riskLevel).type" effect="light">
               {{ riskLevelMeta(row.riskLevel).label }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="命中项摘要" min-width="210">
+        <el-table-column label="命中项摘要" min-width="190">
           <template #default="{ row }">
             <span v-if="hitLabels(row.hitItems).length === 0" class="muted-text">-</span>
             <span v-else class="hit-summary">
@@ -448,13 +450,13 @@ onMounted(() => {
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="90" align="center" fixed="right">
+        <el-table-column label="操作" width="80" align="center" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="openDetail(row.jobId)">查看</el-button>
           </template>
         </el-table-column>
         <template #empty>
-          <el-empty :description="emptyText" :image-size="72" />
+          <ZpyEmpty :description="emptyText" compact />
         </template>
       </el-table>
 
@@ -464,11 +466,10 @@ onMounted(() => {
           :page-size="PAGE_SIZE"
           :total="total"
           layout="total, prev, pager, next, jumper"
-          background
           @current-change="onPageChange"
         />
       </div>
-    </el-card>
+    </section>
 
     <!-- 职位审核详情抽屉 -->
     <el-drawer
@@ -478,16 +479,13 @@ onMounted(() => {
       @closed="onDrawerClosed"
     >
       <div v-loading="detailLoading" class="drawer-body">
-        <el-result
+        <ZpyEmpty
           v-if="detailError && !activeJob"
-          icon="error"
           title="职位详情加载失败"
-          :sub-title="detailError"
+          :description="detailError"
         >
-          <template #extra>
-            <el-button type="primary" @click="reloadDetail">重试</el-button>
-          </template>
-        </el-result>
+          <el-button type="primary" @click="reloadDetail">重试</el-button>
+        </ZpyEmpty>
 
         <template v-else-if="activeJob">
           <!-- 职位信息 -->
@@ -512,7 +510,7 @@ onMounted(() => {
                 {{ displayText(activeJob.category) }}
               </el-descriptions-item>
               <el-descriptions-item label="薪资">
-                {{ salaryText }}
+                <span class="zpy-num">{{ salaryText }}</span>
               </el-descriptions-item>
               <el-descriptions-item label="工作类型">
                 {{ workTypeLabel(activeJob.workType) }}
@@ -524,7 +522,7 @@ onMounted(() => {
                 {{ displayText(activeJob.education) }}
               </el-descriptions-item>
               <el-descriptions-item label="招聘人数">
-                {{ activeJob.headcount ?? '-' }}
+                <span class="zpy-num">{{ activeJob.headcount ?? '-' }}</span>
               </el-descriptions-item>
               <el-descriptions-item v-if="activeJob.rejectReason" label="驳回原因" :span="2">
                 {{ activeJob.rejectReason }}
@@ -548,6 +546,7 @@ onMounted(() => {
                     :key="`${skill}-${idx}`"
                     size="small"
                     effect="plain"
+                    type="info"
                   >
                     {{ skill }}
                   </el-tag>
@@ -556,7 +555,12 @@ onMounted(() => {
               </div>
               <div class="block">
                 <div class="block-label">能力维度</div>
-                <el-table v-if="profile.dimensions.length > 0" :data="profile.dimensions" size="small" border>
+                <el-table
+                  v-if="profile.dimensions.length > 0"
+                  :data="profile.dimensions"
+                  size="small"
+                  class="mini-table"
+                >
                   <el-table-column prop="name" label="维度" min-width="110">
                     <template #default="{ row }">
                       {{ displayText(row.name) }}
@@ -564,7 +568,7 @@ onMounted(() => {
                   </el-table-column>
                   <el-table-column label="权重" width="86" align="center">
                     <template #default="{ row }">
-                      {{ formatWeight(row.weight) }}
+                      <span class="cell-time zpy-num">{{ formatWeight(row.weight) }}</span>
                     </template>
                   </el-table-column>
                   <el-table-column prop="requirement" label="要求" min-width="200">
@@ -580,7 +584,7 @@ onMounted(() => {
                 <p class="block-text">{{ profile.summary }}</p>
               </div>
             </template>
-            <el-empty v-else description="暂无岗位画像" :image-size="56" />
+            <ZpyEmpty v-else description="暂无岗位画像" compact />
           </section>
 
           <!-- 最新审核信息 -->
@@ -625,12 +629,12 @@ onMounted(() => {
                 <p class="block-text">{{ review.reason }}</p>
               </div>
             </template>
-            <el-empty v-else description="暂无审核信息" :image-size="56" />
+            <ZpyEmpty v-else description="暂无审核信息" compact />
           </section>
         </template>
 
-        <el-skeleton v-else-if="detailLoading" :rows="10" animated />
-        <el-empty v-else description="暂无职位详情" :image-size="64" />
+        <el-skeleton v-else-if="detailLoading" :rows="10" />
+        <ZpyEmpty v-else description="暂无职位详情" compact />
       </div>
 
       <template #footer>
@@ -730,44 +734,12 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.content-review-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.main-card {
-  border-radius: 6px;
-}
-
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 16px;
-}
-
-.toolbar-input {
+.filter-input {
   width: 280px;
-}
-
-.toolbar-spacer {
-  flex: 1;
 }
 
 .data-table {
   width: 100%;
-}
-
-.pagination-wrap {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
-}
-
-.muted-text {
-  font-size: 13px;
-  color: #909399;
 }
 
 .hit-summary {
@@ -795,46 +767,50 @@ onMounted(() => {
 .drawer-section + .drawer-section {
   margin-top: 24px;
   padding-top: 20px;
-  border-top: 1px solid #ebeef5;
+  border-top: 1px solid var(--zpy-line);
 }
 
 .section-title {
-  margin: 0 0 14px;
+  margin: 0 0 12px;
   font-size: 15px;
-  font-weight: 600;
-  color: #1f2d3d;
+  font-weight: 500;
+  color: var(--zpy-ink);
 }
 
 .block {
-  margin-top: 14px;
+  margin-top: 16px;
 }
 
 .block-label {
   margin-bottom: 8px;
   font-size: 13px;
-  font-weight: 600;
-  color: #606266;
+  font-weight: 500;
+  color: var(--zpy-ink-2);
 }
 
 .block-text {
   margin: 0;
   font-size: 13px;
   line-height: 1.7;
-  color: #303133;
+  color: var(--zpy-ink);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .job-description {
-  padding: 12px 14px;
+  padding: 12px 16px;
   font-size: 13px;
   line-height: 1.8;
-  color: #303133;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
-  background-color: #fafafa;
-  border: 1px solid #ebeef5;
-  border-radius: 6px;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
+}
+
+.mini-table {
+  width: 100%;
 }
 
 .skill-tags {
@@ -846,7 +822,7 @@ onMounted(() => {
 .hit-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -854,9 +830,9 @@ onMounted(() => {
 
 .hit-item {
   padding: 10px 12px;
-  background-color: #fff8f6;
-  border: 1px solid #fde2e2;
-  border-radius: 6px;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
 }
 
 .hit-head {
@@ -867,8 +843,8 @@ onMounted(() => {
 
 .hit-keyword {
   font-size: 13px;
-  font-weight: 600;
-  color: #303133;
+  font-weight: 500;
+  color: var(--zpy-ink);
   word-break: break-word;
 }
 
@@ -876,7 +852,7 @@ onMounted(() => {
   margin: 6px 0 0;
   font-size: 13px;
   line-height: 1.6;
-  color: #606266;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
 }

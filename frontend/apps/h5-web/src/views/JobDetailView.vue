@@ -13,6 +13,7 @@ import {
   unfavoriteJob,
 } from '../api';
 import type { JobDetail, Resume } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { JOB_REPORT_REASONS } from '../utils/constants';
 import { formatDateTime, formatSalary, formatWorkType, formatWeight, getErrorMessage, toText } from '../utils/format';
 import { goBackOr } from '../utils/navigation';
@@ -346,25 +347,29 @@ onMounted(() => {
       <van-loading size="24px" vertical>职位加载中…</van-loading>
     </div>
 
-    <van-empty v-else-if="gone" image="error" description="职位不存在或已下线">
-      <van-button round type="primary" size="small" @click="goJobs">看看其他职位</van-button>
-    </van-empty>
+    <ZpyEmpty
+      v-else-if="gone"
+      description="职位不存在或已下线"
+      tip="看看其他在招职位"
+      action-text="看看其他职位"
+      @action="goJobs"
+    />
 
     <div v-else-if="loadError" class="state-block">
       <p class="error-text">{{ loadError }}</p>
-      <van-button size="small" round type="primary" plain @click="loadJob">重试</van-button>
+      <van-button class="quiet-btn" size="small" plain type="primary" @click="loadJob">
+        重试
+      </van-button>
     </div>
 
     <template v-else-if="job">
       <section class="card job-hero">
         <div class="job-hero-head">
           <h1 class="job-title">{{ job.title }}</h1>
-          <span class="job-salary">{{ salaryText }}</span>
+          <span class="job-salary zpy-num">{{ salaryText }}</span>
         </div>
         <div v-if="metaTags.length > 0" class="job-tags">
-          <van-tag v-for="tag in metaTags" :key="tag" plain type="primary" round>
-            {{ tag }}
-          </van-tag>
+          <span v-for="tag in metaTags" :key="tag" class="outline-tag">{{ tag }}</span>
         </div>
         <p v-if="job.headcount && job.headcount > 0" class="job-headcount">
           招聘 {{ job.headcount }} 人
@@ -403,9 +408,7 @@ onMounted(() => {
         <div v-if="profileSkills.length > 0" class="profile-block">
           <h3 class="profile-label">技能要求</h3>
           <div class="profile-tags">
-            <van-tag v-for="skill in profileSkills" :key="skill" type="primary" plain size="medium">
-              {{ skill }}
-            </van-tag>
+            <span v-for="skill in profileSkills" :key="skill" class="outline-tag">{{ skill }}</span>
           </div>
         </div>
 
@@ -441,7 +444,6 @@ onMounted(() => {
           v-if="canFavorite"
           size="small"
           plain
-          round
           class="job-action-btn job-favorite-btn"
           :class="{ 'is-active': favorited }"
           :icon="favorited ? 'star' : 'star-o'"
@@ -451,7 +453,7 @@ onMounted(() => {
         >
           {{ favorited ? '已收藏' : '收藏' }}
         </van-button>
-        <van-button size="small" plain round class="job-action-btn job-report-btn" @click="openReport">
+        <van-button size="small" plain class="job-action-btn job-report-btn" @click="openReport">
           举报该职位
         </van-button>
       </div>
@@ -460,7 +462,6 @@ onMounted(() => {
     <div v-if="job && !gone" class="action-bar">
       <van-button
         block
-        round
         type="primary"
         :loading="resumesLoading"
         loading-text="加载简历..."
@@ -501,7 +502,6 @@ onMounted(() => {
         <div class="resume-sheet-actions">
           <van-button
             block
-            round
             type="primary"
             :loading="applying"
             loading-text="投递中..."
@@ -553,7 +553,6 @@ onMounted(() => {
         <div class="report-sheet-actions">
           <van-button
             block
-            round
             type="primary"
             :loading="reportSubmitting"
             loading-text="提交中..."
@@ -570,18 +569,14 @@ onMounted(() => {
 
 <style scoped>
 .job-detail-page {
-  padding-bottom: 84px;
-}
-
-.job-hero {
-  margin-top: 10px;
+  padding-bottom: 88px;
 }
 
 .job-hero-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 
 .job-title {
@@ -589,42 +584,57 @@ onMounted(() => {
   min-width: 0;
   margin: 0;
   font-size: 20px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.4;
-  color: #323233;
+  color: var(--zpy-ink);
   word-break: break-word;
 }
 
 .job-salary {
   flex-shrink: 0;
   font-size: 18px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.5;
-  color: #ff6b00;
+  color: var(--zpy-accent);
+  text-align: right;
 }
 
 .job-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 10px;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 .job-headcount {
-  margin: 10px 0 0;
+  margin: 12px 0 0;
   font-size: 13px;
-  color: #646566;
+  color: var(--zpy-ink-2);
 }
 
 .company-card {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 
 .company-card.clickable {
   cursor: pointer;
+  transition:
+    background-color var(--zpy-dur-fast) var(--zpy-ease),
+    border-color var(--zpy-dur-fast) var(--zpy-ease);
+}
+
+@media (hover: hover) {
+  .company-card.clickable:hover {
+    background-color: var(--zpy-surface-2);
+    border-color: var(--zpy-line-strong);
+  }
+}
+
+.company-card.clickable:active {
+  background-color: var(--zpy-surface-3);
 }
 
 .company-card-main {
@@ -636,7 +646,7 @@ onMounted(() => {
   overflow: hidden;
   font-size: 15px;
   font-weight: 600;
-  color: #323233;
+  color: var(--zpy-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -644,44 +654,42 @@ onMounted(() => {
 .company-card-meta {
   margin: 4px 0 0;
   font-size: 12px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .company-card-arrow {
   flex-shrink: 0;
-  color: #c8c9cc;
-}
-
-.job-section {
-  padding-bottom: 16px;
+  font-size: 14px;
+  color: var(--zpy-ink-3);
 }
 
 .job-description {
   margin: 0;
   font-size: 14px;
   line-height: 1.8;
-  color: #3c3d3f;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .profile-block + .profile-block {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid #f2f3f5;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--zpy-line);
 }
 
 .profile-label {
   margin: 0 0 8px;
   font-size: 13px;
   font-weight: 600;
-  color: #646566;
+  color: var(--zpy-ink-2);
+  letter-spacing: 0.02em;
 }
 
 .profile-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .dimension-list {
@@ -691,7 +699,7 @@ onMounted(() => {
 }
 
 .dimension-item + .dimension-item {
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
 .dimension-head {
@@ -703,21 +711,21 @@ onMounted(() => {
 
 .dimension-name {
   font-size: 14px;
-  font-weight: 600;
-  color: #323233;
+  font-weight: 500;
+  color: var(--zpy-ink);
 }
 
 .dimension-weight {
   flex-shrink: 0;
   font-size: 12px;
-  color: #1989fa;
+  color: var(--zpy-accent);
 }
 
 .dimension-req {
   margin: 4px 0 0;
   font-size: 13px;
   line-height: 1.6;
-  color: #646566;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -726,7 +734,7 @@ onMounted(() => {
   margin: 0;
   font-size: 14px;
   line-height: 1.7;
-  color: #3c3d3f;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -738,7 +746,7 @@ onMounted(() => {
 .resume-sheet-tip {
   margin: 0 4px 10px;
   font-size: 13px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .resume-sheet-actions {
@@ -746,30 +754,39 @@ onMounted(() => {
   padding: 0 4px;
 }
 
+.resume-sheet-actions .van-button,
+.report-sheet-actions .van-button {
+  height: 44px;
+  font-size: 15px;
+  border-radius: var(--van-radius-md);
+}
+
 .job-actions-row {
   display: flex;
   justify-content: center;
   gap: 12px;
-  padding: 14px 12px 0;
+  padding: 16px 16px 0;
 }
 
-.job-action-btn {
+.job-action-btn.van-button {
+  height: 32px;
   margin-left: 0;
+  padding: 0 12px;
+  font-size: 12px;
+  color: var(--zpy-ink-2);
+  background-color: var(--zpy-surface);
+  border-color: var(--zpy-line-strong);
+  border-radius: var(--van-radius-md);
 }
 
-.job-favorite-btn {
-  color: #969799;
-  border-color: #dcdee0;
+.job-report-btn.van-button:active {
+  background-color: var(--zpy-surface-3);
 }
 
-.job-report-btn {
-  color: #969799;
-  border-color: #dcdee0;
-}
-
-.job-favorite-btn.is-active {
-  color: #ff976a;
-  border-color: #ff976a;
+.job-favorite-btn.is-active.van-button {
+  color: var(--zpy-accent);
+  background-color: var(--zpy-accent-soft);
+  border-color: var(--zpy-accent-line);
 }
 
 .report-sheet {
@@ -779,7 +796,7 @@ onMounted(() => {
 .report-sheet-tip {
   margin: 0 4px 8px;
   font-size: 13px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .report-detail {
@@ -788,9 +805,10 @@ onMounted(() => {
 }
 
 .report-detail-field {
-  padding: 8px 10px;
-  background-color: #f7f8fa;
-  border-radius: 8px;
+  padding: 8px 12px;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--van-radius-md);
 }
 
 .report-sheet-actions {

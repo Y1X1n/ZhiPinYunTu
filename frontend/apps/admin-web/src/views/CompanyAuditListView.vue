@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { ApiError, fetchCompanyAudits, freezeCompany, unfreezeCompany } from '../api';
 import type { AuditTabStatus, CompanyAuditListItem } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { certStatusMeta } from '../utils/dict';
 import { displayText, formatDateTime } from '../utils/format';
 
@@ -172,16 +173,26 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="audit-list-page">
-    <el-card shadow="never" class="main-card">
-      <el-tabs v-model="activeStatus" class="status-tabs" @tab-change="onTabChange">
+  <div class="admin-page audit-list-page">
+    <header class="page-head">
+      <div class="page-head-main">
+        <h1 class="page-head-title zpy-display">企业认证审核</h1>
+        <p class="page-head-desc">核验企业提交的认证资料与资质文件，已认证企业可冻结或解冻</p>
+      </div>
+      <div class="page-head-actions">
+        <el-button :loading="loading" @click="onRefresh">刷新</el-button>
+      </div>
+    </header>
+
+    <section class="zpy-card admin-panel">
+      <el-tabs v-model="activeStatus" class="panel-tabs" @tab-change="onTabChange">
         <el-tab-pane v-for="tab in TABS" :key="tab.value" :label="tab.label" :name="tab.value" />
       </el-tabs>
 
-      <div class="toolbar">
+      <div class="filter-bar">
         <el-input
           v-model="keyword"
-          class="toolbar-input"
+          class="filter-input"
           placeholder="搜索企业名称"
           clearable
           @keyup.enter="onSearch"
@@ -189,49 +200,40 @@ onMounted(() => {
         />
         <el-button type="primary" @click="onSearch">搜索</el-button>
         <el-button @click="onReset">重置</el-button>
-        <div class="toolbar-spacer" />
-        <el-button :loading="loading" @click="onRefresh">刷新</el-button>
       </div>
 
-      <el-table
-        v-loading="loading"
-        :data="items"
-        row-key="id"
-        border
-        stripe
-        class="data-table"
-      >
-        <el-table-column prop="name" label="企业名称" min-width="180" show-overflow-tooltip>
+      <el-table v-loading="loading" :data="items" row-key="id" class="data-table">
+        <el-table-column prop="name" label="企业名称" min-width="170" show-overflow-tooltip>
           <template #default="{ row }">
-            {{ displayText(row.name) }}
+            <span class="cell-primary">{{ displayText(row.name) }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="creditCode" label="统一社会信用代码" min-width="190" show-overflow-tooltip>
+        <el-table-column prop="creditCode" label="统一社会信用代码" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">
-            {{ displayText(row.creditCode) }}
+            <span class="cell-code">{{ displayText(row.creditCode) }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="industry" label="行业" min-width="110" show-overflow-tooltip>
+        <el-table-column prop="industry" label="行业" min-width="100" show-overflow-tooltip>
           <template #default="{ row }">
             {{ displayText(row.industry) }}
           </template>
         </el-table-column>
-        <el-table-column prop="scale" label="规模" min-width="100" show-overflow-tooltip>
+        <el-table-column prop="scale" label="规模" min-width="90" show-overflow-tooltip>
           <template #default="{ row }">
             {{ displayText(row.scale) }}
           </template>
         </el-table-column>
-        <el-table-column prop="city" label="城市" min-width="90" show-overflow-tooltip>
+        <el-table-column prop="city" label="城市" min-width="80" show-overflow-tooltip>
           <template #default="{ row }">
             {{ displayText(row.city) }}
           </template>
         </el-table-column>
-        <el-table-column prop="submittedAt" label="提交时间" min-width="160">
+        <el-table-column prop="submittedAt" label="提交时间" min-width="150">
           <template #default="{ row }">
-            {{ formatDateTime(row.submittedAt) }}
+            <span class="cell-time zpy-num">{{ formatDateTime(row.submittedAt) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="140" align="center">
+        <el-table-column label="状态" width="130" align="center">
           <template #default="{ row }">
             <div class="status-tags">
               <el-tag :type="certStatusMeta(row.certStatus).type" effect="light">
@@ -268,7 +270,7 @@ onMounted(() => {
           </template>
         </el-table-column>
         <template #empty>
-          <el-empty :description="emptyText" :image-size="72" />
+          <ZpyEmpty :description="emptyText" compact />
         </template>
       </el-table>
 
@@ -278,11 +280,10 @@ onMounted(() => {
           :page-size="PAGE_SIZE"
           :total="total"
           layout="total, prev, pager, next, jumper"
-          background
           @current-change="onPageChange"
         />
       </div>
-    </el-card>
+    </section>
 
     <!-- 冻结弹窗：原因选填（未填写时按「平台风控」通知企业） -->
     <el-dialog
@@ -318,33 +319,8 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.audit-list-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.main-card {
-  border-radius: 6px;
-}
-
-.status-tabs {
-  margin-bottom: 4px;
-}
-
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 16px;
-}
-
-.toolbar-input {
+.filter-input {
   width: 260px;
-}
-
-.toolbar-spacer {
-  flex: 1;
 }
 
 .data-table {
@@ -360,15 +336,9 @@ onMounted(() => {
 }
 
 .freeze-tip {
-  margin: 0 0 14px;
+  margin: 0 0 16px;
   font-size: 13px;
   line-height: 1.7;
-  color: #606266;
-}
-
-.pagination-wrap {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
+  color: var(--zpy-ink-2);
 }
 </style>

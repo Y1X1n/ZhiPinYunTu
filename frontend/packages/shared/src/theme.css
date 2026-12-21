@@ -1,0 +1,339 @@
+/* ============================================================
+ * 智聘云图 · 共享主题（@zpy/shared/theme.css）
+ * 方向：云图与坐标纸 —— 暖纸底、墨蓝单强调色、宋体品牌字、等宽数字
+ * 使用：在 element-plus / vant 样式之后、各 app global.css 之前引入
+ * 规范见 docs/DESIGN_SYSTEM.md
+ * ============================================================ */
+
+:root {
+  /* ---- 中性色（暖纸石墨梯队） ---- */
+  --zpy-paper: #f5f2eb;
+  --zpy-surface: #ffffff;
+  --zpy-surface-2: #fbfaf6;
+  --zpy-surface-3: #f1eee6;
+  --zpy-ink: #1d2129;
+  --zpy-ink-2: #5a6068;
+  --zpy-ink-3: #8e9299;
+  --zpy-line: rgba(29, 33, 41, 0.08);
+  --zpy-line-strong: rgba(29, 33, 41, 0.14);
+
+  /* ---- 唯一强调色：墨蓝 ---- */
+  --zpy-accent: #2946c4;
+  --zpy-accent-strong: #1e369c;
+  --zpy-accent-soft: #eaedfa;
+  --zpy-accent-line: rgba(41, 70, 196, 0.35);
+
+  /* ---- 语义色（低饱和，只表达含义） ---- */
+  --zpy-success: #2e7d5b;
+  --zpy-success-soft: #e7f2ec;
+  --zpy-warning: #b5761b;
+  --zpy-warning-soft: #f7efdf;
+  --zpy-danger: #b43c36;
+  --zpy-danger-soft: #f8e9e8;
+
+  /* ---- 圆角 / 阴影 ---- */
+  --zpy-radius-sm: 6px;
+  --zpy-radius: 10px;
+  --zpy-radius-lg: 14px;
+  --zpy-radius-xl: 18px;
+  --zpy-shadow-xs: 0 1px 2px rgba(24, 28, 40, 0.04);
+  --zpy-shadow-sm: 0 1px 2px rgba(24, 28, 40, 0.05), 0 8px 24px -14px rgba(24, 28, 40, 0.16);
+  --zpy-shadow-md: 0 2px 4px rgba(24, 28, 40, 0.05), 0 18px 44px -20px rgba(24, 28, 40, 0.22);
+
+  /* ---- 字体 ---- */
+  --zpy-font: 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --zpy-font-display: 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', serif;
+  --zpy-font-mono: 'Cascadia Mono', 'Cascadia Code', Consolas, ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* ---- 动效 ---- */
+  --zpy-ease: cubic-bezier(0.2, 0.6, 0.2, 1);
+  --zpy-dur-fast: 120ms;
+  --zpy-dur: 200ms;
+
+  /* ============================================================
+   * Element Plus 变量覆盖
+   * ============================================================ */
+  --el-color-primary: #2946c4;
+  --el-color-primary-light-3: #5b71d6;
+  --el-color-primary-light-5: #8f9ee4;
+  --el-color-primary-light-7: #bfc8ef;
+  --el-color-primary-light-8: #d4daf5;
+  --el-color-primary-light-9: #eaedfa;
+  --el-color-primary-dark-2: #1e369c;
+  --el-color-success: #2e7d5b;
+  --el-color-success-light-3: #62a184;
+  --el-color-success-light-5: #96c2ad;
+  --el-color-success-light-7: #c5ddd2;
+  --el-color-success-light-8: #d8e9e1;
+  --el-color-success-light-9: #e7f2ec;
+  --el-color-success-dark-2: #25664a;
+  --el-color-warning: #b5761b;
+  --el-color-warning-light-3: #c9984d;
+  --el-color-warning-light-5: #d9b88a;
+  --el-color-warning-light-7: #e8d5b6;
+  --el-color-warning-light-8: #f0e2cf;
+  --el-color-warning-light-9: #f7efdf;
+  --el-color-warning-dark-2: #915e16;
+  --el-color-danger: #b43c36;
+  --el-color-danger-light-3: #c76f6b;
+  --el-color-danger-light-5: #da9e9b;
+  --el-color-danger-light-7: #ecc6c4;
+  --el-color-danger-light-8: #f3d8d6;
+  --el-color-danger-light-9: #f8e9e8;
+  --el-color-danger-dark-2: #90302b;
+  --el-color-error: #b43c36;
+  --el-color-error-light-3: #c76f6b;
+  --el-color-error-light-5: #da9e9b;
+  --el-color-error-light-7: #ecc6c4;
+  --el-color-error-light-8: #f3d8d6;
+  --el-color-error-light-9: #f8e9e8;
+  --el-color-error-dark-2: #90302b;
+  --el-color-info: #5a6068;
+  --el-color-info-light-3: #838890;
+  --el-color-info-light-5: #a9adb3;
+  --el-color-info-light-7: #cdd0d3;
+  --el-color-info-light-8: #dee0e2;
+  --el-color-info-light-9: #eff0f1;
+  --el-color-info-dark-2: #484d54;
+  --el-text-color-primary: #1d2129;
+  --el-text-color-regular: #3d434c;
+  --el-text-color-secondary: #5a6068;
+  --el-text-color-placeholder: #a0a4ab;
+  --el-text-color-disabled: #c0c4cc;
+  --el-border-color: rgba(29, 33, 41, 0.14);
+  --el-border-color-light: rgba(29, 33, 41, 0.1);
+  --el-border-color-lighter: rgba(29, 33, 41, 0.08);
+  --el-border-color-extra-light: rgba(29, 33, 41, 0.05);
+  --el-border-color-hover: rgba(29, 33, 41, 0.24);
+  --el-fill-color: #f1eee6;
+  --el-fill-color-light: #f7f5ef;
+  --el-fill-color-lighter: #faf8f3;
+  --el-fill-color-extra-light: #fcfbf8;
+  --el-fill-color-dark: #e9e5db;
+  --el-fill-color-darker: #e2ddd2;
+  --el-fill-color-blank: #ffffff;
+  --el-bg-color: #ffffff;
+  --el-bg-color-page: #f5f2eb;
+  --el-bg-color-overlay: #ffffff;
+  --el-border-radius-base: 8px;
+  --el-border-radius-small: 6px;
+  --el-border-radius-round: 20px;
+  --el-font-family: var(--zpy-font);
+  --el-box-shadow: 0 2px 4px rgba(24, 28, 40, 0.05), 0 18px 44px -20px rgba(24, 28, 40, 0.22);
+  --el-box-shadow-light: 0 1px 2px rgba(24, 28, 40, 0.05), 0 8px 24px -14px rgba(24, 28, 40, 0.16);
+  --el-box-shadow-lighter: 0 1px 2px rgba(24, 28, 40, 0.05);
+  --el-overlay-color-lighter: rgba(29, 33, 41, 0.42);
+
+  /* ============================================================
+   * Vant 变量覆盖
+   * ============================================================ */
+  --van-primary-color: #2946c4;
+  --van-blue: #2946c4;
+  --van-text-color: #1d2129;
+  --van-text-color-2: #5a6068;
+  --van-text-color-3: #8e9299;
+  --van-background: #f5f2eb;
+  --van-background-2: #ffffff;
+  --van-border-color: rgba(29, 33, 41, 0.08);
+  --van-active-color: #f1eee6;
+  --van-radius-sm: 4px;
+  --van-radius-md: 8px;
+  --van-radius-lg: 12px;
+  --van-nav-bar-background: #ffffff;
+  --van-nav-bar-title-text-color: #1d2129;
+  --van-nav-bar-title-font-size: 17px;
+  --van-nav-bar-icon-color: #1d2129;
+  --van-nav-bar-height: 48px;
+  --van-tabbar-background: #ffffff;
+  --van-tabbar-item-text-color: #8e9299;
+  --van-tabbar-item-active-color: #2946c4;
+  --van-tabs-bottom-bar-color: #2946c4;
+  --van-tabs-line-height: 42px;
+  --van-switch-on-background: #2946c4;
+  --van-button-primary-background: #2946c4;
+  --van-button-primary-border-color: #2946c4;
+  --van-dialog-radius: 14px;
+  --van-popup-round-radius: 16px;
+  --van-cell-text-color: #1d2129;
+  --van-cell-value-color: #5a6068;
+  --van-cell-label-color: #8e9299;
+  --van-cell-group-inset-radius: 14px;
+  --van-field-label-color: #3d434c;
+  --van-field-input-text-color: #1d2129;
+  --van-field-placeholder-text-color: #a0a4ab;
+  --van-search-background: transparent;
+  --van-search-content-background: #f1eee6;
+  --van-tag-primary-color: #2946c4;
+  --van-tag-danger-color: #b43c36;
+  --van-tag-success-color: #2e7d5b;
+  --van-tag-warning-color: #b5761b;
+  --van-skeleton-paragraph-background: #ece8df;
+}
+
+/* ============================================================
+ * 基础
+ * ============================================================ */
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  font-family: var(--zpy-font);
+  color: var(--zpy-ink);
+  background-color: var(--zpy-paper);
+  font-size: 14px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background: rgba(41, 70, 196, 0.16);
+}
+
+:focus-visible {
+  outline: 2px solid var(--zpy-accent-line);
+  outline-offset: 2px;
+}
+
+/* 细滚动条（PC 端） */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(29, 33, 41, 0.16);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 8px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(29, 33, 41, 0.28);
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+/* ============================================================
+ * 云图签名（signature）：坐标环标记 + 等高线纹理 + 等宽数字 + 宋体标题
+ * ============================================================ */
+
+/* 云图坐标环：三道等高线 + 十字坐标（用 mask 让颜色跟随 currentColor） */
+.zpy-mark {
+  display: inline-block;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  background-color: currentColor;
+  -webkit-mask: var(--zpy-mark-svg) center / contain no-repeat;
+  mask: var(--zpy-mark-svg) center / contain no-repeat;
+  vertical-align: -0.12em;
+}
+:root {
+  --zpy-mark-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.2c4.7 0 8.5 3.5 8.5 8 0 3.1-1 6.6-4 7.8-3.4 1.4-7.4.8-9.9-2.3-2.3-2.7-3-6.2-1.6-9.1C6.4 5 8.9 3.2 12 3.2Z'/%3E%3Cpath d='M12 6.3c2.6 0 4.8 1.9 4.8 4.6 0 1.9-.5 3.6-2 4.5-2 1.1-4.3.6-5.6-1.3-1.3-1.8-1.3-4.3.1-6.1.7-.9 1.6-1.7 2.7-1.7Z'/%3E%3Cpath d='M12 9.2v5.6M9.2 12h5.6'/%3E%3Ccircle cx='12' cy='12' r='1.1' fill='black' stroke='none'/%3E%3C/svg%3E");
+}
+
+/* 品牌宋体字 */
+.zpy-display {
+  font-family: var(--zpy-font-display);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+/* 等宽数字（坐标刻度感） */
+.zpy-num {
+  font-family: var(--zpy-font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+/* 等高线纹理背景（用于登录品牌区 / 空状态等「时刻」，不铺满应用内容） */
+.zpy-contour {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='720' height='520' viewBox='0 0 720 520' fill='none'%3E%3Cg stroke='%231d2129' stroke-opacity='.07' stroke-width='1.2'%3E%3Cpath d='M-20 76C90 40 168 118 282 96s170-86 268-56 128 92 210 80'/%3E%3Cpath d='M-20 138C82 102 186 166 300 142s178-80 264-44 120 78 190 70'/%3E%3Cpath d='M-20 206C96 176 190 232 310 206s160-72 250-36 122 70 188 66'/%3E%3Cpath d='M-20 278C84 252 200 302 322 276s166-68 246-30 120 64 184 58'/%3E%3Cpath d='M-20 352C92 328 198 372 316 348s172-58 256-22 114 56 176 52'/%3E%3Cpath d='M-20 426C88 406 206 444 326 422s170-46 250-12 110 48 172 46'/%3E%3Cpath d='M-20 498C96 482 210 512 334 494s160-36 244-4 106 36 168 36'/%3E%3C/g%3E%3Cg stroke='%232946c4' stroke-opacity='.22' stroke-width='1.2'%3E%3Cpath d='M-20 172C104 142 194 196 312 172s162-70 250-36 122 64 186 60'/%3E%3Cpath d='M-20 388C100 366 202 404 320 382s170-50 252-16 112 50 174 48'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 720px 520px;
+  background-repeat: repeat;
+}
+
+/* 应用内通用纸张卡片 */
+.zpy-card {
+  background: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius-lg);
+  box-shadow: var(--zpy-shadow-xs);
+}
+
+/* 小号元信息眉标（不用全大写宽字距） */
+.zpy-eyebrow {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--zpy-ink-3);
+  letter-spacing: 0.02em;
+}
+
+/* ============================================================
+ * Element Plus 细部统一
+ * ============================================================ */
+.el-card {
+  --el-card-border-radius: var(--zpy-radius-lg);
+  --el-card-border-color: var(--zpy-line);
+  --el-card-padding: 20px;
+  box-shadow: var(--zpy-shadow-xs) !important;
+}
+.el-button {
+  font-weight: 500;
+  border-radius: 8px;
+}
+.el-button--primary {
+  --el-button-hover-bg-color: var(--zpy-accent-strong);
+  --el-button-hover-border-color: var(--zpy-accent-strong);
+  --el-button-active-bg-color: #172b7e;
+  --el-button-active-border-color: #172b7e;
+}
+.el-tag {
+  border-radius: 6px;
+  font-weight: 500;
+}
+.el-dialog {
+  --el-dialog-border-radius: 14px;
+  --el-dialog-padding-primary: 20px;
+}
+.el-message-box {
+  --el-messagebox-border-radius: 14px;
+  padding: 20px;
+}
+.el-drawer {
+  --el-drawer-padding-primary: 20px;
+}
+.el-popper.is-light {
+  border-color: var(--zpy-line);
+}
+.el-table {
+  --el-table-header-bg-color: var(--zpy-surface-2);
+  --el-table-header-text-color: var(--zpy-ink-2);
+  --el-table-row-hover-bg-color: var(--zpy-surface-2);
+  --el-table-border-color: var(--zpy-line);
+  font-size: 13px;
+}
+.el-table th.el-table__cell {
+  font-weight: 500;
+}
+.el-tabs__item {
+  font-weight: 500;
+}
+.el-tabs__nav-wrap::after {
+  height: 1px;
+  background-color: var(--zpy-line);
+}
+.el-form-item__label {
+  color: var(--zpy-ink-2);
+}
+.el-input__inner,
+.el-textarea__inner {
+  color: var(--zpy-ink);
+}
+.el-descriptions__label {
+  color: var(--zpy-ink-2) !important;
+  font-weight: 400 !important;
+}
+.el-empty__description p {
+  color: var(--zpy-ink-3);
+}

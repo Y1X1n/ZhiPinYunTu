@@ -4,7 +4,8 @@ import { useRouter } from 'vue-router';
 import { showToast } from 'vant';
 import { getMyFavorites } from '../api';
 import type { FavoriteJobItem } from '../api';
-import { jobStatusLabel } from '../utils/constants';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
+import { jobStatusLabel, softTagTone } from '../utils/constants';
 import {
   formatDateTime,
   formatSalary,
@@ -137,13 +138,18 @@ onMounted(() => {
 
     <div v-else-if="errorMessage" class="state-block">
       <p class="error-text">{{ errorMessage }}</p>
-      <van-button size="small" round type="primary" plain @click="loadFirstPage">重试</van-button>
+      <van-button class="quiet-btn" size="small" plain type="primary" @click="loadFirstPage">
+        重试
+      </van-button>
     </div>
 
-    <van-empty v-else-if="items.length === 0" description="还没有收藏的职位">
-      <p class="favorites-empty-tip">看到心仪的职位点击「收藏」，方便随时回来查看</p>
-      <van-button round type="primary" size="small" @click="goJobs">去逛职位</van-button>
-    </van-empty>
+    <ZpyEmpty
+      v-else-if="items.length === 0"
+      description="还没有收藏的职位"
+      tip="看到心仪的职位点击「收藏」，方便随时回来查看"
+      action-text="去逛职位"
+      @action="goJobs"
+    />
 
     <div v-else class="favorites-list">
       <article
@@ -158,30 +164,21 @@ onMounted(() => {
       >
         <div class="favorite-card-head">
           <h2 class="favorite-title">{{ item.title }}</h2>
-          <span class="favorite-salary">{{ salaryTextOf(item) }}</span>
+          <span class="favorite-salary zpy-num">{{ salaryTextOf(item) }}</span>
         </div>
         <p class="favorite-company">
           <span class="favorite-company-name">{{ companyNameOf(item) }}</span>
           <span v-if="toText(item.city)" class="favorite-city">{{ item.city }}</span>
         </p>
         <div v-if="!isPublished(item) || metaTagsOf(item).length > 0" class="favorite-tags">
-          <van-tag
+          <span
             v-if="!isPublished(item)"
-            :type="inactiveTagType(item)"
-            round
-            class="favorite-status-tag"
+            class="soft-tag"
+            :class="softTagTone(inactiveTagType(item))"
           >
             {{ inactiveLabel(item) }}
-          </van-tag>
-          <van-tag
-            v-for="tag in metaTagsOf(item)"
-            :key="tag"
-            plain
-            type="primary"
-            size="medium"
-          >
-            {{ tag }}
-          </van-tag>
+          </span>
+          <span v-for="tag in metaTagsOf(item)" :key="tag" class="outline-tag">{{ tag }}</span>
         </div>
         <div class="favorite-card-foot">
           <span class="favorite-time">
@@ -194,10 +191,9 @@ onMounted(() => {
       <div class="list-more">
         <van-button
           v-if="hasMore"
+          class="quiet-btn"
           size="small"
-          round
           plain
-          type="primary"
           :loading="loadingMore"
           loading-text="加载中..."
           @click="loadMore"
@@ -215,52 +211,58 @@ onMounted(() => {
   padding-bottom: 12px;
 }
 
-.favorites-empty-tip {
-  margin: 0 0 4px;
-  font-size: 12px;
-  color: #969799;
-}
-
 .favorites-list {
-  padding: 12px 12px 4px;
+  padding: 16px 16px 4px;
 }
 
 .favorite-card {
-  margin-bottom: 10px;
-  padding: 14px;
-  background-color: #ffffff;
-  border-radius: 10px;
+  margin-bottom: 12px;
+  padding: 16px 20px;
   cursor: pointer;
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius-lg);
+  transition:
+    background-color var(--zpy-dur-fast) var(--zpy-ease),
+    border-color var(--zpy-dur-fast) var(--zpy-ease);
+}
+
+@media (hover: hover) {
+  .favorite-card:hover {
+    background-color: var(--zpy-surface-2);
+    border-color: var(--zpy-line-strong);
+  }
 }
 
 .favorite-card:active {
-  background-color: #f7f8fa;
+  background-color: var(--zpy-surface-3);
 }
 
 .favorite-card.is-inactive {
-  background-color: #f4f5f6;
-}
-
-.favorite-card.is-inactive:active {
-  background-color: #eef0f2;
+  background-color: var(--zpy-surface-2);
 }
 
 .favorite-card.is-inactive .favorite-title,
 .favorite-card.is-inactive .favorite-salary {
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .favorite-card.is-inactive .favorite-company,
-.favorite-card.is-inactive .favorite-tags :deep(.van-tag--primary) {
-  color: #c8c9cc;
-  border-color: #e5e6eb;
+.favorite-card.is-inactive .favorite-city {
+  color: var(--zpy-ink-3);
+}
+
+.favorite-card.is-inactive .outline-tag {
+  color: var(--zpy-ink-3);
+  background-color: transparent;
+  border-color: var(--zpy-line);
 }
 
 .favorite-card-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 
 .favorite-title {
@@ -271,17 +273,18 @@ onMounted(() => {
   font-size: 16px;
   font-weight: 600;
   line-height: 1.4;
-  color: #323233;
+  color: var(--zpy-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .favorite-salary {
   flex-shrink: 0;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
-  line-height: 1.4;
-  color: #ff6b00;
+  line-height: 1.5;
+  color: var(--zpy-accent);
+  text-align: right;
 }
 
 .favorite-company {
@@ -290,7 +293,8 @@ onMounted(() => {
   gap: 8px;
   margin: 8px 0 0;
   font-size: 13px;
-  color: #646566;
+  line-height: 1.5;
+  color: var(--zpy-ink-2);
 }
 
 .favorite-company-name {
@@ -301,35 +305,40 @@ onMounted(() => {
 
 .favorite-city {
   flex-shrink: 0;
-  color: #969799;
+  color: var(--zpy-ink-3);
+}
+
+.favorite-city::before {
+  margin-right: 8px;
+  color: var(--zpy-ink-3);
+  content: '·';
 }
 
 .favorite-tags {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin-top: 10px;
-}
-
-.favorite-status-tag {
-  flex-shrink: 0;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 .favorite-card-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 10px;
+  gap: 12px;
+  margin-top: 12px;
 }
 
 .favorite-time {
   min-height: 1em;
   font-size: 12px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .favorite-arrow {
-  color: #c8c9cc;
+  flex-shrink: 0;
+  font-size: 14px;
+  color: var(--zpy-ink-3);
 }
 </style>

@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { ApiError, fetchAdminReports, handleAdminReport } from '../api';
 import type { JobReportItem, ReportHandlePayload, ReportStatus } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { reportStatusMeta } from '../utils/dict';
 import { displayText, formatDateTime } from '../utils/format';
 
@@ -173,47 +174,45 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="reports-page">
-    <el-card shadow="never" class="main-card">
-      <el-tabs v-model="activeStatus" class="status-tabs" @tab-change="onTabChange">
+  <div class="admin-page reports-page">
+    <header class="page-head">
+      <div class="page-head-main">
+        <h1 class="page-head-title zpy-display">职位举报处置</h1>
+        <p class="page-head-desc">核实职位举报内容并处置，支持下架职位、标记已处理或忽略举报</p>
+      </div>
+      <div class="page-head-actions">
+        <el-button :loading="loading" @click="onRefresh">刷新</el-button>
+      </div>
+    </header>
+
+    <section class="zpy-card admin-panel">
+      <el-tabs v-model="activeStatus" class="panel-tabs" @tab-change="onTabChange">
         <el-tab-pane v-for="tab in TABS" :key="tab.value" :label="tab.label" :name="tab.value" />
       </el-tabs>
 
-      <div class="toolbar">
-        <div class="toolbar-spacer" />
-        <el-button :loading="loading" @click="onRefresh">刷新</el-button>
-      </div>
-
-      <el-table
-        v-loading="loading"
-        :data="items"
-        row-key="id"
-        border
-        stripe
-        class="data-table"
-      >
-        <el-table-column label="职位" min-width="200">
+      <el-table v-loading="loading" :data="items" row-key="id" class="data-table">
+        <el-table-column label="职位" min-width="190">
           <template #default="{ row }">
-            <div class="job-title">{{ displayText(row.jobTitle) }}</div>
-            <div class="muted-text">职位 ID：{{ displayText(row.jobId) }}</div>
+            <div class="cell-primary">{{ displayText(row.jobTitle) }}</div>
+            <div class="cell-sub">职位 ID：<span class="zpy-num">{{ displayText(row.jobId) }}</span></div>
           </template>
         </el-table-column>
-        <el-table-column prop="reason" label="举报原因" min-width="130" show-overflow-tooltip>
+        <el-table-column prop="reason" label="举报原因" min-width="120" show-overflow-tooltip>
           <template #default="{ row }">
             {{ displayText(row.reason) }}
           </template>
         </el-table-column>
-        <el-table-column prop="detail" label="补充说明" min-width="220" show-overflow-tooltip>
+        <el-table-column prop="detail" label="补充说明" min-width="200" show-overflow-tooltip>
           <template #default="{ row }">
             {{ displayText(row.detail) }}
           </template>
         </el-table-column>
-        <el-table-column prop="createdAt" label="举报时间" min-width="150">
+        <el-table-column prop="createdAt" label="举报时间" min-width="148">
           <template #default="{ row }">
-            {{ formatDateTime(row.createdAt) }}
+            <span class="cell-time zpy-num">{{ formatDateTime(row.createdAt) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="94" align="center">
+        <el-table-column label="状态" width="90" align="center">
           <template #default="{ row }">
             <el-tag :type="reportStatusMeta(row.status).type" effect="light">
               {{ reportStatusMeta(row.status).label }}
@@ -223,7 +222,7 @@ onMounted(() => {
         <el-table-column label="处理信息" min-width="190">
           <template #default="{ row }">
             <template v-if="row.status !== 'PENDING'">
-              <div>{{ formatDateTime(row.handledAt) }}</div>
+              <div class="cell-time zpy-num">{{ formatDateTime(row.handledAt) }}</div>
               <div
                 v-if="row.handleNote"
                 class="muted-text cell-ellipsis"
@@ -236,7 +235,7 @@ onMounted(() => {
             <span v-else class="muted-text">-</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="90" align="center" fixed="right">
+        <el-table-column label="操作" width="80" align="center" fixed="right">
           <template #default="{ row }">
             <el-button
               v-if="row.status === 'PENDING'"
@@ -251,7 +250,7 @@ onMounted(() => {
           </template>
         </el-table-column>
         <template #empty>
-          <el-empty :description="emptyText" :image-size="72" />
+          <ZpyEmpty :description="emptyText" compact />
         </template>
       </el-table>
 
@@ -261,11 +260,10 @@ onMounted(() => {
           :page-size="PAGE_SIZE"
           :total="total"
           layout="total, prev, pager, next, jumper"
-          background
           @current-change="onPageChange"
         />
       </div>
-    </el-card>
+    </section>
 
     <!-- 处置举报弹窗 -->
     <el-dialog
@@ -280,7 +278,9 @@ onMounted(() => {
       <div v-if="handleTarget" class="target-info">
         <div class="target-job">
           职位：{{ displayText(handleTarget.jobTitle) }}
-          <span class="muted-text">（ID：{{ displayText(handleTarget.jobId) }}）</span>
+          <span class="muted-text">
+            （ID：<span class="zpy-num">{{ displayText(handleTarget.jobId) }}</span>）
+          </span>
         </div>
         <div class="target-row">举报原因：{{ displayText(handleTarget.reason) }}</div>
         <div v-if="handleTarget.detail" class="target-row">补充说明：{{ handleTarget.detail }}</div>
@@ -315,50 +315,8 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.reports-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.main-card {
-  border-radius: 6px;
-}
-
-.status-tabs {
-  margin-bottom: 4px;
-}
-
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 16px;
-}
-
-.toolbar-spacer {
-  flex: 1;
-}
-
 .data-table {
   width: 100%;
-}
-
-.pagination-wrap {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
-}
-
-.job-title {
-  font-size: 14px;
-  color: #303133;
-  word-break: break-word;
-}
-
-.muted-text {
-  font-size: 12px;
-  color: #909399;
 }
 
 .cell-ellipsis {
@@ -368,20 +326,20 @@ onMounted(() => {
 }
 
 .target-info {
-  padding: 10px 12px;
+  padding: 12px 16px;
   margin-bottom: 16px;
   font-size: 13px;
   line-height: 1.7;
-  color: #606266;
+  color: var(--zpy-ink-2);
   word-break: break-word;
-  background-color: #f5f7fa;
-  border: 1px solid #ebeef5;
-  border-radius: 6px;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
 }
 
 .target-job {
-  color: #303133;
-  font-weight: 600;
+  font-weight: 500;
+  color: var(--zpy-ink);
 }
 
 .target-row {

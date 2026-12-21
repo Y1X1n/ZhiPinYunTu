@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { fetchHrDashboard, generateHrInsight } from '../api';
 import type { ApplicationStatus, HrDashboard, HrInsightResult, HrTrendPoint } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import {
   APPLICATION_STATUS_LABEL,
   applicationStatusLabel,
@@ -108,6 +109,11 @@ const statusDistribution = computed<StatusDistItem[]>(() => {
   }));
 });
 
+/** 排行展示：按数量降序（仅展示层排序，数据口径不变） */
+const statusRanking = computed<StatusDistItem[]>(() =>
+  [...statusDistribution.value].sort((a, b) => b.count - a.count),
+);
+
 const trendItems = computed<HrTrendPoint[]>(() => dashboard.value?.trend ?? []);
 const trendMax = computed(() =>
   trendItems.value.reduce((max, point) => Math.max(max, point.applications ?? 0), 0),
@@ -116,13 +122,30 @@ const trendTotal = computed(() =>
   trendItems.value.reduce((sum, point) => sum + (point.applications ?? 0), 0),
 );
 
-/** 柱高按最大值归一（非 0 值至少 4% 保证可见） */
+/** 趋势纵轴上限：向上取整到 4 的倍数，便于 0 / 25 / 50 / 75 / 100% 的等宽刻度 */
+const trendAxisMax = computed(() => {
+  if (trendMax.value <= 0) {
+    return 0;
+  }
+  const step = Math.max(1, Math.ceil(trendMax.value / 4));
+  return step * 4;
+});
+
+const trendTicks = computed<number[]>(() => {
+  const max = trendAxisMax.value;
+  if (max <= 0) {
+    return [];
+  }
+  return [max, Math.round(max * 0.75), Math.round(max * 0.5), Math.round(max * 0.25), 0];
+});
+
+/** 柱高按纵轴上限归一（非 0 值至少 3% 保证可见） */
 function trendBarHeight(value: number): string {
   const count = typeof value === 'number' && !Number.isNaN(value) ? value : 0;
-  if (trendMax.value <= 0 || count <= 0) {
+  if (trendAxisMax.value <= 0 || count <= 0) {
     return '0%';
   }
-  return `${Math.max((count / trendMax.value) * 100, 4)}%`;
+  return `${Math.max((count / trendAxisMax.value) * 100, 3)}%`;
 }
 
 /** `YYYY-MM-DD` → `MM-DD` */
@@ -151,413 +174,499 @@ onMounted(() => {
 
 <template>
   <div class="analytics-page">
-    <el-card shadow="never" class="header-card">
-      <div class="header-bar">
-        <div>
-          <h2 class="page-title">招聘数据</h2>
-          <p class="page-desc">本企业职位、投递、面试与 Offer 全流程数据概览，支持 AI 招聘分析。</p>
-        </div>
-        <div class="header-actions">
-          <el-button :loading="loading" @click="loadDashboard">刷新</el-button>
-        </div>
+    <div class="page-head">
+      <div class="page-head-main">
+        <h2 class="page-head-title zpy-display">招聘数据</h2>
+        <p class="page-head-desc">本企业职位、投递、面试与 Offer 全流程数据概览，支持 AI 招聘分析</p>
       </div>
-    </el-card>
+      <div class="page-head-actions">
+        <el-button :loading="loading" @click="loadDashboard">刷新</el-button>
+      </div>
+    </div>
 
     <!-- 初始加载骨架 -->
-    <el-card v-if="loading && !dashboard" shadow="never" class="section-card">
+    <div v-if="loading && !dashboard" class="zpy-card state-card">
       <el-skeleton :rows="10" animated />
-    </el-card>
+    </div>
 
     <!-- 首次加载失败：错误状态与重试 -->
-    <el-card v-else-if="error && !dashboard" shadow="never" class="section-card">
-      <el-result icon="error" title="招聘数据加载失败" :sub-title="error">
-        <template #extra>
-          <el-button type="primary" :loading="loading" @click="loadDashboard">重试</el-button>
-        </template>
-      </el-result>
-    </el-card>
+    <div v-else-if="error && !dashboard" class="zpy-card state-card">
+      <ZpyEmpty title="招聘数据加载失败" :description="error">
+        <el-button type="primary" :loading="loading" @click="loadDashboard">重试</el-button>
+      </ZpyEmpty>
+    </div>
 
     <div v-else-if="dashboard" v-loading="loading" class="dashboard-body">
-      <!-- 顶部指标卡片 -->
+      <!-- KPI 指标：2 大 + 3 小，不等宽栅格 -->
       <div class="metric-grid">
-        <el-card shadow="never" class="metric-card">
+        <div class="metric-card zpy-card is-major">
           <div class="metric-label">职位总数</div>
-          <div class="metric-value">{{ dashboard.jobs.total }}</div>
+          <div class="metric-value zpy-num">{{ dashboard.jobs.total }}</div>
           <div class="metric-sub">招聘中 {{ dashboard.jobs.published }}</div>
-        </el-card>
-        <el-card shadow="never" class="metric-card">
+        </div>
+        <div class="metric-card zpy-card is-major">
           <div class="metric-label">投递总数</div>
-          <div class="metric-value">{{ dashboard.applications.total }}</div>
+          <div class="metric-value zpy-num">{{ dashboard.applications.total }}</div>
           <div class="metric-sub">匹配评估完成 {{ dashboard.applications.matchDone }}</div>
-        </el-card>
-        <el-card shadow="never" class="metric-card">
+        </div>
+        <div class="metric-card zpy-card">
           <div class="metric-label">平均匹配分</div>
           <div
-            class="metric-value"
-            :class="{ 'metric-value-empty': dashboard.applications.avgMatchScore === null }"
+            class="metric-value zpy-num"
+            :class="{ 'is-empty': dashboard.applications.avgMatchScore === null }"
           >
             {{ formatScore(dashboard.applications.avgMatchScore) }}
           </div>
           <div class="metric-sub">基于已完成匹配评估的投递</div>
-        </el-card>
-        <el-card shadow="never" class="metric-card">
+        </div>
+        <div class="metric-card zpy-card">
           <div class="metric-label">面试完成</div>
-          <div class="metric-value">{{ dashboard.interviews.completed }}</div>
+          <div class="metric-value zpy-num">{{ dashboard.interviews.completed }}</div>
           <div class="metric-sub">共发起 {{ dashboard.interviews.total }}</div>
-        </el-card>
-        <el-card shadow="never" class="metric-card">
+        </div>
+        <div class="metric-card zpy-card">
           <div class="metric-label">Offer 总数</div>
-          <div class="metric-value">{{ dashboard.offers.total }}</div>
+          <div class="metric-value zpy-num">{{ dashboard.offers.total }}</div>
           <div class="metric-sub">已接受 {{ dashboard.offers.accepted }}</div>
-        </el-card>
+        </div>
       </div>
 
-      <el-row :gutter="16" class="chart-row">
-        <!-- 投递状态分布 -->
-        <el-col :xs="24" :lg="14">
-          <el-card shadow="never" class="section-card panel-card">
-            <template #header>
-              <div class="card-header">
-                <span class="card-title">投递状态分布</span>
-                <span class="card-extra">共 {{ dashboard.applications.total }} 条投递</span>
-              </div>
-            </template>
-
-            <el-empty
-              v-if="statusDistribution.length === 0"
+      <div class="chart-grid">
+        <!-- 投递状态分布：排行列表 + 细条 -->
+        <section class="zpy-card panel-card status-panel">
+          <header class="panel-head">
+            <span class="card-title">投递状态分布</span>
+            <span class="card-extra">共 {{ dashboard.applications.total }} 条投递</span>
+          </header>
+          <div class="panel-body">
+            <ZpyEmpty
+              v-if="statusRanking.length === 0"
+              compact
               description="暂无投递数据"
-              :image-size="72"
+              :size="36"
             />
-            <div v-else class="status-list">
-              <div v-for="item in statusDistribution" :key="item.status" class="status-row">
-                <div class="status-row-head">
-                  <el-tag :type="item.tag" effect="light" size="small">{{ item.label }}</el-tag>
-                  <span class="status-count">{{ item.count }}</span>
+            <div v-else class="dist-list">
+              <div v-for="(item, index) in statusRanking" :key="item.status" class="dist-row">
+                <div class="dist-head">
+                  <span class="dist-rank zpy-num">{{ String(index + 1).padStart(2, '0') }}</span>
+                  <span class="dist-label">{{ item.label }}</span>
+                  <span class="dist-count zpy-num">{{ item.count }}</span>
+                  <span class="dist-percent zpy-num">{{ item.percent.toFixed(1) }}%</span>
                 </div>
-                <div class="status-bar-track">
-                  <div class="status-bar" :style="{ width: `${item.percent}%` }"></div>
-                </div>
-                <span class="status-percent">{{ item.percent.toFixed(1) }}%</span>
-              </div>
-            </div>
-          </el-card>
-        </el-col>
-
-        <!-- 转化率 -->
-        <el-col :xs="24" :lg="10">
-          <el-card shadow="never" class="section-card panel-card">
-            <template #header>
-              <div class="card-header">
-                <span class="card-title">转化率</span>
-              </div>
-            </template>
-            <div class="conversion-list">
-              <div class="conversion-item">
-                <div class="conversion-label">投递 → 面试</div>
-                <div class="conversion-value">
-                  {{ formatPercent(dashboard.conversion.applyToInterviewRate) }}
-                </div>
-              </div>
-              <div class="conversion-item">
-                <div class="conversion-label">面试 → Offer</div>
-                <div class="conversion-value">
-                  {{ formatPercent(dashboard.conversion.interviewToOfferRate) }}
+                <div class="dist-track">
+                  <div
+                    class="dist-bar"
+                    :class="`is-${item.tag}`"
+                    :style="{ width: `${item.percent}%` }"
+                  ></div>
                 </div>
               </div>
             </div>
-          </el-card>
-        </el-col>
-      </el-row>
-
-      <!-- 近 7 天投递趋势 -->
-      <el-card shadow="never" class="section-card">
-        <template #header>
-          <div class="card-header">
-            <span class="card-title">近 7 天投递趋势</span>
-            <span class="card-extra">合计 {{ trendTotal }} 条投递</span>
           </div>
-        </template>
+        </section>
 
-        <el-empty
-          v-if="trendItems.length === 0 || trendTotal === 0"
-          description="近 7 天暂无投递数据"
-          :image-size="72"
-        />
-        <div v-else class="trend-chart">
-          <div v-for="point in trendItems" :key="point.date" class="trend-col">
-            <div class="trend-bar-area">
-              <div class="trend-bar" :style="{ height: trendBarHeight(point.applications) }">
-                <span class="trend-value">{{ point.applications }}</span>
+        <!-- 转化率：两个数字块 -->
+        <section class="zpy-card panel-card conversion-panel">
+          <header class="panel-head">
+            <span class="card-title">转化率</span>
+            <span class="card-extra">投递 → 面试 → Offer</span>
+          </header>
+          <div class="panel-body conversion-grid">
+            <div class="conversion-block">
+              <div class="conversion-label">投递 → 面试</div>
+              <div class="conversion-value zpy-num">
+                {{ formatPercent(dashboard.conversion.applyToInterviewRate) }}
+              </div>
+              <div class="conversion-desc">进入面试环节的投递占比</div>
+            </div>
+            <div class="conversion-block">
+              <div class="conversion-label">面试 → Offer</div>
+              <div class="conversion-value zpy-num">
+                {{ formatPercent(dashboard.conversion.interviewToOfferRate) }}
+              </div>
+              <div class="conversion-desc">面试完成后获得 Offer 的比例</div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- 近 7 天投递趋势：墨蓝单系列柱 + 极淡基线 + 等宽刻度 -->
+      <section class="zpy-card panel-card trend-panel">
+        <header class="panel-head">
+          <span class="card-title">近 7 天投递趋势</span>
+          <span class="card-extra">合计 {{ trendTotal }} 条投递</span>
+        </header>
+        <div class="panel-body">
+          <ZpyEmpty
+            v-if="trendItems.length === 0 || trendTotal === 0"
+            compact
+            description="近 7 天暂无投递数据"
+            :size="36"
+          />
+          <div v-else class="trend-chart">
+            <div class="trend-axis" aria-hidden="true">
+              <span v-for="tick in trendTicks" :key="tick" class="trend-tick zpy-num">
+                {{ tick }}
+              </span>
+            </div>
+            <div class="trend-plot">
+              <div class="trend-grid" aria-hidden="true">
+                <span v-for="line in 5" :key="line" class="trend-grid-line"></span>
+              </div>
+              <div class="trend-cols">
+                <div
+                  v-for="point in trendItems"
+                  :key="point.date"
+                  class="trend-col"
+                  :title="`${point.date}：${point.applications ?? 0} 条投递`"
+                >
+                  <div class="trend-bar-area">
+                    <div class="trend-bar" :style="{ height: trendBarHeight(point.applications) }">
+                      <span class="trend-value zpy-num">{{ point.applications ?? 0 }}</span>
+                    </div>
+                  </div>
+                  <div class="trend-date zpy-num">{{ shortDate(point.date) }}</div>
+                </div>
               </div>
             </div>
-            <div class="trend-date" :title="point.date">{{ shortDate(point.date) }}</div>
           </div>
         </div>
-      </el-card>
+      </section>
 
       <!-- AI 招聘分析 -->
-      <el-card shadow="never" class="section-card insight-card">
-        <template #header>
-          <div class="card-header">
-            <span class="card-title">AI 招聘分析</span>
-            <el-button type="primary" :loading="insightLoading" @click="onGenerateInsight">
-              {{ insight ? '重新生成' : '生成 AI 招聘分析' }}
-            </el-button>
+      <section class="zpy-card panel-card insight-panel">
+        <header class="panel-head">
+          <div>
+            <div class="card-title">AI 招聘分析</div>
+            <div class="card-extra">结合本企业招聘数据生成概览、亮点与优化建议</div>
           </div>
-        </template>
+          <el-button type="primary" :loading="insightLoading" @click="onGenerateInsight">
+            {{ insight ? '重新生成' : '生成 AI 招聘分析' }}
+          </el-button>
+        </header>
 
-        <el-skeleton v-if="insightLoading && !insight" :rows="4" animated />
+        <div class="panel-body">
+          <el-skeleton v-if="insightLoading && !insight" :rows="4" animated />
 
-        <template v-else-if="insight">
-          <div class="insight-block">
-            <h4 class="insight-subtitle">总体概览</h4>
-            <p class="insight-summary">{{ insight.summary }}</p>
-          </div>
-          <div class="insight-block">
-            <h4 class="insight-subtitle">亮点</h4>
-            <el-empty
-              v-if="!insight.highlights || insight.highlights.length === 0"
-              description="暂无亮点"
-              :image-size="56"
-            />
-            <ul v-else class="insight-list">
-              <li
-                v-for="(item, index) in insight.highlights"
-                :key="`highlight-${index}`"
-                class="insight-item insight-item-highlight"
-              >
-                {{ item }}
-              </li>
-            </ul>
-          </div>
-          <div class="insight-block">
-            <h4 class="insight-subtitle">优化建议</h4>
-            <el-empty
-              v-if="!insight.suggestions || insight.suggestions.length === 0"
-              description="暂无建议"
-              :image-size="56"
-            />
-            <ul v-else class="insight-list">
-              <li
-                v-for="(item, index) in insight.suggestions"
-                :key="`suggestion-${index}`"
-                class="insight-item insight-item-suggestion"
-              >
-                {{ item }}
-              </li>
-            </ul>
-          </div>
-          <p v-if="insightError" class="insight-hint insight-hint-error">
-            最近一次生成失败：{{ insightError }}（已保留上次分析结果）
-          </p>
-        </template>
+          <template v-else-if="insight">
+            <div class="insight-block">
+              <h4 class="insight-subtitle">总体概览</h4>
+              <p class="insight-summary">{{ insight.summary }}</p>
+            </div>
+            <div class="insight-block">
+              <h4 class="insight-subtitle">亮点</h4>
+              <ZpyEmpty
+                v-if="!insight.highlights || insight.highlights.length === 0"
+                compact
+                description="暂无亮点"
+                :size="32"
+              />
+              <ul v-else class="insight-list">
+                <li
+                  v-for="(item, index) in insight.highlights"
+                  :key="`highlight-${index}`"
+                  class="insight-item insight-item-highlight"
+                >
+                  {{ item }}
+                </li>
+              </ul>
+            </div>
+            <div class="insight-block">
+              <h4 class="insight-subtitle">优化建议</h4>
+              <ZpyEmpty
+                v-if="!insight.suggestions || insight.suggestions.length === 0"
+                compact
+                description="暂无建议"
+                :size="32"
+              />
+              <ul v-else class="insight-list">
+                <li
+                  v-for="(item, index) in insight.suggestions"
+                  :key="`suggestion-${index}`"
+                  class="insight-item insight-item-suggestion"
+                >
+                  {{ item }}
+                </li>
+              </ul>
+            </div>
+            <p v-if="insightError" class="insight-hint insight-hint-error">
+              最近一次生成失败：{{ insightError }}（已保留上次分析结果）
+            </p>
+          </template>
 
-        <template v-else>
-          <el-empty description="尚未生成 AI 招聘分析" :image-size="72">
+          <template v-else>
             <p v-if="insightError" class="insight-hint insight-hint-error">{{ insightError }}</p>
-            <el-button type="primary" :loading="insightLoading" @click="onGenerateInsight">
-              生成 AI 招聘分析
-            </el-button>
-          </el-empty>
-        </template>
-      </el-card>
+            <ZpyEmpty description="尚未生成 AI 招聘分析">
+              <el-button type="primary" :loading="insightLoading" @click="onGenerateInsight">
+                生成 AI 招聘分析
+              </el-button>
+            </ZpyEmpty>
+          </template>
+        </div>
+      </section>
     </div>
   </div>
 </template>
 
 <style scoped>
-.header-card {
-  margin-bottom: 16px;
+.state-card {
+  padding: 24px;
 }
 
-.header-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.page-title {
-  margin: 0 0 6px;
-  font-size: 20px;
-  font-weight: 600;
-  color: #1f2d3d;
-}
-
-.page-desc {
-  margin: 0;
-  font-size: 13px;
-  color: #909399;
-}
-
-.header-actions {
-  display: flex;
-  gap: 8px;
-}
-
+/* ---------- KPI ---------- */
 .metric-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: 1.2fr 1.2fr 1fr 1fr 1fr;
   gap: 16px;
   margin-bottom: 16px;
 }
 
-@media (max-width: 1280px) {
-  .metric-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
 .metric-card {
-  min-height: 118px;
+  min-height: 124px;
+  padding: 20px 24px;
 }
 
 .metric-label {
   font-size: 13px;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .metric-value {
-  margin-top: 10px;
+  margin-top: 12px;
   font-size: 28px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: #1f2d3d;
+  font-weight: 500;
+  line-height: 1.1;
+  color: var(--zpy-ink);
 }
 
-.metric-value-empty {
+.metric-card.is-major .metric-value {
+  font-size: 32px;
+}
+
+.metric-value.is-empty {
   font-size: 20px;
-  line-height: 34px;
-  color: #909399;
+  line-height: 1.6;
+  color: var(--zpy-ink-3);
 }
 
 .metric-sub {
-  margin-top: 8px;
+  margin-top: 10px;
   overflow: hidden;
-  font-size: 13px;
-  color: #606266;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--zpy-ink-3);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.chart-row {
-  margin-bottom: 0;
-}
-
-.chart-row :deep(.el-col) {
-  display: flex;
-}
-
-.chart-row :deep(.el-col) > .panel-card {
-  flex: 1;
-}
-
-.panel-card {
+/* ---------- 面板 ---------- */
+.chart-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 16px;
   margin-bottom: 16px;
 }
 
-.card-header {
+.panel-card {
+  overflow: hidden;
+}
+
+.trend-panel {
+  margin-bottom: 16px;
+}
+
+.panel-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 8px 12px;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--zpy-line);
 }
 
-.card-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: #1f2d3d;
+.panel-body {
+  padding: 20px 24px;
 }
 
-.card-extra {
-  font-size: 13px;
-  color: #909399;
-}
-
-/* 投递状态分布 */
-.status-list {
+/* ---------- 投递状态分布 ---------- */
+.dist-list {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
-.status-row {
-  display: grid;
-  grid-template-columns: 136px 1fr 56px;
-  align-items: center;
-  gap: 12px;
-}
-
-.status-row-head {
+.dist-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dist-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.dist-rank {
+  flex: none;
+  width: 20px;
+  font-size: 11px;
+  color: var(--zpy-ink-3);
+}
+
+.dist-label {
+  flex: 1;
   min-width: 0;
-}
-
-.status-count {
-  font-size: 14px;
-  font-weight: 600;
-  color: #1f2d3d;
-}
-
-.status-bar-track {
-  height: 10px;
   overflow: hidden;
-  background-color: #f0f2f5;
-  border-radius: 5px;
+  font-size: 13px;
+  color: var(--zpy-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.status-bar {
-  height: 100%;
-  min-width: 2px;
-  background: linear-gradient(90deg, #79bbff, #409eff);
-  border-radius: 5px;
-  transition: width 0.3s;
+.dist-count {
+  flex: none;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--zpy-ink);
 }
 
-.status-percent {
+.dist-percent {
+  flex: none;
+  width: 48px;
   font-size: 12px;
-  color: #909399;
+  color: var(--zpy-ink-3);
   text-align: right;
 }
 
-/* 转化率 */
-.conversion-list {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+.dist-track {
+  height: 4px;
+  margin-left: 30px;
+  overflow: hidden;
+  background-color: var(--zpy-surface-3);
+  border-radius: 2px;
 }
 
-.conversion-item {
-  padding: 18px 20px;
-  background-color: #f5f7fa;
-  border: 1px solid #e4e7ed;
-  border-radius: 6px;
+.dist-bar {
+  height: 100%;
+  min-width: 4px;
+  background-color: var(--zpy-accent);
+  border-radius: 2px;
+}
+
+.dist-bar.is-primary {
+  background-color: var(--zpy-accent);
+}
+
+.dist-bar.is-success {
+  background-color: var(--zpy-success);
+}
+
+.dist-bar.is-warning {
+  background-color: var(--zpy-warning);
+}
+
+.dist-bar.is-danger {
+  background-color: var(--zpy-danger);
+}
+
+.dist-bar.is-info {
+  background-color: var(--zpy-ink-3);
+}
+
+/* ---------- 转化率 ---------- */
+.conversion-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding-top: 24px;
+  padding-bottom: 24px;
+}
+
+.conversion-block {
+  min-width: 0;
+}
+
+.conversion-block + .conversion-block {
+  padding-left: 24px;
+  border-left: 1px solid var(--zpy-line);
 }
 
 .conversion-label {
   font-size: 13px;
-  color: #909399;
+  color: var(--zpy-ink-2);
 }
 
 .conversion-value {
-  margin-top: 8px;
-  font-size: 30px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: #409eff;
+  margin-top: 10px;
+  font-size: 32px;
+  font-weight: 500;
+  line-height: 1.1;
+  color: var(--zpy-accent);
 }
 
-/* 近 7 天投递趋势 */
+.conversion-desc {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--zpy-ink-3);
+}
+
+/* ---------- 近 7 天投递趋势 ---------- */
 .trend-chart {
   display: flex;
-  align-items: flex-end;
   gap: 12px;
-  padding: 24px 8px 4px;
+  padding-top: 24px;
+}
+
+.trend-axis {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 24px;
+  height: 180px;
+}
+
+.trend-tick {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--zpy-ink-3);
+  text-align: right;
+}
+
+.trend-plot {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.trend-grid {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 180px;
+  pointer-events: none;
+}
+
+.trend-grid-line {
+  height: 1px;
+  background-color: var(--zpy-line);
+}
+
+.trend-grid-line:last-child {
+  background-color: var(--zpy-line-strong);
+}
+
+.trend-cols {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 8px;
 }
 
 .trend-col {
@@ -573,38 +682,45 @@ onMounted(() => {
   align-items: flex-end;
   justify-content: center;
   width: 100%;
-  height: 150px;
+  height: 180px;
 }
 
 .trend-bar {
   position: relative;
-  width: 36px;
-  max-width: 70%;
-  background: linear-gradient(180deg, #79bbff, #409eff);
-  border-radius: 4px 4px 0 0;
-  transition: height 0.3s;
+  width: 28px;
+  max-width: 56%;
+  background-color: var(--zpy-accent);
+  border-radius: 3px 3px 0 0;
+  transition: background-color var(--zpy-dur-fast) var(--zpy-ease);
+}
+
+.trend-col:hover .trend-bar {
+  background-color: var(--zpy-accent-strong);
 }
 
 .trend-value {
   position: absolute;
-  top: -20px;
+  bottom: 100%;
   left: 50%;
+  padding-bottom: 4px;
   font-size: 12px;
-  color: #606266;
+  line-height: 1.4;
+  color: var(--zpy-ink-2);
   white-space: nowrap;
   transform: translateX(-50%);
 }
 
 .trend-date {
   margin-top: 8px;
-  font-size: 12px;
-  color: #909399;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--zpy-ink-3);
   white-space: nowrap;
 }
 
-/* AI 招聘分析 */
+/* ---------- AI 招聘分析 ---------- */
 .insight-block {
-  margin-bottom: 16px;
+  margin-bottom: 20px;
 }
 
 .insight-block:last-of-type {
@@ -612,39 +728,42 @@ onMounted(() => {
 }
 
 .insight-subtitle {
-  margin: 0 0 8px;
-  font-size: 14px;
-  font-weight: 600;
-  color: #303133;
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--zpy-ink-2);
 }
 
 .insight-summary {
+  padding: 16px 20px;
   margin: 0;
-  padding: 14px 16px;
-  font-size: 14px;
-  line-height: 1.8;
-  color: #303133;
-  background-color: #f5f7fa;
-  border: 1px solid #e4e7ed;
-  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.9;
+  color: var(--zpy-ink);
+  white-space: pre-wrap;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
 }
 
 .insight-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin: 0;
   padding: 0;
+  margin: 0;
   list-style: none;
 }
 
 .insight-item {
   position: relative;
-  padding: 10px 14px 10px 30px;
+  padding: 10px 16px 10px 32px;
   font-size: 13px;
-  line-height: 1.7;
-  color: #303133;
-  border-radius: 6px;
+  line-height: 1.75;
+  color: var(--zpy-ink-2);
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
 }
 
 .insight-item::before {
@@ -657,29 +776,50 @@ onMounted(() => {
   border-radius: 50%;
 }
 
-.insight-item-highlight {
-  background-color: #f0f9eb;
-}
-
 .insight-item-highlight::before {
-  background-color: #67c23a;
-}
-
-.insight-item-suggestion {
-  background-color: #ecf5ff;
+  background-color: var(--zpy-success);
 }
 
 .insight-item-suggestion::before {
-  background-color: #409eff;
+  background-color: var(--zpy-accent);
 }
 
 .insight-hint {
-  margin: 8px 0 0;
+  margin: 0 0 8px;
   font-size: 13px;
-  color: #909399;
+  line-height: 1.6;
+  color: var(--zpy-ink-3);
 }
 
 .insight-hint-error {
-  color: #f56c6c;
+  color: var(--zpy-danger);
+}
+
+@media (max-width: 1366px) {
+  .metric-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1100px) {
+  .chart-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .conversion-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+
+  .conversion-block + .conversion-block {
+    padding-left: 0;
+    border-left: none;
+  }
 }
 </style>

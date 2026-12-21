@@ -325,7 +325,6 @@ onBeforeUnmount(() => {
       <van-button
         class="assistant-send-btn"
         size="small"
-        round
         type="primary"
         :loading="sending"
         :disabled="!canSend"
@@ -341,11 +340,10 @@ onBeforeUnmount(() => {
 .assistant-page {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 72px);
   /* 刘海屏：tabbar 高度 = 50px + 安全区，输入栏紧贴 tabbar 上方 */
   height: calc(100vh - max(72px, calc(50px + env(safe-area-inset-bottom))));
   min-height: 0;
-  background-color: #f7f8fa;
+  background-color: var(--zpy-paper);
 }
 
 .assistant-page > .van-nav-bar {
@@ -355,8 +353,8 @@ onBeforeUnmount(() => {
 .assistant-body {
   flex: 1;
   min-height: 0;
+  padding: 16px;
   overflow-y: auto;
-  padding: 12px;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -378,74 +376,77 @@ onBeforeUnmount(() => {
   justify-content: flex-start;
 }
 
+/* 气泡：用户墨蓝 soft 底深墨字；助手白底发丝线 */
 .qa-bubble {
-  max-width: 78%;
-  padding: 9px 12px;
+  max-width: 80%;
+  padding: 10px 12px;
   font-size: 14px;
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
-  border-radius: 12px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  border-radius: var(--zpy-radius-lg);
 }
 
 .qa-row-user .qa-bubble {
-  color: #ffffff;
-  background-color: #1989fa;
+  color: var(--zpy-ink);
+  background-color: var(--zpy-accent-soft);
 }
 
 .qa-row-assistant .qa-bubble {
-  color: #323233;
-  background-color: #ffffff;
+  color: var(--zpy-ink);
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
 }
 
 .qa-row-assistant .qa-bubble.qa-bubble-error {
-  color: #ee0a24;
-  border: 1px solid rgba(238, 10, 36, 0.24);
+  color: var(--zpy-danger);
+  background-color: var(--zpy-danger-soft);
+  border-color: transparent;
 }
 
 .qa-bubble-thinking {
-  color: #969799;
-  animation: qa-thinking-pulse 1.2s ease-in-out infinite;
-}
-
-@keyframes qa-thinking-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-
-  50% {
-    opacity: 0.55;
-  }
+  color: var(--zpy-ink-3);
 }
 
 .qa-suggestions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding-top: 2px;
+  padding-top: 4px;
 }
 
 .qa-chip {
-  padding: 6px 12px;
+  padding: 8px 12px;
   font-family: inherit;
   font-size: 13px;
-  line-height: 1.5;
-  color: #1989fa;
-  background-color: #ffffff;
-  border: 1px solid #c8e1ff;
-  border-radius: 999px;
+  line-height: 1.4;
+  color: var(--zpy-ink-2);
   cursor: pointer;
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line-strong);
+  border-radius: var(--van-radius-md);
+  transition:
+    color var(--zpy-dur-fast) var(--zpy-ease),
+    background-color var(--zpy-dur-fast) var(--zpy-ease),
+    border-color var(--zpy-dur-fast) var(--zpy-ease);
+}
+
+@media (hover: hover) {
+  .qa-chip:hover {
+    color: var(--zpy-accent);
+    border-color: var(--zpy-accent-line);
+  }
 }
 
 .qa-chip:active {
-  background-color: #e8f3ff;
+  color: var(--zpy-accent);
+  background-color: var(--zpy-accent-soft);
+  border-color: var(--zpy-accent-line);
 }
 
 .qa-chip:disabled {
   cursor: not-allowed;
-  opacity: 0.6;
+  opacity: 0.5;
 }
 
 .assistant-input-bar {
@@ -454,23 +455,35 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  background-color: #ffffff;
-  border-top: 1px solid #ebedf0;
+  background-color: var(--zpy-surface);
+  border-top: 1px solid var(--zpy-line);
 }
 
 .assistant-field {
   flex: 1;
   min-width: 0;
   padding: 8px 12px;
-  background-color: #f7f8fa;
-  border-radius: 18px;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--van-radius-md);
+  transition: border-color var(--zpy-dur-fast) var(--zpy-ease);
+}
+
+.assistant-field:focus-within {
+  border-color: var(--zpy-accent-line);
 }
 
 .assistant-field :deep(.van-field__control) {
   font-size: 14px;
+  color: var(--zpy-ink);
 }
 
-.assistant-send-btn {
+.assistant-send-btn.van-button {
   flex-shrink: 0;
+  height: 38px;
+  margin-left: 0;
+  padding: 0 16px;
+  font-size: 13px;
+  border-radius: var(--van-radius-md);
 }
 </style>

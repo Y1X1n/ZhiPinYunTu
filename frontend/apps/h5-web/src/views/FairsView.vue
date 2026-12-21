@@ -4,7 +4,8 @@ import { useRouter } from 'vue-router';
 import { showToast } from 'vant';
 import { listFairs } from '../api';
 import type { EntityId, FairListItem } from '../api';
-import { fairTypeLabel, fairTypeTagType } from '../utils/constants';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
+import { fairTypeLabel, fairTypeTagType, softTagTone } from '../utils/constants';
 import { formatDateTime, getErrorMessage, toText } from '../utils/format';
 import { goBackOr } from '../utils/navigation';
 
@@ -106,12 +107,16 @@ onMounted(() => {
 
     <div v-else-if="errorMessage" class="state-block">
       <p class="error-text">{{ errorMessage }}</p>
-      <van-button size="small" round type="primary" plain @click="loadFirstPage">重试</van-button>
+      <van-button class="quiet-btn" size="small" plain type="primary" @click="loadFirstPage">
+        重试
+      </van-button>
     </div>
 
-    <van-empty v-else-if="items.length === 0" description="暂无招聘会">
-      <p class="fairs-empty-tip">平台发布招聘会后会在这里展示</p>
-    </van-empty>
+    <ZpyEmpty
+      v-else-if="items.length === 0"
+      description="暂无招聘会"
+      tip="平台发布招聘会后会在这里展示"
+    />
 
     <div v-else class="fairs-list">
       <article
@@ -125,13 +130,13 @@ onMounted(() => {
       >
         <div class="fair-card-head">
           <h2 class="fair-card-title">{{ fair.title }}</h2>
-          <van-tag :type="fairTypeTagType(fair.type)" plain round class="fair-card-type">
+          <span class="soft-tag" :class="softTagTone(fairTypeTagType(fair.type))">
             {{ fairTypeLabel(fair.type) }}
-          </van-tag>
+          </span>
         </div>
         <p class="fair-card-meta">
           <van-icon name="clock-o" class="fair-card-icon" />
-          <span>{{ timeRangeOf(fair) }}</span>
+          <span class="zpy-num">{{ timeRangeOf(fair) }}</span>
         </p>
         <p class="fair-card-meta">
           <van-icon :name="isOnline(fair) ? 'desktop-o' : 'location-o'" class="fair-card-icon" />
@@ -139,7 +144,7 @@ onMounted(() => {
         </p>
         <p class="fair-card-meta">
           <van-icon name="shop-o" class="fair-card-icon" />
-          <span>{{ companyCountOf(fair) }} 家参展企业</span>
+          <span><span class="zpy-num">{{ companyCountOf(fair) }}</span> 家参展企业</span>
         </p>
         <p v-if="toText(fair.description)" class="fair-card-desc">{{ fair.description }}</p>
       </article>
@@ -147,10 +152,9 @@ onMounted(() => {
       <div class="list-more">
         <van-button
           v-if="hasMore"
+          class="quiet-btn"
           size="small"
-          round
           plain
-          type="primary"
           :loading="loadingMore"
           loading-text="加载中..."
           @click="loadMore"
@@ -168,33 +172,38 @@ onMounted(() => {
   padding-bottom: 12px;
 }
 
-.fairs-empty-tip {
-  margin: 0;
-  font-size: 12px;
-  color: #969799;
-}
-
 .fairs-list {
-  padding: 12px 12px 4px;
+  padding: 16px 16px 4px;
 }
 
 .fair-card {
-  margin-bottom: 10px;
-  padding: 14px;
-  background-color: #ffffff;
-  border-radius: 10px;
+  margin-bottom: 12px;
+  padding: 16px 20px;
   cursor: pointer;
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius-lg);
+  transition:
+    background-color var(--zpy-dur-fast) var(--zpy-ease),
+    border-color var(--zpy-dur-fast) var(--zpy-ease);
+}
+
+@media (hover: hover) {
+  .fair-card:hover {
+    background-color: var(--zpy-surface-2);
+    border-color: var(--zpy-line-strong);
+  }
 }
 
 .fair-card:active {
-  background-color: #f7f8fa;
+  background-color: var(--zpy-surface-3);
 }
 
 .fair-card-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
 }
 
 .fair-card-title {
@@ -204,41 +213,46 @@ onMounted(() => {
   font-size: 16px;
   font-weight: 600;
   line-height: 1.4;
-  color: #323233;
+  color: var(--zpy-ink);
   word-break: break-word;
 }
 
-.fair-card-type {
-  flex-shrink: 0;
+.fair-card-head .soft-tag {
   margin-top: 2px;
 }
 
 .fair-card-meta {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
+  gap: 8px;
   margin: 8px 0 0;
   font-size: 13px;
   line-height: 1.5;
-  color: #646566;
+  color: var(--zpy-ink-2);
   word-break: break-word;
+}
+
+.fair-card-meta:first-of-type {
+  margin-top: 12px;
 }
 
 .fair-card-icon {
   flex-shrink: 0;
   margin-top: 2px;
   font-size: 14px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .fair-card-desc {
   display: -webkit-box;
-  margin: 10px 0 0;
+  margin: 12px 0 0;
+  padding-top: 12px;
   overflow: hidden;
   font-size: 13px;
   line-height: 1.6;
-  color: #646566;
+  color: var(--zpy-ink-2);
   word-break: break-word;
+  border-top: 1px solid var(--zpy-line);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;

@@ -5,7 +5,8 @@ import { showConfirmDialog, showToast } from 'vant';
 import { ApiError } from '@zpy/shared';
 import { acceptOffer, declineOffer, getOfferDetail } from '../api';
 import type { OfferDetail } from '../api';
-import { offerStatusLabel, offerStatusTagType } from '../utils/constants';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
+import { offerStatusLabel, offerStatusTagType, softTagTone } from '../utils/constants';
 import { formatDate, formatDateTime, getErrorMessage, toText } from '../utils/format';
 import { goBackOr } from '../utils/navigation';
 
@@ -191,28 +192,33 @@ onMounted(() => {
       <van-loading size="24px" vertical>加载中…</van-loading>
     </div>
 
-    <van-empty v-else-if="notFound" image="error" description="Offer 不存在">
-      <van-button round type="primary" size="small" @click="backToMessages">返回消息中心</van-button>
-    </van-empty>
+    <ZpyEmpty
+      v-else-if="notFound"
+      description="Offer 不存在"
+      tip="返回消息中心查看其他消息"
+      action-text="返回消息中心"
+      @action="backToMessages"
+    />
 
     <div v-else-if="errorMessage" class="state-block">
       <p class="error-text">{{ errorMessage }}</p>
-      <van-button size="small" round type="primary" plain @click="loadDetail">重试</van-button>
+      <van-button class="quiet-btn" size="small" plain type="primary" @click="loadDetail">
+        重试
+      </van-button>
     </div>
 
     <template v-else-if="offer">
       <section class="card header-card">
         <div class="header-top">
           <h1 class="offer-job">{{ toText(offer.jobTitle) || '录用职位' }}</h1>
-          <van-tag :type="offerStatusTagType(effectiveStatus)" round>
+          <span class="soft-tag" :class="softTagTone(offerStatusTagType(effectiveStatus))">
             {{ offerStatusLabel(effectiveStatus) }}
-          </van-tag>
+          </span>
         </div>
         <p class="offer-company">{{ toText(offer.companyName) || '企业名称待完善' }}</p>
       </section>
 
       <section v-if="effectiveStatus === 'ACCEPTED'" class="card accepted-card">
-        <van-icon name="checked" size="40" color="#07c160" />
         <div class="accepted-text">
           <h2 class="accepted-title">已接受 Offer，入职结案</h2>
           <p class="accepted-tip">请按 Offer 约定的入职日期与地点办理入职，祝一切顺利。</p>
@@ -245,7 +251,6 @@ onMounted(() => {
     >
       <van-button
         class="offer-action-decline"
-        round
         plain
         type="danger"
         :loading="acting === 'decline'"
@@ -256,7 +261,6 @@ onMounted(() => {
       </van-button>
       <van-button
         class="offer-action-accept"
-        round
         type="primary"
         :loading="acting === 'accept'"
         :disabled="acting === 'decline'"
@@ -269,15 +273,11 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.header-card {
-  margin-top: 10px;
-}
-
 .header-top {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 
 .offer-job {
@@ -287,21 +287,19 @@ onMounted(() => {
   font-size: 18px;
   font-weight: 600;
   line-height: 1.4;
-  color: #323233;
+  color: var(--zpy-ink);
   word-break: break-word;
 }
 
 .offer-company {
   margin: 8px 0 0;
-  font-size: 14px;
-  color: #646566;
+  font-size: 13px;
+  color: var(--zpy-ink-2);
 }
 
 .accepted-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  background-color: #f0f9eb;
+  background-color: var(--zpy-success-soft);
+  border-color: transparent;
 }
 
 .accepted-text {
@@ -311,27 +309,28 @@ onMounted(() => {
 
 .accepted-title {
   margin: 0;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
-  color: #07c160;
+  line-height: 1.4;
+  color: var(--zpy-success);
 }
 
 .accepted-tip {
   margin: 6px 0 0;
   font-size: 13px;
   line-height: 1.6;
-  color: #646566;
+  color: var(--zpy-ink-2);
 }
 
 .status-card {
-  padding: 12px;
+  padding: 16px 20px;
 }
 
 .status-text {
   margin: 0;
   font-size: 13px;
   line-height: 1.6;
-  color: #646566;
+  color: var(--zpy-ink-2);
 }
 
 .info-list {
@@ -341,20 +340,19 @@ onMounted(() => {
 .info-row {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  padding: 8px 0;
-  border-bottom: 1px solid #f2f3f5;
+  gap: 16px;
+  padding: 10px 0;
 }
 
-.info-row:last-child {
-  border-bottom: none;
+.info-row + .info-row {
+  border-top: 1px solid var(--zpy-line);
 }
 
 .info-label {
-  flex: 0 0 76px;
+  flex: 0 0 72px;
   font-size: 13px;
   line-height: 1.7;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .info-value {
@@ -363,20 +361,36 @@ onMounted(() => {
   margin: 0;
   font-size: 14px;
   line-height: 1.7;
-  color: #323233;
+  color: var(--zpy-ink);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .offer-action-bar {
-  gap: 10px;
+  gap: 12px;
 }
 
-.offer-action-decline {
+.offer-action-decline.van-button,
+.offer-action-accept.van-button {
+  height: 44px;
+  margin: 0;
+  font-size: 14px;
+  border-radius: var(--van-radius-md);
+}
+
+.offer-action-decline.van-button {
   flex: 1;
+  color: var(--zpy-danger);
+  background-color: var(--zpy-surface);
+  border-color: var(--zpy-line-strong);
 }
 
-.offer-action-accept {
+.offer-action-decline.van-button:active {
+  background-color: var(--zpy-danger-soft);
+}
+
+.offer-action-accept.van-button {
   flex: 2;
+  font-size: 15px;
 }
 </style>

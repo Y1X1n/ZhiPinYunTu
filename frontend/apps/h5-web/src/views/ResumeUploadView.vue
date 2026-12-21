@@ -276,26 +276,22 @@ function goBack(): void {
         <template v-else>
           <div v-if="basicRows.length > 0" class="result-block">
             <h3 class="result-block-title">基本信息</h3>
-            <van-cell-group :border="false">
-              <van-cell
-                v-for="row in basicRows"
-                :key="row.label"
-                :title="row.label"
-                :value="row.value"
-              />
-            </van-cell-group>
+            <dl class="result-rows">
+              <div v-for="row in basicRows" :key="row.label" class="result-row">
+                <dt class="result-row-label">{{ row.label }}</dt>
+                <dd class="result-row-value">{{ row.value }}</dd>
+              </div>
+            </dl>
           </div>
 
           <div v-if="intentRows.length > 0" class="result-block">
             <h3 class="result-block-title">求职意向</h3>
-            <van-cell-group :border="false">
-              <van-cell
-                v-for="row in intentRows"
-                :key="row.label"
-                :title="row.label"
-                :value="row.value"
-              />
-            </van-cell-group>
+            <dl class="result-rows">
+              <div v-for="row in intentRows" :key="row.label" class="result-row">
+                <dt class="result-row-label">{{ row.label }}</dt>
+                <dd class="result-row-value">{{ row.value }}</dd>
+              </div>
+            </dl>
           </div>
 
           <div v-if="parsedEducations.length > 0" class="result-block">
@@ -307,7 +303,7 @@ function goBack(): void {
             >
               <div class="result-item-head">
                 <span class="result-item-title">{{ toText(edu.school) || '未填写学校' }}</span>
-                <span class="result-item-time">
+                <span class="result-item-time zpy-num">
                   {{ [toText(edu.startDate), toText(edu.endDate)].filter(Boolean).join(' ~ ') }}
                 </span>
               </div>
@@ -329,7 +325,7 @@ function goBack(): void {
             >
               <div class="result-item-head">
                 <span class="result-item-title">{{ toText(exp.company) || '未填写公司' }}</span>
-                <span class="result-item-time">
+                <span class="result-item-time zpy-num">
                   {{ [toText(exp.startDate), toText(exp.endDate)].filter(Boolean).join(' ~ ') }}
                 </span>
               </div>
@@ -347,7 +343,7 @@ function goBack(): void {
             >
               <div class="result-item-head">
                 <span class="result-item-title">{{ toText(project.name) || '未填写项目名称' }}</span>
-                <span class="result-item-time">
+                <span class="result-item-time zpy-num">
                   {{ [toText(project.startDate), toText(project.endDate)].filter(Boolean).join(' ~ ') }}
                 </span>
               </div>
@@ -361,15 +357,7 @@ function goBack(): void {
           <div v-if="parsedSkills.length > 0" class="result-block">
             <h3 class="result-block-title">专业技能</h3>
             <div class="result-tags">
-              <van-tag
-                v-for="skill in parsedSkills"
-                :key="skill"
-                type="primary"
-                plain
-                size="medium"
-              >
-                {{ skill }}
-              </van-tag>
+              <span v-for="skill in parsedSkills" :key="skill" class="outline-tag">{{ skill }}</span>
             </div>
           </div>
 
@@ -383,8 +371,8 @@ function goBack(): void {
 
     <div v-if="result && !uploading" class="action-bar">
       <van-button
+        class="confirm-btn"
         block
-        round
         type="primary"
         :loading="confirming"
         loading-text="保存中..."
@@ -396,7 +384,7 @@ function goBack(): void {
     </div>
 
     <div v-if="!result && !uploading" class="upload-back">
-      <van-button size="small" round plain type="primary" @click="goResume">返回我的简历</van-button>
+      <van-button class="quiet-btn" size="small" plain @click="goResume">返回我的简历</van-button>
     </div>
   </div>
 </template>
@@ -405,103 +393,169 @@ function goBack(): void {
 .upload-tips {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
-  margin: 10px 12px 0;
+  gap: 8px;
+  margin: 12px 16px 0;
   padding: 10px 12px;
   font-size: 12px;
   line-height: 1.6;
-  color: #646566;
-  background-color: #fffbe8;
-  border-radius: 8px;
+  color: var(--zpy-ink-2);
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
+}
+
+.upload-tips .van-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  font-size: 14px;
+  color: var(--zpy-ink-3);
 }
 
 .upload-card {
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
 .upload-hint {
-  margin: 10px 0 0;
+  margin: 12px 0 0;
   font-size: 12px;
   line-height: 1.6;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .upload-file-name {
   margin: 0;
   font-size: 12px;
-  color: #969799;
+  color: var(--zpy-ink-3);
   word-break: break-all;
 }
 
+.upload-card :deep(.van-uploader) {
+  display: block;
+  width: 100%;
+}
+
 .upload-card :deep(.van-uploader__upload) {
-  width: 112px;
+  width: 100%;
   height: 112px;
   margin: 0;
-  background-color: #f7f8fa;
-  border-radius: 8px;
+  background-color: var(--zpy-surface-2);
+  border: 1px dashed var(--zpy-line-strong);
+  border-radius: var(--zpy-radius-lg);
+  transition:
+    background-color var(--zpy-dur-fast) var(--zpy-ease),
+    border-color var(--zpy-dur-fast) var(--zpy-ease);
+}
+
+.upload-card :deep(.van-uploader__upload:active) {
+  background-color: var(--zpy-accent-soft);
+  border-color: var(--zpy-accent-line);
+}
+
+.upload-card :deep(.van-uploader__upload-icon) {
+  font-size: 24px;
+  color: var(--zpy-accent);
+}
+
+.upload-card :deep(.van-uploader__upload-text) {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--zpy-ink-2);
 }
 
 .upload-error {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
-  margin: 10px 12px 0;
+  gap: 8px;
+  margin: 12px 16px 0;
   padding: 10px 12px;
   font-size: 13px;
   line-height: 1.6;
-  color: #ee0a24;
-  background-color: #fff1f0;
-  border-radius: 8px;
+  color: var(--zpy-danger);
+  background-color: var(--zpy-danger-soft);
+  border-radius: var(--zpy-radius);
+}
+
+.upload-error .van-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  font-size: 14px;
 }
 
 .result-file {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin: 0 0 10px;
+  gap: 8px;
+  margin: 0;
   font-size: 13px;
-  color: #646566;
+  color: var(--zpy-ink-2);
   word-break: break-all;
 }
 
+.result-file .van-icon {
+  flex-shrink: 0;
+  color: var(--zpy-ink-3);
+}
+
 .result-empty {
-  padding: 16px 0 8px;
+  padding: 20px 0 4px;
   font-size: 13px;
-  color: #969799;
+  color: var(--zpy-ink-3);
   text-align: center;
 }
 
 .result-block {
-  padding: 12px 0 2px;
-  border-top: 1px solid #f2f3f5;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--zpy-line);
 }
 
 .result-block-title {
-  margin: 0 0 6px;
-  font-size: 14px;
+  margin: 0 0 8px;
+  font-size: 15px;
   font-weight: 600;
-  color: #323233;
+  line-height: 1.4;
+  color: var(--zpy-ink);
 }
 
-.result-block :deep(.van-cell) {
-  padding-right: 0;
-  padding-left: 0;
+.result-rows {
+  margin: 0;
+}
+
+.result-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 0;
   font-size: 13px;
+  line-height: 1.6;
+}
+
+.result-row-label {
+  flex-shrink: 0;
+  color: var(--zpy-ink-3);
+}
+
+.result-row-value {
+  margin: 0;
+  color: var(--zpy-ink);
+  text-align: right;
+  word-break: break-word;
 }
 
 .result-item {
-  padding: 8px 0;
+  padding: 10px 0;
 }
 
 .result-item + .result-item {
-  border-top: 1px dashed #f2f3f5;
+  border-top: 1px dashed var(--zpy-line);
 }
 
 .result-item-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
 }
 
 .result-item-title {
@@ -509,20 +563,21 @@ function goBack(): void {
   min-width: 0;
   font-size: 14px;
   font-weight: 600;
-  color: #323233;
+  line-height: 1.5;
+  color: var(--zpy-ink);
   word-break: break-word;
 }
 
 .result-item-time {
   flex-shrink: 0;
   font-size: 12px;
-  color: #969799;
+  color: var(--zpy-ink-3);
 }
 
 .result-item-sub {
   margin: 4px 0 0;
   font-size: 13px;
-  color: #646566;
+  color: var(--zpy-ink-2);
   word-break: break-word;
 }
 
@@ -530,7 +585,7 @@ function goBack(): void {
   margin: 4px 0 0;
   font-size: 13px;
   line-height: 1.6;
-  color: #646566;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -538,14 +593,14 @@ function goBack(): void {
 .result-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .result-desc {
   margin: 0;
   font-size: 13px;
   line-height: 1.7;
-  color: #646566;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -553,6 +608,12 @@ function goBack(): void {
 .upload-back {
   display: flex;
   justify-content: center;
-  padding: 20px 0 8px;
+  padding: 20px 16px 8px;
+}
+
+.confirm-btn.van-button {
+  height: 44px;
+  font-size: 15px;
+  border-radius: var(--van-radius-md);
 }
 </style>

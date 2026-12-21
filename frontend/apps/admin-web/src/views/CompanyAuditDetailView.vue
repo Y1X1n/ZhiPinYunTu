@@ -12,6 +12,7 @@ import {
   unfreezeCompany,
 } from '../api';
 import type { CompanyAuditDetail, CompanyQualFileUrl } from '../api';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { auditActionMeta, certStatusMeta } from '../utils/dict';
 import { displayText, formatDateTime } from '../utils/format';
 
@@ -339,37 +340,34 @@ async function onUnfreeze(): Promise<void> {
 </script>
 
 <template>
-  <div v-loading="loading" class="audit-detail-page">
-    <div class="page-toolbar">
-      <div class="toolbar-left">
-        <el-button @click="goList">返回列表</el-button>
-        <span class="toolbar-title">认证审核详情</span>
+  <div v-loading="loading" class="admin-page audit-detail-page">
+    <header class="page-head">
+      <div class="page-head-main">
+        <h1 class="page-head-title zpy-display">
+          {{ company ? displayText(company.name) : '认证审核详情' }}
+        </h1>
+        <p class="page-head-desc">核对企业资料、资质文件与审核记录，可执行通过、驳回、冻结与解冻</p>
       </div>
-      <el-button :loading="loading" @click="loadDetail">刷新</el-button>
-    </div>
+      <div class="page-head-actions">
+        <el-button @click="goList">返回列表</el-button>
+        <el-button :loading="loading" @click="loadDetail">刷新</el-button>
+      </div>
+    </header>
 
-    <el-result
-      v-if="loadError && !detail"
-      icon="error"
-      title="审核详情加载失败"
-      :sub-title="loadError"
-      class="state-card"
-    >
-      <template #extra>
+    <section v-if="loadError && !detail" class="zpy-card admin-panel">
+      <ZpyEmpty title="审核详情加载失败" :description="loadError">
         <el-button type="primary" @click="loadDetail">重试</el-button>
         <el-button @click="goList">返回列表</el-button>
-      </template>
-    </el-result>
+      </ZpyEmpty>
+    </section>
 
     <template v-else-if="detail && company">
       <!-- 当前状态 / 审核操作区 -->
-      <el-card shadow="never" class="detail-card">
-        <template #header>
-          <div class="card-header">
-            <span class="card-title">审核状态</span>
-            <el-tag :type="statusMeta.type" effect="light">{{ statusMeta.label }}</el-tag>
-          </div>
-        </template>
+      <section class="zpy-card admin-panel">
+        <div class="panel-head">
+          <h2 class="panel-title">审核状态</h2>
+          <el-tag :type="statusMeta.type" effect="light">{{ statusMeta.label }}</el-tag>
+        </div>
 
         <template v-if="isReviewing">
           <p class="action-tip">
@@ -443,24 +441,22 @@ async function onUnfreeze(): Promise<void> {
             show-icon
           />
         </template>
-      </el-card>
+      </section>
 
       <!-- 企业资料 -->
-      <el-card shadow="never" class="detail-card">
-        <template #header>
-          <div class="card-header">
-            <span class="card-title">企业资料</span>
-            <el-tag :type="statusMeta.type" effect="plain" size="small">
-              {{ statusMeta.label }}
-            </el-tag>
-          </div>
-        </template>
-        <el-descriptions :column="2" border>
+      <section class="zpy-card admin-panel">
+        <div class="panel-head">
+          <h2 class="panel-title">企业资料</h2>
+          <el-tag :type="statusMeta.type" effect="plain" size="small">
+            {{ statusMeta.label }}
+          </el-tag>
+        </div>
+        <el-descriptions :column="2" border class="detail-descriptions">
           <el-descriptions-item label="企业名称">
             {{ displayText(company.name) }}
           </el-descriptions-item>
           <el-descriptions-item label="统一社会信用代码">
-            {{ displayText(company.creditCode) }}
+            <span class="cell-code">{{ displayText(company.creditCode) }}</span>
           </el-descriptions-item>
           <el-descriptions-item label="行业">
             {{ displayText(company.industry) }}
@@ -472,10 +468,10 @@ async function onUnfreeze(): Promise<void> {
             {{ displayText(company.city) }}
           </el-descriptions-item>
           <el-descriptions-item label="提交时间">
-            {{ formatDateTime(company.submittedAt) }}
+            <span class="cell-time zpy-num">{{ formatDateTime(company.submittedAt) }}</span>
           </el-descriptions-item>
           <el-descriptions-item label="审核时间">
-            {{ formatDateTime(company.reviewedAt) }}
+            <span class="cell-time zpy-num">{{ formatDateTime(company.reviewedAt) }}</span>
           </el-descriptions-item>
           <el-descriptions-item label="认证状态">
             <el-tag :type="statusMeta.type" effect="light">{{ statusMeta.label }}</el-tag>
@@ -510,18 +506,20 @@ async function onUnfreeze(): Promise<void> {
             <span v-else>-</span>
           </el-descriptions-item>
         </el-descriptions>
-      </el-card>
+      </section>
 
       <!-- 资质文件 -->
-      <el-card shadow="never" class="detail-card">
-        <template #header>
-          <div class="card-header">
-            <span class="card-title">资质文件</span>
-            <span class="card-subtitle">共 {{ qualFiles.length }} 个</span>
-          </div>
-        </template>
+      <section class="zpy-card admin-panel">
+        <div class="panel-head">
+          <h2 class="panel-title">资质文件</h2>
+          <span class="panel-sub">共 {{ qualFiles.length }} 个</span>
+        </div>
         <ul v-if="qualFiles.length > 0" class="qual-list">
-          <li v-for="(file, index) in qualFiles" :key="file.fileKey || file.url || `${file.fileName}-${index}`" class="qual-item">
+          <li
+            v-for="(file, index) in qualFiles"
+            :key="file.fileKey || file.url || `${file.fileName}-${index}`"
+            class="qual-item"
+          >
             <div class="qual-main">
               <el-image
                 v-if="isImageFile(file) && file.url"
@@ -549,17 +547,15 @@ async function onUnfreeze(): Promise<void> {
             </el-button>
           </li>
         </ul>
-        <el-empty v-else description="暂无资质文件" :image-size="64" />
-      </el-card>
+        <ZpyEmpty v-else description="暂无资质文件" compact />
+      </section>
 
       <!-- 审核记录 -->
-      <el-card shadow="never" class="detail-card">
-        <template #header>
-          <div class="card-header">
-            <span class="card-title">审核记录</span>
-            <span class="card-subtitle">共 {{ audits.length }} 条</span>
-          </div>
-        </template>
+      <section class="zpy-card admin-panel">
+        <div class="panel-head">
+          <h2 class="panel-title">审核记录</h2>
+          <span class="panel-sub">共 {{ audits.length }} 条</span>
+        </div>
         <el-timeline v-if="audits.length > 0" class="audit-timeline">
           <el-timeline-item
             v-for="audit in audits"
@@ -579,17 +575,17 @@ async function onUnfreeze(): Promise<void> {
             <p v-if="audit.reason" class="audit-reason">原因：{{ audit.reason }}</p>
           </el-timeline-item>
         </el-timeline>
-        <el-empty v-else description="暂无审核记录" :image-size="64" />
-      </el-card>
+        <ZpyEmpty v-else description="暂无审核记录" compact />
+      </section>
     </template>
 
-    <el-card v-else-if="loading" shadow="never" class="detail-card">
-      <el-skeleton :rows="8" animated />
-    </el-card>
+    <section v-else-if="loading" class="zpy-card admin-panel">
+      <el-skeleton :rows="8" />
+    </section>
 
-    <el-card v-else shadow="never" class="detail-card">
-      <el-empty description="暂无审核详情数据" />
-    </el-card>
+    <section v-else class="zpy-card admin-panel">
+      <ZpyEmpty description="暂无审核详情数据" />
+    </section>
 
     <!-- 驳回弹窗：reason 必填 -->
     <el-dialog
@@ -660,60 +656,14 @@ async function onUnfreeze(): Promise<void> {
 
 <style scoped>
 .audit-detail-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
   min-height: 240px;
 }
 
-.page-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.toolbar-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.toolbar-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: #1f2d3d;
-}
-
-.state-card {
-  padding: 24px 0;
-}
-
-.detail-card {
-  border-radius: 6px;
-}
-
-.card-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.card-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: #1f2d3d;
-}
-
-.card-subtitle {
-  font-size: 12px;
-  color: #909399;
-}
-
 .action-tip {
-  margin: 0 0 14px;
+  margin: 0 0 16px;
   font-size: 13px;
   line-height: 1.7;
-  color: #606266;
+  color: var(--zpy-ink-2);
 }
 
 .action-buttons {
@@ -730,36 +680,33 @@ async function onUnfreeze(): Promise<void> {
 
 .state-label {
   font-size: 13px;
-  color: #606266;
+  color: var(--zpy-ink-2);
 }
 
 .state-tip {
   font-size: 13px;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .state-alert {
-  margin-top: 14px;
+  margin-top: 16px;
 }
 
 .freeze-tip {
-  margin: 14px 0 0;
-  font-size: 13px;
-  line-height: 1.7;
-  color: #606266;
+  margin: 16px 0 0;
 }
 
 .freeze-detail {
   margin-left: 8px;
   font-size: 12px;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .freeze-dialog-tip {
-  margin: 0 0 14px;
+  margin: 0 0 16px;
   font-size: 13px;
   line-height: 1.7;
-  color: #606266;
+  color: var(--zpy-ink-2);
 }
 
 .pre-text {
@@ -778,9 +725,11 @@ async function onUnfreeze(): Promise<void> {
   flex: none;
   width: 64px;
   height: 64px;
-  border: 1px solid #e4e7ed;
-  border-radius: 4px;
-  background-color: #fafafa;
+  overflow: hidden;
+  cursor: pointer;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: 8px;
 }
 
 .logo-fallback {
@@ -790,19 +739,19 @@ async function onUnfreeze(): Promise<void> {
   width: 100%;
   height: 100%;
   font-size: 12px;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .logo-url {
-  font-size: 13px;
-  color: #606266;
+  font-size: 12px;
+  color: var(--zpy-ink-2);
   word-break: break-all;
 }
 
 .qual-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -814,9 +763,9 @@ async function onUnfreeze(): Promise<void> {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  border: 1px solid #ebeef5;
-  border-radius: 6px;
-  background-color: #fafcff;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
 }
 
 .qual-main {
@@ -830,9 +779,10 @@ async function onUnfreeze(): Promise<void> {
   flex: none;
   width: 44px;
   height: 44px;
-  border: 1px solid #e4e7ed;
-  border-radius: 4px;
+  overflow: hidden;
   cursor: pointer;
+  border: 1px solid var(--zpy-line);
+  border-radius: 6px;
 }
 
 .qual-thumb-fallback {
@@ -842,8 +792,8 @@ async function onUnfreeze(): Promise<void> {
   width: 100%;
   height: 100%;
   font-size: 12px;
-  color: #909399;
-  background-color: #f5f7fa;
+  color: var(--zpy-ink-3);
+  background-color: var(--zpy-surface-3);
 }
 
 .qual-type {
@@ -854,14 +804,15 @@ async function onUnfreeze(): Promise<void> {
 
 .qual-name {
   overflow: hidden;
-  font-size: 14px;
-  color: #303133;
+  font-size: 13px;
+  color: var(--zpy-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .audit-timeline {
   padding-left: 4px;
+  margin-top: 4px;
 }
 
 .audit-line {
@@ -872,14 +823,14 @@ async function onUnfreeze(): Promise<void> {
 
 .audit-actor {
   font-size: 12px;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .audit-reason {
   margin: 6px 0 0;
   font-size: 13px;
   line-height: 1.6;
-  color: #606266;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
 }

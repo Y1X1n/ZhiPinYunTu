@@ -16,6 +16,8 @@ import {
   suggestionTag,
   type TagType,
 } from '../constants/labels';
+import ScoreRing from '../components/ScoreRing.vue';
+import ZpyEmpty from '../components/ZpyEmpty.vue';
 import { formatDateTime, getErrorMessage } from '../utils/format';
 
 /**
@@ -251,23 +253,19 @@ const reportItems = computed<NormalizedReportItem[]>(() => {
 
 function scoreColor(score: number): string {
   if (score >= 80) {
-    return '#67c23a';
+    return 'var(--zpy-success)';
   }
   if (score >= 60) {
-    return '#409eff';
+    return 'var(--zpy-accent)';
   }
   if (score >= 40) {
-    return '#e6a23c';
+    return 'var(--zpy-warning)';
   }
-  return '#f56c6c';
+  return 'var(--zpy-danger)';
 }
 
-const overallScoreColor = computed(() =>
-  overallScore.value === null ? '#606266' : scoreColor(overallScore.value),
-);
-
 function itemScoreColor(item: NormalizedReportItem): string {
-  return item.score === null ? '#909399' : scoreColor(item.score);
+  return item.score === null ? 'var(--zpy-ink-3)' : scoreColor(item.score);
 }
 
 function goList(): void {
@@ -277,28 +275,26 @@ function goList(): void {
 
 <template>
   <div class="report-page" v-loading="loading">
-    <el-result
-      v-if="loadError && !loading"
-      icon="error"
-      title="面试评估报告加载失败"
-      :sub-title="loadError"
-    >
-      <template #extra>
+    <div v-if="loadError && !loading" class="zpy-card state-card">
+      <ZpyEmpty title="面试评估报告加载失败" :description="loadError">
         <el-button @click="goList">返回面试列表</el-button>
         <el-button type="primary" @click="loadDetail">重新加载</el-button>
-      </template>
-    </el-result>
+      </ZpyEmpty>
+    </div>
 
     <template v-else-if="detail">
-      <div class="page-header">
-        <div class="page-header-left">
-          <el-button @click="goList">返回面试列表</el-button>
-          <span class="page-title">{{ seekerName }} · 面试评估报告</span>
-          <el-tag :type="inviteStatusTag(detail.status)" effect="light">
-            {{ inviteStatusLabel(detail.status) }}
-          </el-tag>
+      <div class="page-head">
+        <div class="page-head-main">
+          <div class="page-head-side">
+            <el-button @click="goList">返回面试列表</el-button>
+            <h2 class="page-head-title zpy-display">{{ seekerName }} · 面试评估报告</h2>
+            <el-tag :type="inviteStatusTag(detail.status)" effect="light">
+              {{ inviteStatusLabel(detail.status) }}
+            </el-tag>
+          </div>
+          <p class="page-head-desc">AI 逐题评分与综合评估结论，仅供招聘决策参考</p>
         </div>
-        <div class="page-header-actions">
+        <div class="page-head-actions">
           <el-button :loading="loading" @click="loadDetail">刷新</el-button>
         </div>
       </div>
@@ -339,20 +335,15 @@ function goList(): void {
       </el-card>
 
       <template v-else>
-        <el-card shadow="never" class="section-card">
+        <el-card shadow="never" class="section-card overview-card">
           <div class="overview">
             <div class="overview-score">
-              <div class="overview-score-line">
-                <span class="overview-score-value" :style="{ color: overallScoreColor }">
-                  {{ overallScore ?? '-' }}
-                </span>
-                <span class="overview-score-unit">分</span>
-              </div>
+              <ScoreRing :score="overallScore" :size="148" :stroke="8" />
               <div class="overview-score-label">综合评分（满分 100）</div>
             </div>
             <div class="overview-conclusion">
               <div class="conclusion-label">评估结论</div>
-              <el-tag :type="suggestionTagValue" effect="dark" size="large">
+              <el-tag :type="suggestionTagValue" effect="light" size="large">
                 {{ suggestionLabelValue }}
               </el-tag>
               <p class="conclusion-tip">结论由 AI 结合逐题评分与综合评语生成，仅供招聘决策参考。</p>
@@ -366,15 +357,11 @@ function goList(): void {
           </template>
           <div v-if="dimensionScores.length > 0" class="dimension-list">
             <div v-for="item in dimensionScores" :key="item.dimension" class="dimension-row">
-              <span class="dimension-label">{{ item.dimension }}</span>
-              <el-progress
-                class="dimension-progress"
-                :percentage="item.percent"
-                :stroke-width="10"
-                :show-text="false"
-                :color="scoreColor(item.score ?? 0)"
-              />
-              <span class="dimension-score">{{ item.score ?? '-' }}</span>
+              <span class="dimension-label" :title="item.dimension">{{ item.dimension }}</span>
+              <div class="dimension-track">
+                <div class="dimension-bar" :style="{ width: `${item.percent}%` }"></div>
+              </div>
+              <span class="dimension-score zpy-num">{{ item.score ?? '-' }}</span>
             </div>
           </div>
           <p v-else class="empty-text">暂无维度评分</p>
@@ -421,11 +408,11 @@ function goList(): void {
             <div v-for="item in reportItems" :key="item.key" class="item-card">
               <div class="item-header">
                 <div class="item-header-left">
-                  <span class="item-index">{{ item.indexLabel }}</span>
+                  <span class="item-index zpy-num">{{ item.indexLabel }}</span>
                   <el-tag size="small" effect="plain">{{ item.dimension }}</el-tag>
                 </div>
                 <div class="item-score">
-                  得分：<span class="item-score-value" :style="{ color: itemScoreColor(item) }">
+                  得分：<span class="item-score-value zpy-num" :style="{ color: itemScoreColor(item) }">
                     {{ item.score ?? '-' }}
                   </span>
                   <span v-if="item.score !== null" class="item-score-unit">分</span>
@@ -466,40 +453,8 @@ function goList(): void {
   min-height: 240px;
 }
 
-.page-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.page-header-left {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-}
-
-.page-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #1f2d3d;
-}
-
-.page-header-actions :deep(.el-button + .el-button) {
-  margin-left: 0;
-}
-
-.section-card {
-  margin-bottom: 16px;
-}
-
-.card-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: #1f2d3d;
+.state-card {
+  padding: 16px;
 }
 
 .evaluating {
@@ -514,8 +469,8 @@ function goList(): void {
 .evaluating-title {
   margin: 0;
   font-size: 16px;
-  font-weight: 600;
-  color: #1f2d3d;
+  font-weight: 500;
+  color: var(--zpy-ink);
 }
 
 .evaluating-tip {
@@ -523,7 +478,7 @@ function goList(): void {
   margin: 0 0 4px;
   font-size: 13px;
   line-height: 1.7;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .overview {
@@ -532,107 +487,94 @@ function goList(): void {
   align-items: center;
   justify-content: center;
   gap: 24px 64px;
-  padding: 12px 8px;
-  background-color: #f5f7fa;
-  border-radius: 6px;
+  padding: 8px 0;
 }
 
 .overview-score {
   display: flex;
   flex-direction: column;
   align-items: center;
-}
-
-.overview-score-line {
-  display: flex;
-  align-items: baseline;
-  gap: 4px;
-  line-height: 1;
-}
-
-.overview-score-value {
-  font-size: 56px;
-  font-weight: 700;
-}
-
-.overview-score-unit {
-  font-size: 16px;
-  color: #606266;
+  gap: 12px;
 }
 
 .overview-score-label {
-  margin-top: 8px;
-  font-size: 13px;
-  color: #909399;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--zpy-ink-3);
 }
 
 .overview-conclusion {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   max-width: 420px;
 }
 
 .conclusion-label {
-  font-size: 13px;
-  color: #909399;
+  font-size: 12px;
+  color: var(--zpy-ink-3);
 }
 
 .conclusion-tip {
   margin: 0;
   font-size: 12px;
   line-height: 1.6;
-  color: #909399;
+  color: var(--zpy-ink-3);
   text-align: center;
 }
 
 .dimension-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 12px 32px;
+  gap: 14px 40px;
 }
 
 .dimension-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) 36px;
   align-items: center;
   gap: 12px;
 }
 
 .dimension-label {
-  flex-shrink: 0;
-  width: 84px;
   overflow: hidden;
   font-size: 13px;
-  color: #606266;
+  color: var(--zpy-ink-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.dimension-progress {
-  flex: 1;
-  min-width: 0;
+.dimension-track {
+  height: 6px;
+  overflow: hidden;
+  background-color: var(--zpy-surface-3);
+  border-radius: 3px;
+}
+
+.dimension-bar {
+  height: 100%;
+  background-color: var(--zpy-accent);
+  border-radius: 3px;
 }
 
 .dimension-score {
-  flex-shrink: 0;
-  width: 36px;
-  font-size: 14px;
-  font-weight: 600;
-  color: #303133;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--zpy-ink);
   text-align: right;
 }
 
 .bullet-list {
-  margin: 0;
   padding-left: 18px;
+  margin: 0;
 }
 
 .bullet-list li {
   margin-bottom: 6px;
   font-size: 13px;
   line-height: 1.8;
-  color: #606266;
+  color: var(--zpy-ink-2);
 }
 
 .bullet-list li:last-child {
@@ -640,18 +582,18 @@ function goList(): void {
 }
 
 .strength-list li::marker {
-  color: #67c23a;
+  color: var(--zpy-success);
 }
 
 .risk-list li::marker {
-  color: #e6a23c;
+  color: var(--zpy-warning);
 }
 
 .summary-text {
   margin: 0;
   font-size: 13px;
   line-height: 1.9;
-  color: #606266;
+  color: var(--zpy-ink-2);
   white-space: pre-wrap;
 }
 
@@ -662,9 +604,10 @@ function goList(): void {
 }
 
 .item-card {
-  padding: 14px 16px;
-  border: 1px solid #e4e7ed;
-  border-radius: 6px;
+  padding: 16px 20px;
+  background-color: var(--zpy-surface-2);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
 }
 
 .item-header {
@@ -673,7 +616,7 @@ function goList(): void {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
 .item-header-left {
@@ -683,58 +626,52 @@ function goList(): void {
 }
 
 .item-index {
-  font-size: 14px;
-  font-weight: 600;
-  color: #1f2d3d;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--zpy-ink);
 }
 
 .item-score {
   font-size: 13px;
-  color: #606266;
+  color: var(--zpy-ink-2);
 }
 
 .item-score-value {
   font-size: 18px;
-  font-weight: 700;
+  font-weight: 500;
 }
 
 .item-score-unit {
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .item-block {
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
 .item-block-label {
   margin-bottom: 4px;
   font-size: 12px;
-  font-weight: 600;
-  color: #909399;
+  color: var(--zpy-ink-3);
 }
 
 .item-block-text {
   margin: 0;
   font-size: 13px;
   line-height: 1.8;
-  color: #303133;
+  color: var(--zpy-ink);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .followup-block {
-  padding: 10px 12px;
-  background-color: #f5f7fa;
-  border-radius: 6px;
+  padding: 12px 16px;
+  background-color: var(--zpy-surface);
+  border: 1px solid var(--zpy-line);
+  border-radius: var(--zpy-radius);
 }
 
 .followup-answer-label {
   margin-top: 8px;
-}
-
-.empty-text {
-  margin: 0;
-  font-size: 13px;
-  color: #909399;
 }
 </style>
