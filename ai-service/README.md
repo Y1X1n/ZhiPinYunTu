@@ -3,16 +3,17 @@
 智聘云图（AI 驱动智能招聘平台）的 Python · FastAPI AI 服务（端口 **8200**），承接 PRD 7.5「AI 服务层」全部能力：
 简历解析、职位匹配（向量检索 / 匹配评估 / 推荐）、知识图谱、AI 面试助手、语音 ASR/TTS、智能问答、招聘分析、内容合规识别。
 
-> **当前状态：M4（v0.5.0）—— M1 / M2 / M3 全部已实现能力 + M4 Neo4j 技能图谱（AI-KG-01/02）已真实接入**
+> **当前状态：M4 + 语音补齐（v0.6.0，PRD D21）—— M1 / M2 / M3 / M4 全部已实现能力 + 真实语音 ASR / TTS 已接入**
 > - **M1 已实现（真实调用 DeepSeek，结构化 JSON + pydantic 校验）**：
 >   `POST /api/ai/job/generate`（AI-JOB-01）、`POST /api/ai/compliance/check`（AI-CRC-01）、
 >   `POST /api/ai/matching/evaluate`（AI-MTC-02）、`POST /api/ai/resume/diagnose`（AI-PRS-02）、
 >   `POST /api/ai/resume/parse`（AI-PRS-01）；
 > - **M2 已实现**：`POST /api/ai/interview/questions`（AI-INT-01）、`POST /api/ai/interview/followup`（AI-INT-02）、
 >   `POST /api/ai/interview/score`（AI-INT-03）、`POST /api/ai/interview/report`（AI-INT-04，真实调用 DeepSeek，
->   报告综合分 / 维度分由服务端确定性计算）；`POST /api/ai/voice/asr`（AI-VOC-01，可配置的 OpenAI 兼容
->   ASR 适配层：未配置 `DEEPSEEK_ASR_BASE_URL` / `DEEPSEEK_ASR_MODEL` 时返回 HTTP 503 `ASR_NOT_CONFIGURED`，
->   调用方降级为文字作答，PRD D20）；
+>   报告综合分 / 维度分由服务端确定性计算）；`POST /api/ai/voice/asr`（AI-VOC-01，DeepSeek 工具 API
+>   `POST /v1/tools/asr`：multipart `file` → `{text, durationMs}`）与 `POST /api/ai/voice/tts`（AI-VOC-02，
+>   DeepSeek 工具 API `POST /v1/tools/tts`：`{text, voiceId?, format?}` → `audio/wav` 或 `audio/pcm` 音频流），
+>   两者复用 `DEEPSEEK_API_KEY` 与 `DEEPSEEK_BASE_URL`；D21 修正 D20「官方无音频端点」的误判；
 > - **M3 已实现（真实调用 DeepSeek）**：`POST /api/ai/qa/chat`（AI-QA-01/02 求职助手多轮问答：简历优化 /
 >   面试准备 / 职位解读 / 平台使用答疑，结合 context 简历 / 职位，安全边界与防提示词注入，JSON 校验失败
 >   重试一次后降级纯文本）、`POST /api/ai/analysis/insight`（AI-ANL-01 招聘分析洞察：HR / PLATFORM 视角的
@@ -22,7 +23,7 @@
 >   `HAS_SKILL` / `RELATED_TO` 共现关系）、`POST /api/ai/kg/recall`（AI-KG-02 图谱关系召回：直接共享 1.0 +
 >   `RELATED_TO` 一跳扩展 0.5 打分排序）；Neo4j 连接 / 认证失败返回 HTTP 503 `KG_UNAVAILABLE`，
 >   不影响 `/healthz` 与其他接口；
-> - 其余接口（AI-MTC-01/03、AI-VOC-02）保持
+> - 其余接口（AI-MTC-01/03）保持
 >   **HTTP 501 占位**：`{"code":"NOT_IMPLEMENTED","message":"<里程碑> 待实现","requirement":"<需求编号>"}`，
 >   绝不返回编造的解析 / 评分 / 推荐结果；
 > - 已具备：配置加载（`DEEPSEEK_*` / `NEO4J_*` / `INTERVIEW_QUESTION_COUNT`）、`/healthz` 健康检查、DeepSeek 客户端
@@ -66,13 +67,13 @@ cp .env.example .env        # 填入 DEEPSEEK_API_KEY 等；本地开发可留�
 | `DEEPSEEK_API_KEY` | 空 | DeepSeek API Key（LLM 与全家桶工具 API 共用，PRD D4）；为空即 `llm_configured=false` |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | DeepSeek OpenAI 兼容接口地址 |
 | `DEEPSEEK_CHAT_MODEL` | `deepseek-chat` | 对话 / 结构化输出模型（M1 / M2 / M3 已实现的 LLM 接口均沿用此模型） |
-| `DEEPSEEK_ASR_BASE_URL` | 空 | **M2 新增**：ASR 接口根地址（OpenAI 兼容 `/audio/transcriptions`）；默认空表示未配置（PRD D20：DeepSeek 官方暂无 ASR） |
-| `DEEPSEEK_ASR_MODEL` | 空 | ASR 模型名（待定，PRD D1）；与 `DEEPSEEK_ASR_BASE_URL` 任一为空即视为 ASR 未配置 |
-| `DEEPSEEK_TTS_MODEL` | 空 | TTS 模型名（待定，PRD D1）；TTS 保持 501（P1 延后） |
 | `INTERVIEW_QUESTION_COUNT` | `5` | **M2 新增**：AI 面试默认出题数量（3–8，默认 5；越界自动钳制，非法值回退默认） |
 | `NEO4J_URI` | `bolt://localhost:7687` | Neo4j Bolt 地址（技能图谱，PRD D17） |
 | `NEO4J_USER` | `neo4j` | Neo4j 用户名 |
 | `NEO4J_PASSWORD` | 空 | Neo4j 密码（本地 compose 默认值见 `deploy/.env.example`） |
+
+语音能力（AI-VOC-01/02）复用 `DEEPSEEK_API_KEY` 与 `DEEPSEEK_BASE_URL`：ASR 调用 `{DEEPSEEK_BASE_URL}/v1/tools/asr`，
+TTS 调用 `{DEEPSEEK_BASE_URL}/v1/tools/tts`，无独立环境变量（PRD D21）。
 
 ## 4. 接口清单
 
@@ -93,8 +94,8 @@ cp .env.example .env        # 填入 DEEPSEEK_API_KEY 等；本地开发可留�
 | POST | `/api/ai/interview/followup` | AI-INT-02 | 面试追问决策（FOLLOW_UP / NEXT；FOLLOW_UP 必填针对性追问） | P0 | **M2 已实现**（DeepSeek） |
 | POST | `/api/ai/interview/score` | AI-INT-03 | 作答评分（维度分 0-100、要点覆盖、评语） | P0 | **M2 已实现**（DeepSeek） |
 | POST | `/api/ai/interview/report` | AI-INT-04 | 面试评估报告（综合分 / 维度分 Python 计算 + 优势 / 风险 / 录用建议） | P0 | **M2 已实现**（DeepSeek + Python 汇总分） |
-| POST | `/api/ai/voice/asr` | AI-VOC-01 | 语音识别 ASR（multipart `file` → `{text}`，可配置 OpenAI 兼容适配层） | P0 | **M2 已实现**（ASR 适配层；未配置 503 `ASR_NOT_CONFIGURED`，PRD D20） |
-| POST | `/api/ai/voice/tts` | AI-VOC-02 | 语音合成 TTS（DeepSeek 全家桶 API） | P1 | M2 占位（501）· P1 延后 |
+| POST | `/api/ai/voice/asr` | AI-VOC-01 | 语音识别 ASR（multipart `file`：16-bit PCM WAV / Ogg Opus，≤8MiB、≤120s → `{text, durationMs}`） | P0 | **M2 已实现 · D21 对齐官方工具 API**（`/v1/tools/asr`；缺 Key 503 `ASR_NOT_CONFIGURED`） |
+| POST | `/api/ai/voice/tts` | AI-VOC-02 | 语音合成 TTS（JSON `text`/`voiceId`/`format` → 音频流 `audio/wav` 或 `audio/pcm`） | P1 | **已实现（D21）**（`/v1/tools/tts`；H5 面试间开关式播报） |
 | POST | `/api/ai/qa/chat` | AI-QA-01/02 | 求职助手智能问答（多轮对话 + 上下文接入；简历优化 / 面试准备 / 职位解读 / 平台使用） | P1 | **M3 已实现**（DeepSeek；JSON 校验失败重试一次后降级纯文本） |
 | POST | `/api/ai/analysis/insight` | AI-ANL-01 | 招聘分析洞察（HR / PLATFORM 视角：摘要 + 关键发现 + 优化建议） | P1 | **M3 已实现**（DeepSeek） |
 | POST | `/api/ai/compliance/check` | AI-CRC-01 | 内容合规识别（风险等级 + 命中项 + 摘要） | P0 | **M1 已实现**（DeepSeek） |
@@ -133,8 +134,11 @@ curl -i -X POST http://localhost:8200/api/ai/matching/embed \
 | 502 | `AI_INVALID_OUTPUT` | 模型结构化输出校验失败（已带纠错提示重试一次） | 同上 |
 | 503 | `AI_NOT_CONFIGURED` | 未配置 `DEEPSEEK_API_KEY` | 同上 |
 | 503 | `KG_UNAVAILABLE` | **M4 新增（AI-KG-01/02）**：知识图谱服务暂不可用（Neo4j 连接失败 / 认证失败 / 查询异常），`message` 固定为「知识图谱服务暂不可用」 | 由调用方映射（图谱增强能力可降级跳过） |
-| 503 | `ASR_NOT_CONFIGURED` | **M2 新增（AI-VOC-01）**：语音识别未配置（`DEEPSEEK_ASR_BASE_URL` 或 `DEEPSEEK_ASR_MODEL` 为空），`message` 固定为「语音识别未配置，请改用文字作答」 | 由调用方映射为 50002（降级文字作答） |
+| 503 | `ASR_NOT_CONFIGURED` | **M2 新增（AI-VOC-01）**：语音识别未配置（缺少 `DEEPSEEK_API_KEY`），`message` 固定为「语音识别未配置，请改用文字作答」 | 由调用方映射为 50002（降级文字作答） |
 | 502 / 504 | `ASR_FAILED` | **M2 新增（AI-VOC-01）**：语音识别上游非 2xx / 连接异常 / 响应非法（502）或调用超时（504） | 由调用方映射为 50002（降级文字作答） |
+| 503 | `TTS_NOT_CONFIGURED` | **D21 新增（AI-VOC-02）**：语音合成未配置（缺少 `DEEPSEEK_API_KEY`） | H5 直接展示降级提示（不影响作答） |
+| 422 | `TTS_TEXT_REJECTED` | **D21 新增（AI-VOC-02）**：上游 400——文本无可读内容或未通过内容审核 | 同上 |
+| 502 / 504 | `TTS_FAILED` | **D21 新增（AI-VOC-02）**：上游 429/503/5xx、连接异常、响应非音频 / 非法 / 截断（502）或超时（504） | 同上（提示「语音播报暂不可用，可直接查看文字」） |
 | 504 | `AI_TIMEOUT` | 模型调用超时（超时最多重试 1 次） | 50001 |
 | 500 | `INTERNAL_ERROR` | 未预期内部错误（堆栈只进日志，不进响应） | 60999 |
 
@@ -249,7 +253,7 @@ curl -i -X POST http://localhost:8200/api/ai/matching/embed \
   （需另存为 `.docx` / PDF）、非 PDF/DOCX、空文件、超过 10MB、加密 / 损坏文件、无有效文本（扫描件 / 空白）、
   LLM 判定非简历内容（`isResume=false`）。PDF 仅支持可复制文本的文件，不做 OCR。
 
-## 6. M2 已实现接口说明（AI-INT-01~04 面试能力 + AI-VOC-01 ASR 适配层）
+## 6. M2 已实现接口说明（AI-INT-01~04 面试能力 + AI-VOC-01/02 语音能力）
 
 接口路径、请求 / 响应 JSON 结构严格对齐 `docs/M2_CONTRACTS.md` §3；请求体均允许附带可选 `traceId`。
 提示词位于 `app/prompts/interview.py`（版本 `AI-INT-01:v1` ~ `AI-INT-04:v1`），沿用 M1 的 `llm.py` 封装
@@ -324,22 +328,37 @@ AI-INT-01~04 均禁止询问或评价性别、婚育、民族、宗教、健康�
 - `strengths / risks / suggestion / summary` 由 LLM 生成（综合分 / 维度分随数据带入供参考）；
   `suggestion ∈ {HIRE, CONSIDER, NO_HIRE}`，枚举或结构校验失败带纠错提示重试一次（仍失败 → 502 `AI_INVALID_OUTPUT`）。
 
-### 6.5 `POST /api/ai/voice/asr`（AI-VOC-01，ASR 适配层）
+### 6.5 `POST /api/ai/voice/asr`（AI-VOC-01，DeepSeek 工具 API，PRD D21）
 
-请求：multipart 表单，字段 `file`（wav / webm / mp3；可选表单字段 `traceId`）。
+请求：multipart 表单，字段 `file`（16-bit PCM WAV 或 Ogg Opus；WAV 采样率 8k/16k/22.05k/24k/32k/44.1k/48k，单声道或立体声（仅识别左声道）；≤8MiB、≤120 秒；可选表单字段 `traceId`）。
 
-- **未配置**（`DEEPSEEK_ASR_BASE_URL` 或 `DEEPSEEK_ASR_MODEL` 为空，或缺少 `DEEPSEEK_API_KEY`）→ HTTP 503
+- **未配置**（缺少 `DEEPSEEK_API_KEY`）→ HTTP 503
   `{"code":"ASR_NOT_CONFIGURED","message":"语音识别未配置，请改用文字作答","requirement":"AI-VOC-01"}`；
   由 application-service 映射为 50002，提示候选人改用文字作答；
-- **已配置** → 向 `{DEEPSEEK_ASR_BASE_URL}/audio/transcriptions` 发 multipart（`file`、`model=DEEPSEEK_ASR_MODEL`，
-  Header `Authorization: Bearer <DEEPSEEK_API_KEY>`，超时 connect 10s / read 60s）→ 解析响应 `text` 返回
-  `{"text": "..."}`；
+- 否则 POST `{DEEPSEEK_BASE_URL}/v1/tools/asr`（multipart 仅 `file`，无 model / language 参数，语言自动检测；
+  Header `Authorization: Bearer <DEEPSEEK_API_KEY>`，超时 connect 10s / read 60s）→ 解析响应
+  `{request_id, text, duration_ms}` 返回 `{"text":"...","durationMs":5320}`；
 - 上游非 2xx / 连接异常 / 响应非法 → HTTP 502 `{"code":"ASR_FAILED","message":"语音识别失败，可改用文字作答",...}`；
-  超时 → HTTP 504 `{"code":"ASR_FAILED","message":"语音识别超时，可改用文字作答",...}`；
-- 空文件 / 超过 25MB → HTTP 422 `VALIDATION_ERROR`（AI-VOC-01）；
-- **PRD D20**：实测 DeepSeek 官方 API 无 `/audio/transcriptions`、`/audio/speech`（均 404），因此 ASR 按可配置预留，
-  默认未配置（503 降级为文字作答）；观测日志 `asr_call` 仅记录 traceId / 模型 / 耗时 / 字节数 / 上游状态码，
-  不记录 Key 与音频 / 转写正文。`/api/ai/voice/tts`（AI-VOC-02）保持 HTTP 501（P1 延后）。
+  超时（含上游 504）→ HTTP 504 `{"code":"ASR_FAILED","message":"语音识别超时，可改用文字作答",...}`；
+- 空文件 / 超过 8MiB → HTTP 422 `VALIDATION_ERROR`（AI-VOC-01）；
+- 观测日志 `asr_call` 仅记录 traceId / 耗时 / 字节数 / 上游状态码 / 转写字数 / 音频时长，不记录 Key 与音频 / 转写正文。
+
+### 6.6 `POST /api/ai/voice/tts`（AI-VOC-02，DeepSeek 工具 API，PRD D21）
+
+请求：JSON `{text, voiceId?, format?, filterMarkdown?, traceId?, interviewId?}`（`text` 必填；
+`voiceId ∈ {stella 女声默认, tide 男声}`；`format ∈ {wav 默认, pcm}`；`filterMarkdown` 默认 `true`）。
+限制：文本非空、≤10000 计费字符（中文字符按 2 计，其余按 1 计）、请求体 ≤64KiB，超出 → HTTP 422 `VALIDATION_ERROR`。
+
+- 成功：HTTP 200 音频流——`audio/wav`（默认），或 `format=pcm` 时为 24kHz 16-bit 有符号单声道裸流 `audio/pcm`；
+  响应头 `X-TTS-Voice` / `X-TTS-Format`、`Cache-Control: no-store`。官方以 chunked 流式返回 WAV（RIFF / data
+  长度为 `0xFFFFFFFF` 占位），服务端校验结构后把占位长度改写为实际长度再返回（截断 / 非法 → 502）；
+- 缺少 `DEEPSEEK_API_KEY` → HTTP 503 `TTS_NOT_CONFIGURED`；
+- 上游 400（无可读文本或未通过内容审核）→ HTTP 422 `TTS_TEXT_REJECTED`
+  （`文本无法朗读（可能包含不可读内容或未通过内容审核）`）；
+- 上游 429/503/5xx、连接异常、响应非音频 / 非法 / 截断 → HTTP 502 `TTS_FAILED`；超时（含上游 504）→ HTTP 504 `TTS_FAILED`；
+- 官方规格（https://api-docs.deepseek.com/guides/tts/）：单次最多 30 分钟音频、账号并发上限 50、无语言参数
+  （中/粤/英/日/韩等自动识别）；计费 $0.45 / 万字符（限时 5 折 $0.225，中文字符按 2 计）；观测日志 `tts_call`
+  记录 traceId / 音色 / 格式 / 耗时 / 字符数 / 计费字符数 / 音频字节数 / 上游状态码，不记录 Key 与正文。
 
 ## 7. M3 / M4 已实现接口说明（AI-QA-01/02 求职助手 + AI-ANL-01 招聘分析洞察 + AI-KG-01/02 技能图谱）
 
@@ -495,7 +514,7 @@ M4 已落地 `app/services/kg.py`（Neo4j 技能图谱 AI-KG-01/02）。
 | --- | --- | --- | --- |
 | fastapi | 0.168.3 | Web 框架 / OpenAPI 文档 | MIT |
 | uvicorn[standard] | 0.58.0 | ASGI 服务器 | BSD-3-Clause |
-| httpx | 0.29.0 | HTTP 客户端（**M2 起用于 AI-VOC-01 ASR 适配层调用**；测试验证 / 后续外部工具 API 调用） | BSD-3-Clause |
+| httpx | 0.29.0 | HTTP 客户端（**M2 起用于 AI-VOC-01/02 ASR / TTS 工具 API 调用**；测试验证 / 后续外部工具 API 调用） | BSD-3-Clause |
 | pydantic-settings | 2.16.4 | 环境变量 / `.env` 配置加载 | MIT |
 | python-multipart | 0.0.37 | multipart 表单与文件上传支持 | Apache-2.0 |
 | openai | 3.74.1 | DeepSeek OpenAI 兼容 SDK（LLM 调用） | Apache-2.0 |
@@ -520,13 +539,14 @@ M4 已落地 `app/services/kg.py`（Neo4j 技能图谱 AI-KG-01/02）。
 - `app/services/llm.py`：按需补充熔断 / 并发限流（HUB-06）；结构化输出校验、重试、降级（`chat_text` 纯文本降级）
   与观测日志已在 M1/M3 完成；
 - `app/services/`：`tools.py`（AI-VOC-03 工具能力适配层：ASR/TTS 密钥配置、超时重试、限流与用量统计、失败降级；
-  M2 已按契约在 `asr.py` 落地 AI-VOC-01 适配与失败降级）；`neo4j` 封装已在 M4 落地于 `kg.py`（AI-KG-01/02，
-  见 §7.3 / §7.4）；引入 embedding 能力后接入 `embedding` / `milvus`（AI-MTC-01/03）；
+  AI-VOC-01/02 已在 `asr.py` / `tts.py` 落地——D21 对齐官方 `/v1/tools/asr` 与 `/v1/tools/tts`，复用同一套 Key 与
+  BASE_URL）；`neo4j` 封装已在 M4 落地于 `kg.py`（AI-KG-01/02，见 §7.3 / §7.4）；引入 embedding 能力后接入
+  `embedding` / `milvus`（AI-MTC-01/03）；
 - M3 求职助手（AI-QA-01/02）与招聘分析洞察（AI-ANL-01）已完成：沿用 `chat_json` + `app/prompts/` 版本化模板
   + 服务编排模式；提示词安全边界 / 防注入 / 真实数字约束见 §7；
 - 测试：pytest 单测 + 外部调用打桩；验收按 PRD 12.1 真实调用 DeepSeek API；
 - 已知限制：PDF 仅支持可复制文本（不做 OCR / 扫描件识别）；旧版 `.doc` 不支持（返回 422 提示另存为 docx / PDF）；
-  AI-MTC-01/03 受限于 embedding 能力（PRD D19）保持 501；AI-VOC-02 TTS 为 P1 延后保持 501；
-  ASR 上游未配置（PRD D20：DeepSeek 官方无 `/audio/transcriptions`）时返回 503，由调用方降级为文字作答；
+  AI-MTC-01/03 受限于 embedding 能力（PRD D19）保持 501；AI-VOC-01/02 语音 ASR / TTS 已实现（PRD D21），
+  上游失败 / 超时按 502 / 504 `ASR_FAILED` / `TTS_FAILED` 降级（ASR 由调用方映射为 50002 提示文字作答）；
   AI-KG-01 重复 build 同一来源会使 `RELATED_TO.weight` 累加虚增（节点与实体-技能关系幂等，见 §7.3 幂等性说明），
   且共现关系不区分来源类型（职位与简历的同源技能对共享同一 `RELATED_TO` 权重）。

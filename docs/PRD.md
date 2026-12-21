@@ -2,8 +2,8 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v1.5 |
-| 更新日期 | 2026-12-20 |
+| 文档版本 | v1.6 |
+| 更新日期 | 2026-12-21 |
 | 文档状态 | 待评审 |
 | 产品名称 | 智聘云图 · AI 驱动的智能招聘平台 |
 | 依据材料 | 《智聘云图 · 系统架构图》《智聘云图 · 应用流程图》 |
@@ -22,12 +22,13 @@
 | v0.7 | 2026-12-20 | M1 启动：7.5 补齐 AI-PRS-02（简历诊断）、AI-JOB-01（职位描述与画像生成）；记录 D19（DeepSeek 无 embedding 接口 → M1 推荐用 ES+意向规则，向量召回延期）；新增 docs/M1_CONTRACTS.md 接口契约 |
 | v0.8 | 2026-12-20 | M2 启动：记录 D20（DeepSeek 官方 API 无音频端点，ASR 适配层按配置预留、失败降级文字作答，TTS 延后）；新增 docs/M2_CONTRACTS.md（沟通/面试邀约/AI 面试/评分报告/Offer/入职结案） |
 | v0.9 | 2026-12-20 | M3 启动：新增 docs/M3_CONTRACTS.md（招聘会三端、数据看板与 AI 招聘分析、求职助手智能问答、职位举报与管理端处置、管理端用户管理）；8.2 补充 H5 我的 Offer/沟通聊天/招聘会页面 |
-| v1.0 | 2026-12-21 | M0–M3 实施完成并通过运行期验收（E2E M1+M2 33/33、M3 19/19、UI 39 项、后端单测 653）；证据与未完成项见 docs/ACCEPTANCE_M1-M3.md |
+| v1.0 | 2026-12-21 | M0–M3 实施完成并通过运行期验收（E2E M1+M2 33/33，D21 语音补齐后为 35/35、M3 19/19、UI 39 项、后端单测 653）；证据与未完成项见 docs/ACCEPTANCE_M1-M3.md |
 | v1.1 | 2026-12-21 | M4 P1 收尾：新增 docs/M4_CONTRACTS.md（收藏职位、简历多份/默认/可见性与人才搜索、管理端操作日志、中枢任务观测、Neo4j 技能图谱接口） |
 | v1.2 | 2026-12-21 | M4 实现完成并验收：E2E 18/18、UI 6 项、Neo4j 图谱实测；证据追加于 docs/ACCEPTANCE_M1-M3.md §3.1 |
 | v1.3 | 2026-12-21 | M5 收口：新增 docs/M5_CONTRACTS.md（企业成员协作 HR-ENT-05、按职位推荐候选人 HR-CAND-07 规则版）；新错误码 30010–30012 |
 | v1.4 | 2026-12-21 | M6 收尾加固：新增 docs/M6_CONTRACTS.md（面试邀约撤回、职位到期自动过期、企业冻结/解冻）；新错误码 30013；M5 已验收（E2E 26/26、UI 3 项） |
 | v1.5 | 2026-12-21 | M6 实现完成并验收（E2E 18/18、UI 2 项）；M0–M6 全部里程碑完成；验收证据见 docs/ACCEPTANCE_M1-M3.md §3.1–§3.3 |
+| v1.6 | 2026-12-21 | 语音端点修正（D21，修正 D20）：DeepSeek 工具 API 实际提供 `/v1/tools/asr` 与 `/v1/tools/tts`，AI-VOC-01/02 真实调用落地；H5 面试录音转 16kHz 16-bit PCM WAV 上传，新增开关式语音播报（默认关），见验收报告 §3.5 |
 
 **阅读约定**
 
@@ -1010,7 +1011,8 @@ stateDiagram-v2
 | D17 | 图数据库 | 新增 Neo4j 图数据库：技能/人才/职位关系图谱（AI-KG-01/02，P1 功能依赖；P0 不依赖图谱也能闭环）；本地 compose 纳入中间件 | 2026-12-20 |
 | D18 | 后端技术栈锁定 | 后端采用 Spring Cloud 微服务：JDK17 + Spring Boot 3.5.x + Spring Cloud 2025.0.x + Spring Cloud Gateway + Spring Cloud Alibaba 2025.0.0.0（Nacos 服务发现/配置）；服务间同步 OpenFeign/RestClient，异步 Kafka | 2026-12-20 |
 | D19 | Embedding 与向量推荐（技术事实） | DeepSeek API（/models）当前仅提供对话模型（deepseek-flash、deepseek-v4-pro），无 embedding 接口；M1 职位推荐采用 ES + 简历意向/技能规则匹配，Milvus 向量召回（AI-MTC-01 / AI-MTC-03 向量部分）待引入 embedding 能力后启用 | 2026-12-20 |
-| D20 | 语音 ASR/TTS 端点实测 | DeepSeek 官方 API（api.deepseek.com）实测无 /audio/transcriptions、/audio/speech（均 404）；ASR 适配层按可配置预留（DEEPSEEK_ASR_BASE_URL + DEEPSEEK_ASR_MODEL），未配置或调用失败返回 50002 并提示改用文字作答（NFR-09）；M2 面试以文本作答为主链路，语音为可选增强，TTS 延后（P1） | 2026-12-20 |
+| D20 | 语音 ASR/TTS 端点实测 | DeepSeek 官方 API（api.deepseek.com）实测无 /audio/transcriptions、/audio/speech（均 404）；ASR 适配层按可配置预留（DEEPSEEK_ASR_BASE_URL + DEEPSEEK_ASR_MODEL），未配置或调用失败返回 50002 并提示改用文字作答（NFR-09）；M2 面试以文本作答为主链路，语音为可选增强，TTS 延后（P1） | 2026-12-20（**已由 D21 修正**） |
+| D21 | 语音工具 API 对齐官方端点（修正 D20） | DeepSeek 官方文档已提供 Tools API：`POST /v1/tools/asr`（multipart `file`：16-bit PCM WAV 或 Ogg Opus，≤8MiB、≤120 秒，语言自动检测，返回 `{request_id,text,duration_ms}`）与 `POST /v1/tools/tts`（JSON `text/voice_id=stella|tide/format=wav|pcm/filter_markdown`，响应流式音频，≤10000 计费字符、≤64KiB 请求体）。D20「无音频端点」系按 OpenAI 风格路径 `/audio/*` 探测导致的误判，予以修正。AI-VOC-01/02 复用 `DEEPSEEK_API_KEY` 与 `DEEPSEEK_BASE_URL` 真实调用；H5 面试录音在浏览器端转 16kHz 16-bit PCM WAV（≤120 秒自动停止）后上传；TTS 为开关式播报（默认关、偏好本地持久化，自动播放被拦截可点击播放，失败静默降级不影响作答） | 2026-12-21 |
 
 > 原 Q1–Q14 已全部关闭；后续如出现新问题，在此表追加新决策编号。
 

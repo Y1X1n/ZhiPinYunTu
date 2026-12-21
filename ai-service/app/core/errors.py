@@ -8,8 +8,11 @@
 - HTTP 502 ``AI_INVALID_OUTPUT``：模型结构化输出校验失败（已重试一次仍不合法）；
 - HTTP 503 ``AI_NOT_CONFIGURED``：未配置 DEEPSEEK_API_KEY；
 - HTTP 503 ``KG_UNAVAILABLE``：知识图谱服务暂不可用（Neo4j 连接 / 认证失败，AI-KG-01/02）；
-- HTTP 503 ``ASR_NOT_CONFIGURED``：未配置 ASR（DEEPSEEK_ASR_BASE_URL / DEEPSEEK_ASR_MODEL），请改用文字作答（AI-VOC-01）；
+- HTTP 503 ``ASR_NOT_CONFIGURED``：语音识别未配置（缺少 DEEPSEEK_API_KEY），请改用文字作答（AI-VOC-01）；
 - HTTP 502 / 504 ``ASR_FAILED``：语音识别上游失败 / 超时，可改用文字作答（AI-VOC-01）；
+- HTTP 503 ``TTS_NOT_CONFIGURED``：语音合成未配置（缺少 DEEPSEEK_API_KEY）（AI-VOC-02）；
+- HTTP 422 ``TTS_TEXT_REJECTED``：文本无法朗读（不可读或未通过内容审核）（AI-VOC-02）；
+- HTTP 502 / 504 ``TTS_FAILED``：语音合成上游失败 / 超时 / 音频截断（AI-VOC-02）；
 - HTTP 422 ``RESUME_PARSE_FAILED``：简历附件解析失败（旧版 .doc / 损坏 / 无文本 / 非简历内容，对应 41004）；
 - HTTP 422 ``VALIDATION_ERROR``：请求参数校验失败；
 - HTTP 500 ``INTERNAL_ERROR``：未预期的服务内部错误（堆栈只进日志不进响应）。

@@ -10,13 +10,14 @@
 M1 已实现（真实调用 DeepSeek）：AI-PRS-01 简历解析、AI-PRS-02 简历诊断、AI-MTC-02 匹配评估、
 AI-JOB-01 职位描述与画像生成、AI-CRC-01 内容合规识别；
 M2 已实现（真实调用 DeepSeek）：AI-INT-01 面试出题、AI-INT-02 追问决策、AI-INT-03 作答评分、
-AI-INT-04 评估报告；AI-VOC-01 语音识别为可配置 ASR 适配层（未配置返回 503 降级为文字作答）；
+AI-INT-04 评估报告；AI-VOC-01 语音识别 / AI-VOC-02 语音合成为 DeepSeek 工具 API
+（/v1/tools/asr、/v1/tools/tts，PRD D21）；
 M3 已实现（真实调用 DeepSeek）：AI-QA-01/02 求职助手多轮问答（简历优化 / 面试准备 / 职位解读 /
 平台使用答疑，结合上下文，安全边界与防注入，JSON 校验失败降级纯文本）、AI-ANL-01 招聘分析洞察
 （HR / PLATFORM 视角的摘要、关键发现与可执行建议）；
 M4 已实现（DeepSeek + Neo4j）：AI-KG-01 技能图谱构建、AI-KG-02 图谱关系召回（Neo4j 不可用返回
 HTTP 503 KG_UNAVAILABLE）；
-其余接口（AI-MTC-01/03、AI-VOC-02）保持 HTTP 501 占位
+其余接口（AI-MTC-01/03）保持 HTTP 501 占位
 ``{"code":"NOT_IMPLEMENTED","message":"...","requirement":"..."}``。
 """
 
@@ -36,7 +37,7 @@ from app.core.errors import (
 from app.core.logging import setup_logging
 from app.routers import analysis, compliance, interview, job, kg, matching, qa, resume, voice
 
-API_VERSION = "0.5.0"
+API_VERSION = "0.6.0"
 
 # 本地前端 dev 端口（DEV_STANDARDS §2.1）：hr-web 5173 / h5-web 5174 / admin-web 5175
 DEV_CORS_ORIGINS = [
@@ -61,10 +62,10 @@ def create_app() -> FastAPI:
         version=API_VERSION,
         description=(
             "AI 驱动智能招聘平台「智聘云图」的 AI 服务（M4）：M1 已实现简历解析 / 诊断、匹配评估、"
-            "职位描述与画像生成、内容合规识别；M2 已实现 AI 面试出题 / 追问 / 评分 / 评估报告与可配置 "
-            "ASR 适配层；M3 已实现求职助手多轮问答（AI-QA-01/02）与招聘分析洞察（AI-ANL-01）；"
+            "职位描述与画像生成、内容合规识别；M2 已实现 AI 面试出题 / 追问 / 评分 / 评估报告与语音识别 ASR / "
+            "语音合成 TTS（DeepSeek 工具 API）；M3 已实现求职助手多轮问答（AI-QA-01/02）与招聘分析洞察（AI-ANL-01）；"
             "M4 已实现 Neo4j 技能图谱构建与关系召回（AI-KG-01/02），均真实调用 DeepSeek；"
-            "其余能力（AI-MTC-01/03、AI-VOC-02）保持 HTTP 501 占位，不返回编造结果。"
+            "其余能力（AI-MTC-01/03）保持 HTTP 501 占位，不返回编造结果。"
         ),
     )
 

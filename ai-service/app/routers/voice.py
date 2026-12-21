@@ -1,12 +1,12 @@
-"""语音能力路由（AI-VOC）：ASR 语音识别（M2 适配层）与 TTS 语音合成（P1 占位 501）。"""
+"""语音能力路由（AI-VOC）：ASR 语音识别与 TTS 语音合成，均走 DeepSeek 工具 API（PRD D21）。"""
 
-from fastapi import APIRouter, File, Form, UploadFile, status
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, File, Form, UploadFile
+from fastapi.responses import Response
 
-from app.core.errors import not_implemented
-from app.schemas.common import DEFAULT_ERROR_RESPONSES, ErrorResponse, NotImplementedResponse
+from app.schemas.common import DEFAULT_ERROR_RESPONSES, ErrorResponse
 from app.schemas.voice import VoiceAsrResponse, VoiceTtsRequest
 from app.services import asr as asr_service
+from app.services import tts as tts_service
 
 router = APIRouter(prefix="/api/ai/voice", tags=["语音能力 AI-VOC"])
 
@@ -19,6 +19,16 @@ _ASR_ERROR_RESPONSES = {
     },
 }
 
+_TTS_ERROR_RESPONSES = {
+    422: {
+        "model": ErrorResponse,
+        "description": "请求参数校验失败 / 文本为空、过长或无法朗读（TTS_TEXT_REJECTED）",
+    },
+    502: {"model": ErrorResponse, "description": "语音合成上游失败（TTS_FAILED）"},
+    503: {"model": ErrorResponse, "description": "语音合成未配置（TTS_NOT_CONFIGURED）"},
+    504: {"model": ErrorResponse, "description": "语音合成超时（TTS_FAILED）"},
+}
+
 
 @router.post(
     "/asr",
@@ -27,19 +37,21 @@ _ASR_ERROR_RESPONSES = {
     summary="语音识别 ASR（AI-VOC-01）",
 )
 async def transcribe_audio(
-    file: UploadFile = File(description="音频文件（multipart 字段名 file；wav / webm / mp3）"),
+    file: UploadFile = File(
+        description="音频文件（multipart 字段名 file；16-bit PCM WAV 或 Ogg Opus，≤8MiB、≤120 秒）"
+    ),
     traceId: str | None = Form(default=None, description="链路追踪 ID（可选）"),
 ) -> VoiceAsrResponse:
-    """AI-VOC-01 语音识别 ASR（可配置的 OpenAI 兼容 ASR 适配层，PRD D20）。
+    """AI-VOC-01 语音识别 ASR（DeepSeek 工具 API ``POST /v1/tools/asr``，PRD D21）。
 
-    输入：multipart ``file``（wav / webm / mp3；可选表单字段 ``traceId``）。
+    输入：multipart ``file``（16-bit PCM WAV 或 Ogg Opus，≤8MiB、≤120 秒；可选表单字段 ``traceId``）。
 
-    处理：未配置 ``DEEPSEEK_ASR_BASE_URL`` / ``DEEPSEEK_ASR_MODEL`` → HTTP 503
-    ``{"code":"ASR_NOT_CONFIGURED","message":"语音识别未配置，请改用文字作答","requirement":"AI-VOC-01"}``；
-    已配置 → POST ``{DEEPSEEK_ASR_BASE_URL}/audio/transcriptions``（multipart：file、model，
-    Bearer 鉴权，超时 connect 10s / read 60s）→ 解析响应 ``text`` 返回 ``{"text": ...}``。
+    处理：``POST {DEEPSEEK_BASE_URL}/v1/tools/asr``（multipart：file，Bearer 鉴权，
+    超时 connect 10s / read 60s）→ 解析响应 ``text`` / ``duration_ms`` 返回 ``{text, durationMs}``。
 
-    失败：上游非 2xx / 连接异常 / 响应非法 → HTTP 502 ``ASR_FAILED``；超时 → HTTP 504 ``ASR_FAILED``；
+    失败：缺少 ``DEEPSEEK_API_KEY`` → HTTP 503 ``ASR_NOT_CONFIGURED``；
+    空文件 / 超过 8MiB → HTTP 422 ``VALIDATION_ERROR``；
+    上游非 2xx / 连接异常 / 响应非法 → HTTP 502 ``ASR_FAILED``；超时 → HTTP 504 ``ASR_FAILED``；
     调用方映射为 50002 并提示候选人改用文字作答（不中断面试）。
     """
     data = await file.read()
@@ -53,16 +65,41 @@ async def transcribe_audio(
 
 @router.post(
     "/tts",
-    status_code=status.HTTP_501_NOT_IMPLEMENTED,
-    response_model=NotImplementedResponse,
+    response_class=Response,
+    responses={
+        200: {
+            "description": "合成语音音频（默认 audio/wav；format=pcm 时为 24kHz 16-bit 有符号单声道裸流 audio/pcm）",
+            "content": {"audio/wav": {}, "audio/pcm": {}},
+        },
+        **_TTS_ERROR_RESPONSES,
+    },
     summary="语音合成 TTS（AI-VOC-02）",
-    response_description="M2 占位：P1 延后实现（HTTP 501）",
 )
-async def synthesize_speech(payload: VoiceTtsRequest | None = None) -> JSONResponse:
-    """AI-VOC-02 语音合成 TTS（DeepSeek 全家桶工具 API，PRD D1；P1 延后）。
+async def synthesize_speech(payload: VoiceTtsRequest) -> Response:
+    """AI-VOC-02 语音合成 TTS（DeepSeek 工具 API ``POST /v1/tools/tts``，PRD D21）。
 
-    输入（见 VoiceTtsRequest）：AI 面试题目 / 追问文本。
-    输出（P1 实现）：语音播报（开关式）所需的音频引用与格式信息。
-    当前保持 HTTP 501 占位（不返回编造的音频）。
+    输入：JSON ``{text, voiceId?, format?, filterMarkdown?}``（音色 ``stella`` 女声默认 / ``tide`` 男声；
+    格式 ``wav`` 默认 / ``pcm``；文本 ≤10000 计费字符、请求体 ≤64KiB）。
+
+    输出：音频流（默认 ``audio/wav``，否则 ``audio/pcm``；附 ``X-TTS-Voice`` / ``X-TTS-Format`` 响应头）。
+
+    失败：缺少 ``DEEPSEEK_API_KEY`` → HTTP 503 ``TTS_NOT_CONFIGURED``；
+    文本为空 / 超长 / 请求体超限 → HTTP 422 ``VALIDATION_ERROR``；上游 400（不可读 / 内容审核）→ HTTP 422 ``TTS_TEXT_REJECTED``；
+    上游 429/503/5xx、连接异常、响应非音频 / 非法 / 截断 → HTTP 502 ``TTS_FAILED``；超时 → HTTP 504 ``TTS_FAILED``。
     """
-    return not_implemented(requirement="AI-VOC-02", message="M2 待实现（P1）")
+    result = await tts_service.synthesize(
+        text=payload.text,
+        voice_id=payload.voiceId,
+        audio_format=payload.format,
+        filter_markdown=payload.filterMarkdown,
+        trace_id=payload.traceId,
+    )
+    return Response(
+        content=result.audio,
+        media_type=result.media_type,
+        headers={
+            "Cache-Control": "no-store",
+            "X-TTS-Voice": result.voice_id,
+            "X-TTS-Format": result.audio_format,
+        },
+    )

@@ -48,21 +48,8 @@ class Settings(BaseSettings):
         validation_alias="DEEPSEEK_CHAT_MODEL",
         description="对话 / 结构化输出模型",
     )
-    deepseek_asr_base_url: str = Field(
-        default="",
-        validation_alias="DEEPSEEK_ASR_BASE_URL",
-        description="ASR 接口根地址（OpenAI 兼容 /audio/transcriptions；PRD D20：默认空表示未配置，降级为文字作答）",
-    )
-    deepseek_asr_model: str = Field(
-        default="",
-        validation_alias="DEEPSEEK_ASR_MODEL",
-        description="ASR 模型名（待定，PRD D1）；与 DEEPSEEK_ASR_BASE_URL 任一为空即视为未配置",
-    )
-    deepseek_tts_model: str = Field(
-        default="",
-        validation_alias="DEEPSEEK_TTS_MODEL",
-        description="TTS 模型名（待定，PRD D1）",
-    )
+    # 语音能力（AI-VOC-01/02）走 DeepSeek 工具 API：{DEEPSEEK_BASE_URL}/v1/tools/asr 与 /v1/tools/tts，
+    # 复用同一套 Key 与 BASE_URL，无需单独配置（PRD D21）
 
     # ---- AI 面试（M2）----
     interview_question_count: int = Field(
@@ -107,12 +94,23 @@ class Settings(BaseSettings):
 
     @property
     def asr_configured(self) -> bool:
-        """ASR 是否已配置：DEEPSEEK_ASR_BASE_URL 与 DEEPSEEK_ASR_MODEL 均非空（且 LLM Key 已配置）。"""
-        return bool(
-            self.deepseek_asr_base_url.strip()
-            and self.deepseek_asr_model.strip()
-            and self.deepseek_api_key.strip()
-        )
+        """ASR 是否可用：与 LLM 共用 DEEPSEEK_API_KEY（PRD D21），Key 非空即可用。"""
+        return self.llm_configured
+
+    @property
+    def tts_configured(self) -> bool:
+        """TTS 是否可用：与 LLM 共用 DEEPSEEK_API_KEY（PRD D21），Key 非空即可用。"""
+        return self.llm_configured
+
+    @property
+    def asr_endpoint(self) -> str:
+        """ASR 端点：{DEEPSEEK_BASE_URL}/v1/tools/asr（DeepSeek 工具 API）。"""
+        return f"{self.deepseek_base_url.strip().rstrip('/')}/v1/tools/asr"
+
+    @property
+    def tts_endpoint(self) -> str:
+        """TTS 端点：{DEEPSEEK_BASE_URL}/v1/tools/tts（DeepSeek 工具 API）。"""
+        return f"{self.deepseek_base_url.strip().rstrip('/')}/v1/tools/tts"
 
     @property
     def is_dev(self) -> bool:

@@ -38,6 +38,7 @@ export * from './notify';
 export * from './company';
 export * from './interview';
 export * from './offer';
+export * from './voice';
 export * from './chat';
 export * from './qa';
 export * from './fair';

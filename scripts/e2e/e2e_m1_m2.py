@@ -478,13 +478,35 @@ def main():
     record("I4 HR Offer 列表", bool(hr_offer_item), "seekerName=%s status=%s" % (
         (hr_offer_item or {}).get("seekerName"), (hr_offer_item or {}).get("status")))
 
-    # ------------------------------------------------------------------ J. 语音降级
+    # ------------------------------------------------------------------ J. 语音：TTS 合成 → ASR 转写回环 + 失败降级（AI-VOC-01/02，PRD D21）
+    tts_text = "你好，欢迎参加本次面试，请先做一个简单的自我介绍。"
+    r = client.post(GW + "/api/ai/voice/tts", headers={"Authorization": "Bearer " + seeker_token},
+                    json={"text": tts_text, "voiceId": "stella"})
+    tts_ok = (r.status_code == 200 and r.headers.get("content-type", "").startswith("audio/wav")
+              and r.content[:4] == b"RIFF" and r.content[8:12] == b"WAVE" and len(r.content) > 44)
+    if not tts_ok:
+        raise AssertionError("TTS 合成失败: http=%s ct=%s body=%s" % (
+            r.status_code, r.headers.get("content-type"), r.text[:200]))
+    record("J1 TTS 合成（经网关 JWT，stella）→ 200 audio/wav", True,
+           "bytes=%d x-tts-voice=%s" % (len(r.content), r.headers.get("x-tts-voice")))
+    tts_audio = r.content
+    r = client.post(GW + "/api/application/interviews/%s/transcribe" % invite_id,
+                    headers={"Authorization": "Bearer " + seeker_token},
+                    files={"file": ("answer.wav", tts_audio, "audio/wav")})
+    tr = r.json()
+    data = ok(tr, "语音转写")
+    asr_text = (data or {}).get("text") or ""
+    audio_key = (data or {}).get("audioKey") or ""
+    if not asr_text or not audio_key.startswith("interview/audio/"):
+        raise AssertionError("ASR 转写结果异常: %s" % json.dumps(tr, ensure_ascii=False)[:300])
+    record("J2 录音上传转写（真实 ASR 回环）→ code 0", True,
+           "text=%s audioKey=%s" % (asr_text, audio_key))
     r = client.post(GW + "/api/application/interviews/%s/transcribe" % invite_id,
                     headers={"Authorization": "Bearer " + seeker_token},
                     files={"file": ("answer.wav", WAV_BYTES, "audio/wav")})
     tr = r.json()
-    expect_code(tr, 50002, "语音转写降级")
-    record("J 语音转写（ASR 未配置）→ 50002", True, "message=%s" % tr.get("message"))
+    expect_code(tr, 50002, "非法音频转写降级")
+    record("J3 非法音频转写 → 50002 降级提示文字作答", True, "message=%s" % tr.get("message"))
 
     # ------------------------------------------------------------------ K. 负向
     r = client.put(GW + "/api/application/internal/interview-invites/%s/questions" % invite_id,

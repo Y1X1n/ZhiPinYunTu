@@ -22,6 +22,8 @@
 | 50001 | AI_TIMEOUT | 模型调用超时 | AI 服务 / 中枢 | 启用 |
 | 50002 | ASR_FAILED | 语音识别失败，可改用文字作答 | AI-VOC-01 | 启用 |
 | 50003 | AI_PROCESSING | 评分/报告生成中 | 匹配评估、面试评分 | 启用 |
+| 50004 | TTS_FAILED | 语音合成失败，请稍后重试 | AI-VOC-02（HTTP 502/504） | 启用（D21） |
+| 50005 | TTS_TEXT_REJECTED | 文本无法朗读（不可读或未通过内容审核） | AI-VOC-02（HTTP 422） | 启用（D21） |
 | 60001 | FILE_TYPE_NOT_ALLOWED | 文件类型不支持 | 上传校验 | 启用 |
 | 30003 | COMPANY_NOT_FOUND | 企业资料不存在 | company-service | 启用（M1） |
 | 30004 | COMPANY_INFO_INCOMPLETE | 请完善企业资料与资质后再提交 | HR-ENT-03 | 启用（M1） |
@@ -73,4 +75,6 @@
 | `AI_TIMEOUT` | 50001 | LLM / 外部工具超时 |
 | `ASR_FAILED` | 50002 | ASR 调用失败/转写失败 |
 | `AI_PROCESSING` | 50003 | 异步任务尚未完成 |
+| `TTS_FAILED` | 50004 | TTS 调用失败 / 超时 / 响应非法或截断（HTTP 502/504；H5 提示语音播报暂不可用，不影响作答） |
+| `TTS_TEXT_REJECTED` | 50005 | 文本不可读或未通过内容审核（HTTP 422） |
 | `NOT_IMPLEMENTED` | 50099 | 骨架占位（仅开发期返回 HTTP 501） |

@@ -160,7 +160,7 @@ CREATE INDEX IF NOT EXISTS idx_reports_job ON job_svc.reports (job_id);
 | AI-ANL-01 | POST `/api/ai/analysis/insight` | `{scope: "HR"|"PLATFORM", stats: object}` | `{summary: string, highlights: [string], suggestions: [string]}`；中文、简洁可执行；基于 stats 中的真实数字（不得编造 stats 中没有的指标）；highlights 2–5 条、suggestions 2–5 条；pydantic 校验 |
 
 - 提示词放 `app/prompts/qa.py`、`app/prompts/analysis.py`（v1）；沿用 `services/llm.py`（超时/重试/JSON 校验/脱敏日志/防注入）；错误 504/502/422 同 M1/M2。
-- 原 `/api/ai/qa/chat` 的 501 占位替换为真实实现；`/api/ai/analysis/insight` 同理；其余未实现接口（`/api/ai/kg/*`、`/api/ai/matching/embed|recommend`、`/api/ai/voice/tts`）保持 501。
+- 原 `/api/ai/qa/chat` 的 501 占位替换为真实实现；`/api/ai/analysis/insight` 同理；其余未实现接口（`/api/ai/kg/*`、`/api/ai/matching/embed|recommend`、`/api/ai/voice/tts`）在 M3 时保持 501（后续进展：`kg/*` 于 M4 实现，`voice/tts` 于 D21 实现，仅 `matching/embed|recommend` 仍为 501）。
 - `.env.example` / `ai-service/README.md` 同步（无新环境变量必需）。
 
 ---

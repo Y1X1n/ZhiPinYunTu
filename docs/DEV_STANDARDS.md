@@ -32,7 +32,7 @@
 | AI 服务 | Python + FastAPI + uvicorn + pydantic-settings + openai SDK + neo4j driver | Python 3.13 | 架构图 |
 | AI 编排 | LangChain / LangGraph、多智能体、工具调用 | 按需引入 | 架构图 |
 | 大模型 | DeepSeek API（LLM 与全家桶工具 API 共用一套 Key） | `deepseek-chat`（可配） | D4 |
-| 语音 | ASR / TTS 调 DeepSeek 全家桶 API 工具能力，**不自建模型** | 待确定模型名（配置项） | D1 |
+| 语音 | 工具 API：`{DEEPSEEK_BASE_URL}/v1/tools/asr`（multipart `file`）、`/v1/tools/tts`（JSON，音频流），复用 `DEEPSEEK_API_KEY`，**不自建模型** | 无独立模型名（D21） | D1 / D21 |
 | 前端 | Vue3（PC：招聘端/管理端；H5：应聘端），Node 24 + pnpm 12 | — | 架构图 + D16 仅中文 |
 | 关系型数据库 | PostgreSQL | 16 | D2 |
 | 缓存/会话/任务 | Redis | 7 | 架构图 |

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { showToast } from 'vant';
 import { ApiError } from '@zpy/shared';
@@ -7,11 +7,13 @@ import {
   getInterviewSession,
   startInterview,
   submitInterviewAnswer,
+  synthesizeSpeech,
   transcribeInterviewAudio,
 } from '../api';
 import type { InterviewSessionView } from '../api';
 import { formatDateTime, getErrorMessage, toText } from '../utils/format';
 import { goBackOr } from '../utils/navigation';
+import { convertBlobToWav16k, MAX_AUDIO_SECONDS } from '../utils/wav';
 
 /**
  * AI 面试房间（`/h5/interviews/:id/session`，M2_CONTRACTS §4.2）：
@@ -21,10 +23,14 @@ import { goBackOr } from '../utils/navigation';
  *   主问题原文可折叠查看，提交时 isFollowup=true；
  * - 提交 POST .../answers {questionIndex, text, isFollowup}：
  *   FOLLOW_UP → 展示 followupQuestion 并切到追问作答；completed=true → 完成页；NEXT → 下一题；
- * - 可选语音作答：浏览器支持 MediaRecorder（webm）时显示录音按钮，录完 POST .../transcribe 填入文字；
- *   失败提示「语音识别失败，可改用文字作答」；卸载时停止录音并释放麦克风。
+ * - 可选语音作答：浏览器支持 MediaRecorder 时显示录音按钮，录完在本地转成 16 kHz 16-bit PCM WAV 后
+ *   POST .../transcribe 填入文字（DeepSeek ASR 仅接收 WAV / Ogg Opus，最长 120 秒自动停止）；
+ *   失败提示「语音识别失败，可改用文字作答」；卸载时停止录音并释放麦克风；
+ * - 语音播报（TTS，开关式，JS-INT-04）：开关偏好存 localStorage；开启后题目 / 追问变化时自动调用
+ *   POST /api/ai/voice/tts 合成并播放，自动播放被拦截或播完可点击「播放题目」；失败静默降级不影响作答。
  */
 type Phase = 'loading' | 'answering' | 'completed' | 'notReady' | 'expired' | 'error';
+type TtsStatus = 'idle' | 'loading' | 'playing' | 'ready' | 'error';
 
 const INVITE_EXPIRED_CODE = 40042;
 const INTERVIEW_NOT_READY_CODE = 40043;
@@ -32,6 +38,7 @@ const INTERVIEW_NOT_READY_CODE = 40043;
 const NON_RETRYABLE_CODES = [40040, 40041, 40044];
 const MAX_ANSWER_LENGTH = 5000;
 const MAX_AUDIO_BYTES = 5 * 1024 * 1024;
+const TTS_PREF_KEY = 'zpy_h5_interview_tts_enabled';
 
 const route = useRoute();
 const router = useRouter();
@@ -52,6 +59,8 @@ const submitting = ref(false);
 const recording = ref(false);
 const transcribing = ref(false);
 const completedAt = ref<string | null>(null);
+const ttsEnabled = ref(readTtsPreference());
+const ttsStatus = ref<TtsStatus>('idle');
 
 const isFollowup = computed(() => followupText.value.length > 0);
 const progressText = computed(() =>
@@ -68,6 +77,21 @@ const progressPercent = computed(() => {
 });
 const answerLength = computed(() => answerText.value.trim().length);
 const completedAtText = computed(() => (completedAt.value ? formatDateTime(completedAt.value) : ''));
+const speechText = computed(() => (isFollowup.value ? followupText.value : mainText.value).trim());
+const ttsButtonText = computed(() => {
+  switch (ttsStatus.value) {
+    case 'loading':
+      return '合成中…';
+    case 'playing':
+      return '停止播放';
+    case 'ready':
+      return '播放题目';
+    case 'error':
+      return '重试播报';
+    default:
+      return '朗读题目';
+  }
+});
 
 /* ============================== 视图应用 / 进入房间 ============================== */
 
@@ -262,6 +286,159 @@ async function onSubmit(): Promise<void> {
   }
 }
 
+/* ============================== 语音播报（TTS，开关式 JS-INT-04） ============================== */
+
+function readTtsPreference(): boolean {
+  try {
+    return window.localStorage.getItem(TTS_PREF_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+let ttsAudio: HTMLAudioElement | null = null;
+let ttsObjectUrl: string | null = null;
+let ttsAbort: AbortController | null = null;
+let ttsSeq = 0;
+
+function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof DOMException && err.name === 'AbortError') ||
+    (typeof err === 'object' && err !== null && (err as { name?: unknown }).name === 'AbortError')
+  );
+}
+
+function releaseTtsAudio(): void {
+  if (ttsAudio) {
+    ttsAudio.onended = null;
+    ttsAudio.onerror = null;
+    ttsAudio.pause();
+    ttsAudio = null;
+  }
+  if (ttsObjectUrl) {
+    URL.revokeObjectURL(ttsObjectUrl);
+    ttsObjectUrl = null;
+  }
+}
+
+/** 停止合成 / 播放并释放音频（不改变开关偏好） */
+function stopTts(): void {
+  ttsSeq += 1;
+  if (ttsAbort) {
+    ttsAbort.abort();
+    ttsAbort = null;
+  }
+  releaseTtsAudio();
+  ttsStatus.value = 'idle';
+}
+
+async function startTts(autoPlay: boolean): Promise<void> {
+  const text = speechText.value;
+  if (disposed || !ttsEnabled.value || !text || phase.value !== 'answering') {
+    return;
+  }
+  stopTts();
+  const seq = ttsSeq;
+  const abort = new AbortController();
+  ttsAbort = abort;
+  ttsStatus.value = 'loading';
+  try {
+    const blob = await synthesizeSpeech(text, { signal: abort.signal });
+    if (disposed || seq !== ttsSeq) {
+      return;
+    }
+    ttsAbort = null;
+    ttsObjectUrl = URL.createObjectURL(blob);
+    const audio = new Audio(ttsObjectUrl);
+    ttsAudio = audio;
+    audio.onended = () => {
+      if (seq !== ttsSeq) {
+        return;
+      }
+      try {
+        audio.currentTime = 0;
+      } catch {
+        // 忽略重置失败
+      }
+      ttsStatus.value = 'ready';
+    };
+    audio.onerror = () => {
+      if (seq !== ttsSeq) {
+        return;
+      }
+      releaseTtsAudio();
+      ttsStatus.value = 'error';
+    };
+    if (!autoPlay) {
+      ttsStatus.value = 'ready';
+      return;
+    }
+    try {
+      await audio.play();
+      if (seq === ttsSeq) {
+        ttsStatus.value = 'playing';
+      }
+    } catch (err) {
+      if (seq === ttsSeq && !isAbortError(err)) {
+        // 浏览器拦截自动播放：保留已合成音频，等待用户点击「播放题目」
+        ttsStatus.value = 'ready';
+      }
+    }
+  } catch (err) {
+    if (disposed || seq !== ttsSeq || isAbortError(err)) {
+      return;
+    }
+    ttsAbort = null;
+    releaseTtsAudio();
+    ttsStatus.value = 'error';
+  }
+}
+
+function toggleTtsPlayback(): void {
+  if (!ttsEnabled.value || ttsStatus.value === 'loading') {
+    return;
+  }
+  if (ttsStatus.value === 'playing') {
+    if (ttsAudio) {
+      ttsAudio.pause();
+      try {
+        ttsAudio.currentTime = 0;
+      } catch {
+        // 忽略重置失败
+      }
+    }
+    ttsStatus.value = 'ready';
+    return;
+  }
+  if (ttsStatus.value === 'ready' && ttsAudio) {
+    const audio = ttsAudio;
+    ttsStatus.value = 'playing';
+    void audio.play().catch((err) => {
+      if (!isAbortError(err)) {
+        ttsStatus.value = 'ready';
+      }
+    });
+    return;
+  }
+  void startTts(true);
+}
+
+watch([() => phase.value, () => currentIndex.value, speechText, ttsEnabled], () => {
+  if (phase.value === 'answering' && ttsEnabled.value && speechText.value) {
+    void startTts(true);
+  } else {
+    stopTts();
+  }
+});
+
+watch(ttsEnabled, (enabled) => {
+  try {
+    window.localStorage.setItem(TTS_PREF_KEY, enabled ? '1' : '0');
+  } catch {
+    // 忽略存储不可用
+  }
+});
+
 /* ============================== 语音作答（可选，支持则显示） ============================== */
 
 function detectRecorderSupport(): boolean {
@@ -269,6 +446,12 @@ function detectRecorderSupport(): boolean {
     return false;
   }
   if (typeof MediaRecorder === 'undefined') {
+    return false;
+  }
+  const audioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!audioCtx || typeof OfflineAudioContext === 'undefined') {
     return false;
   }
   if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
@@ -295,37 +478,25 @@ function pickRecorderMimeType(): string {
   return '';
 }
 
-function audioExtension(blob: Blob): string {
-  const type = (blob.type || '').toLowerCase();
-  if (type.includes('webm')) {
-    return 'webm';
-  }
-  if (type.includes('mp4') || type.includes('m4a')) {
-    return 'mp4';
-  }
-  if (type.includes('ogg')) {
-    return 'ogg';
-  }
-  if (type.includes('wav')) {
-    return 'wav';
-  }
-  if (type.includes('mpeg') || type.includes('mp3')) {
-    return 'mp3';
-  }
-  return 'webm';
-}
-
 const canRecord = detectRecorderSupport();
 
 let mediaRecorder: MediaRecorder | null = null;
 let mediaStream: MediaStream | null = null;
 let recordedChunks: Blob[] = [];
+let recordLimitTimer: ReturnType<typeof setTimeout> | null = null;
 let disposed = false;
 
 function stopStreamTracks(): void {
   if (mediaStream) {
     mediaStream.getTracks().forEach((track) => track.stop());
     mediaStream = null;
+  }
+}
+
+function clearRecordLimit(): void {
+  if (recordLimitTimer !== null) {
+    clearTimeout(recordLimitTimer);
+    recordLimitTimer = null;
   }
 }
 
@@ -337,16 +508,28 @@ async function transcribeBlob(blob: Blob): Promise<void> {
     showToast('未录制到有效语音，请重试或改用文字作答');
     return;
   }
-  if (blob.size > MAX_AUDIO_BYTES) {
-    showToast('录音文件过大，请缩短录音时长后重试');
-    return;
-  }
   transcribing.value = true;
   try {
+    let wav: Blob;
+    try {
+      wav = await convertBlobToWav16k(blob);
+    } catch {
+      if (!disposed) {
+        showToast('语音处理失败，请重试或改用文字作答');
+      }
+      return;
+    }
+    if (disposed) {
+      return;
+    }
+    if (wav.size > MAX_AUDIO_BYTES) {
+      showToast('录音文件过大，请缩短录音时长后重试');
+      return;
+    }
     const result = await transcribeInterviewAudio(
       inviteId.value,
-      blob,
-      `answer-${Date.now()}.${audioExtension(blob)}`,
+      wav,
+      `answer-${Date.now()}.wav`,
     );
     if (disposed) {
       return;
@@ -378,6 +561,8 @@ async function startRecording(): Promise<void> {
       return;
     }
     mediaStream = stream;
+    // 录音前停止正在播放的题目语音，避免被麦克风录入
+    stopTts();
     const mimeType = pickRecorderMimeType();
     const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
     recordedChunks = [];
@@ -388,6 +573,7 @@ async function startRecording(): Promise<void> {
       }
     };
     recorder.onstop = () => {
+      clearRecordLimit();
       const chunks = recordedChunks;
       recordedChunks = [];
       stopStreamTracks();
@@ -399,6 +585,7 @@ async function startRecording(): Promise<void> {
       void transcribeBlob(new Blob(chunks, { type: mimeType || 'audio/webm' }));
     };
     recorder.onerror = () => {
+      clearRecordLimit();
       recorder.onstop = null;
       recorder.ondataavailable = null;
       recordedChunks = [];
@@ -411,7 +598,15 @@ async function startRecording(): Promise<void> {
     };
     recorder.start();
     recording.value = true;
+    recordLimitTimer = setTimeout(() => {
+      recordLimitTimer = null;
+      if (mediaRecorder === recorder && recording.value) {
+        showToast(`录音已达 ${MAX_AUDIO_SECONDS} 秒上限，自动停止并识别`);
+        stopRecording();
+      }
+    }, MAX_AUDIO_SECONDS * 1000);
   } catch {
+    clearRecordLimit();
     recordedChunks = [];
     stopStreamTracks();
     mediaRecorder = null;
@@ -423,6 +618,7 @@ async function startRecording(): Promise<void> {
 }
 
 function stopRecording(): void {
+  clearRecordLimit();
   const recorder = mediaRecorder;
   if (!recorder || recorder.state === 'inactive') {
     stopStreamTracks();
@@ -440,6 +636,7 @@ function stopRecording(): void {
 }
 
 function cleanupRecorder(): void {
+  clearRecordLimit();
   const recorder = mediaRecorder;
   if (recorder) {
     recorder.ondataavailable = null;
@@ -476,6 +673,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true;
   cleanupRecorder();
+  stopTts();
 });
 </script>
 
@@ -578,6 +776,27 @@ onBeforeUnmount(() => {
           </div>
         </template>
         <p v-else class="question-text">{{ mainText }}</p>
+
+        <div class="tts-row">
+          <label class="tts-toggle">
+            <van-switch v-model="ttsEnabled" size="16px" />
+            <span>语音播报</span>
+          </label>
+          <van-button
+            v-if="ttsEnabled"
+            class="tts-btn"
+            size="mini"
+            plain
+            type="primary"
+            :loading="ttsStatus === 'loading'"
+            loading-text="合成中…"
+            :disabled="ttsStatus === 'loading'"
+            @click="toggleTtsPlayback"
+          >
+            {{ ttsButtonText }}
+          </van-button>
+        </div>
+        <p v-if="ttsStatus === 'error'" class="tts-error">语音播报暂不可用，可直接查看文字</p>
       </section>
 
       <section class="card answer-card">
@@ -768,6 +987,39 @@ onBeforeUnmount(() => {
   color: var(--zpy-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* 语音播报（TTS）开关与播放控制 */
+.tts-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--zpy-line);
+}
+
+.tts-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--zpy-ink-2);
+}
+
+.tts-btn.van-button {
+  height: 28px;
+  margin-left: 0;
+  padding: 0 12px;
+  font-size: 12px;
+  border-radius: var(--van-radius-md);
+}
+
+.tts-error {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--zpy-ink-3);
 }
 
 /* 安静输入区 */

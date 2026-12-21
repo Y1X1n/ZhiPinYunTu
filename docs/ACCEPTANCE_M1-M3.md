@@ -14,7 +14,7 @@
 - **M0–M3 全部里程碑功能实现并通过运行期验收**：三端（招聘端 PC / 应聘端 H5 / 管理端 PC）+ 网关 + 9 个业务微服务 + 智能调度中枢 + AI 服务 + 10 个中间件容器。
 - 后端 `mvn test`：各模块合计 **653** 个单测全绿（common 36 / gateway 12 / user 22 / company 48 / notify 19 / job 134 / resume 36 / application 179 / hub 56 / analytics 42 / fair 69）。
 - 运行期（真实中间件 + 真实 DeepSeek + 真实浏览器）：
-  - **M1+M2 全链路 E2E：33 / 33 通过**（`scripts/e2e/e2e_m1_m2.py`，经网关 18080）
+  - **M1+M2 全链路 E2E：35 / 35 通过**（`scripts/e2e/e2e_m1_m2.py`，经网关 18080；2026-12-21 语音补齐后 J 步扩展为 J1–J3，原 33 项，见 §3.5）
   - **M3 E2E：19 / 19 通过**（`scripts/e2e/e2e_m3.py`，经网关 18080）
   - **前端 UI 检查：31 / 31 + 8 / 8 通过**（Headless Chrome 159 CDP；含真实登录表单点击登录；`scripts/e2e/ui_check_routes.mjs`、`ui_check_detail.mjs`）
   - 10 个服务全部在 Nacos 健康注册；网关 10 条路由（9 业务 + `/api/ai/**`）转发通过。
@@ -52,7 +52,7 @@
 | 面试邀约（状态机/懒过期/确认/拒绝/撤回） | ✅ | E2E + hr/h5 页面 |
 | AI 面试（出题/追问/作答/评分/报告，Mongo `interview_sessions`） | ✅ | 真实 10 轮作答 + 报告 10s 就绪（overallScore/suggestion/维度分） |
 | Offer 决策（D9 无面试拦截 40046 / 接受 / 拒绝 / 过期 / 入职结案） | ✅ | E2E：40046 拦截 → 发放 → 接受 → ACCEPTED + 通知 |
-| 语音：ASR 可配置适配 + 未配置/失败 50002 降级文字（D1/D20） | ✅（降级） | E2E J：转写 50002；AI 服务 503 ASR_NOT_CONFIGURED |
+| 语音：ASR 真实调用 + 失败 50002 降级文字；TTS 合成与开关式播报（D1/D21，见 §3.5） | ✅ | E2E J1–J3：TTS 200 audio/wav → ASR 回环转写一致 → 非法音频 50002；H5 无头浏览器实测播报开关 / 重播 / 录音转写 |
 | 招聘会（三端：发布/报名/审核/关联职位/公开浏览） | ✅ | fair 69 单测 + 167 项运行期 + M3 E2E C1–C4 + UI |
 | 数据看板（HR / 管理端）+ AI 招聘分析洞察 | ✅ | analytics 42 单测 + M3 E2E F1/F2/F4 + UI 截图 |
 | 求职助手智能问答（多轮 + 上下文 + 安全边界） | ✅ | M3 E2E F3 + AI 真实调用（越界拒绝） |
@@ -109,13 +109,25 @@
 - h5-web：品牌 hero 登录、首页（宋体主标题/搜索胶囊/墨蓝描边招聘会卡/重构 JobCard）、简历多份 chips + 可见性开关（修复标题重复）、面试房间/聊天气泡/助手/时间线统一、全部自绘空态。
 - 验收：三端 `pnpm --filter <app> build` 通过；Headless Chrome 重截 37 张（`docs/acceptance/screenshots/redesign/`，脚本 `scripts/e2e/ui_shots_redesign.mjs`），仅登录页 favicon 404；同时修复实测发现的 analytics 数值 bug（`avg_match_score` numeric→Double 转换异常被吞导致投递统计为 0）与本地 PG 连接上限治理（`max_connections=300` + 各服务 Hikari 池 5）。
 
+## 3.5 语音能力补齐验收（D21，2026-12-21 追加）
+
+**交付**：修正 D20 误判——DeepSeek 官方 Tools API 实际提供 `/v1/tools/asr`（ASR）与 `/v1/tools/tts`（TTS），复用 `DEEPSEEK_API_KEY` 与 `DEEPSEEK_BASE_URL`（不再有 `DEEPSEEK_ASR_*` / `DEEPSEEK_TTS_*` 环境变量，PRD D21）。
+- ai-service：`POST /api/ai/voice/tts`（AI-VOC-02）真实实现：JSON `{text, voiceId ∈ stella|tide, format ∈ wav|pcm, filterMarkdown}` → 音频流（`audio/wav` / `audio/pcm`）；校验文本非空 / ≤10000 计费字符 / 请求体 ≤64KiB；规范化官方流式 WAV 的 `0xFFFFFFFF` 占位长度后再返回；上游 400 → 422 `TTS_TEXT_REJECTED`，429/503/5xx/截断/非法 → 502 `TTS_FAILED`，超时 → 504 `TTS_FAILED`，无 Key → 503 `TTS_NOT_CONFIGURED`。`POST /api/ai/voice/asr`（AI-VOC-01）对齐官方 `/v1/tools/asr`（multipart 仅 `file`，16-bit PCM WAV / Ogg Opus，≤8MiB、≤120 秒，返回 `{text, durationMs}`）；无 Key → 503 `ASR_NOT_CONFIGURED`，上游失败 / 超时 → 502 / 504 `ASR_FAILED`（application-service 统一映射 50002 提示改用文字作答）。
+- h5-web 面试房间：录音改为浏览器端 `decodeAudioData` + `OfflineAudioContext` 重采样为 16kHz 单声道 16-bit PCM WAV（`utils/wav.ts`，120 秒自动停止）后上传；新增「语音播报」开关（JS-INT-04，默认关、偏好存 localStorage）：开启后题目 / 追问变化自动调用 `/api/ai/voice/tts`（经网关 JWT）合成并播放，播完 / 自动播放被拦截 / 停止后可点击重播（不重复请求），失败显示「语音播报暂不可用，可直接查看文字」静默降级。
+
+**验证（真实调用，非打桩）**：
+- AI 服务直连（8200）：TTS stella 200 `audio/wav` 255,404 B（24kHz 单声道 16-bit，5.32s，延迟 1.65s）、tide 200（2.76s）、pcm 200 `audio/pcm` 92,160 B（偶数，1.92s）；空文本 / 空白 / 非法音色 / 超长（5001 个中文 = 10002 计费字符）→ 422；ASR 回环：stella 音频 → 「你好，欢迎参加本次A I面试，请先做一个简单的自我介绍。」（durationMs 5320），tide 音频 → 「请介绍一下你最近负责的一个项目。」（durationMs 2760）；非法音频 → 502 `ASR_FAILED`，空文件 → 422。
+- E2E M1+M2（`scripts/e2e/e2e_m1_m2.py`，经网关 18080）：**35 / 35 通过**（原 33 项，J 步扩展为 J1–J3）：J1 经网关 JWT 调 TTS → 200 `audio/wav`（236,204 B）；J2 将合成音频上传 `/api/application/interviews/{id}/transcribe` → 真实 ASR 转写与原文一致、录音入 S3（`interview/audio/{inviteId}/{uuid}.wav`）；J3 非法音频 → 50002「语音识别失败，可改用文字作答」。
+- H5 浏览器实测（Headless Chrome 159 CDP 375×812，真实账号 / 真实面试邀约 / 假麦克风喂入 TTS 合成语音）：开关默认关 → 打开即请求 `/api/ai/voice/tts` 200 `audio/wav` 并进入「停止播放」；停止 →「播放题目」，再次点击重播且不重复请求 TTS；点击「语音作答」→ 录制 → 本地转 WAV → `/transcribe` 200 → 文本框自动填入「你好，欢迎参加本次AI面试，请先做一个简单的自我介绍。…」并提示「语音识别完成，已填入回答」；无 JS 异常。截图：`docs/acceptance/screenshots/voice/h5_interview_tts_on.png`、`h5_interview_voice_answer.png`。
+- 前端构建：`pnpm --filter h5-web build`（vue-tsc + vite）通过；`encodeWavPcm16` 以 Node 直跑 + Python `wave` 校验（16kHz / 单声道 / 16-bit / 1.00s，峰值 ±16384）。
+
 ## 4. 明确未完成 / 延期项（如实记录，M0–M6 后更新）
 
 | 项 | 状态 | 原因/说明 |
 | --- | --- | --- |
 | 通知邮件 / 短信通道（NTF-03/04/05、ACC-06 短信验证码） | 未实现 | D6：待供应商账号与签名/模板报备；站内信（P0）已覆盖全部关键事件 |
 | Milvus 向量召回（AI-MTC-01、AI-MTC-03 向量部分） | 延期 | D19：DeepSeek 无 embedding 接口；ES + 简历意向/技能规则版（职位推荐、人才搜索、按职位推荐候选人）已上线；Milvus 容器已就绪 |
-| 语音 TTS 播报（AI-VOC-02 / JS-INT-04） | 未实现（P1） | D20：DeepSeek 官方 API 无音频端点；ASR 适配按 env 可配置，未配置/失败按 50002 降级文字作答（已实测） |
+| 语音 TTS 播报（AI-VOC-02 / JS-INT-04） | ~~未实现（P1）~~ → ✅ 已补齐（2026-12-21，D21） | 原按 D20 记录「DeepSeek 官方 API 无音频端点」延后；复核官方 Tools API 实际提供 `/v1/tools/tts` 与 `/v1/tools/asr`，已实现真实 TTS、H5 开关式播报（默认关）与官方 ASR 对齐（H5 录音转 16kHz WAV），验证见 §3.5 |
 | 管理端：细粒度角色权限配置界面、数据字典、系统配置/公告、风控规则配置、警告类分级处置 | 未实现 | 当前管理端按 ADMIN 角色硬校验；操作日志、中枢任务观测、企业冻结/解冻、举报处置已完成 |
 | 第三方渠道分发（CHN-*） | 未实现 | D15 二期再做（P2） |
 | AI 预测类分析（AI-ANL-02）、通知偏好、报表导出等 P2 项 | 未实现 | P2 远期 |
@@ -139,7 +151,7 @@ NACOS_ENABLED=true "$JAVA_HOME/bin/java" -jar backend/zpy-gateway/target/zpy-gat
 
 # 3) E2E（等全部健康后）
 cd ai-service
-PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe ../scripts/e2e/e2e_m1_m2.py   # M1+M2 33 项
+PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe ../scripts/e2e/e2e_m1_m2.py   # M1+M2 35 项（J1–J3 含真实 TTS→ASR 回环）
 PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe ../scripts/e2e/e2e_m3.py      # M3 19 项
 
 # 4) 前端（三端 dev）
