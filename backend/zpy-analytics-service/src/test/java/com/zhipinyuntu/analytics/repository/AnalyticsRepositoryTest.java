@@ -72,7 +72,7 @@ class AnalyticsRepositoryTest {
                 });
         when(rs.getLong("total")).thenReturn(10L);
         when(rs.getLong("match_done")).thenReturn(6L);
-        when(rs.getObject("avg_match_score", Double.class)).thenReturn(83.456);
+        when(rs.getBigDecimal("avg_match_score")).thenReturn(new java.math.BigDecimal("83.456"));
         when(jdbcTemplate.query(contains("SELECT status, count(*) AS cnt"),
                 ArgumentMatchers.<RowMapper<AnalyticsRepository.KeyCount>>any(), eq(5L)))
                 .thenReturn(List.of(new AnalyticsRepository.KeyCount("SUBMITTED", 4L),

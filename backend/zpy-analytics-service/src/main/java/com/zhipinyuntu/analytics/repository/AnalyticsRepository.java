@@ -4,6 +4,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -261,12 +262,17 @@ public class AnalyticsRepository {
                 new ApplicationSummary(
                         rs.getLong("total"),
                         rs.getLong("match_done"),
-                        rs.getObject("avg_match_score", Double.class)), companyId);
+                        toDouble(rs.getBigDecimal("avg_match_score"))), companyId);
         Map<String, Long> statusCounts = queryKeyCounts(HR_APPLICATION_STATUS_SQL, companyId);
         if (summary == null) {
             return new ApplicationAggregate(0, 0, null, statusCounts);
         }
         return new ApplicationAggregate(summary.total(), summary.matchDone(), summary.avgMatchScore(), statusCounts);
+    }
+
+    /** PG numeric（avg 聚合）经 BigDecimal 安全转 Double（getObject(col, Double.class) 不受支持）。 */
+    private static Double toDouble(BigDecimal value) {
+        return value == null ? null : value.doubleValue();
     }
 
     /**
