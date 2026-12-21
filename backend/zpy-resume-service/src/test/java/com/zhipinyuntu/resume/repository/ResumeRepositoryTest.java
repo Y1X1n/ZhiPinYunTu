@@ -59,6 +59,30 @@ class ResumeRepositoryTest {
     }
 
     @Test
+    void findByIds_queriesInCriteriaOnceAndReturnsDocuments() {
+        ResumeDocument doc = new ResumeDocument();
+        doc.setId("a");
+        doc.setVisibility("OPEN_TO_RECOMMEND");
+        when(mongoTemplate.find(any(Query.class), eq(ResumeDocument.class))).thenReturn(List.of(doc));
+
+        List<ResumeDocument> result = repository.findByIds(List.of("a", "b"));
+
+        ArgumentCaptor<Query> captor = ArgumentCaptor.forClass(Query.class);
+        verify(mongoTemplate).find(captor.capture(), eq(ResumeDocument.class));
+        Query query = captor.getValue();
+        assertThat(query.getQueryObject()).containsKey("_id");
+        assertThat(query.getQueryObject().get("_id").toString()).contains("a", "b");
+        assertThat(result).containsExactly(doc);
+    }
+
+    @Test
+    void findByIds_nullOrEmpty_returnsEmptyWithoutQuerying() {
+        assertThat(repository.findByIds(null)).isEmpty();
+        assertThat(repository.findByIds(List.of())).isEmpty();
+        verify(mongoTemplate, org.mockito.Mockito.never()).find(any(Query.class), eq(ResumeDocument.class));
+    }
+
+    @Test
     void clearDefaultFlag_setsIsDefaultFalseForAllResumesOfUser() {
         when(mongoTemplate.updateMulti(any(Query.class), any(Update.class), eq(ResumeDocument.class)))
                 .thenReturn(UpdateResult.acknowledged(3L, 2L, null));

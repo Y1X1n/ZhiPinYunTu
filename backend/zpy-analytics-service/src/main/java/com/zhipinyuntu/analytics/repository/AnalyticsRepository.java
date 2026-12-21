@@ -200,6 +200,9 @@ public class AnalyticsRepository {
             LOG_TYPE_COMPANY_AUDIT, LOG_TYPE_JOB_REVIEW, LOG_TYPE_REPORT_HANDLE, LOG_TYPE_USER_STATUS,
             LOG_TYPE_USER_WARN, LOG_TYPE_ADMIN_OP);
 
+    /** 单来源兜底查询上限（降级路径防全表加载；与导出上限一致）。 */
+    public static final int AUDIT_LOG_SOURCE_LIMIT = 5000;
+
     /**
      * 统一列（11 列）：log_type, row_id, actor_id, target_id, action, reason, risk_level, note,
      * job_id, job_title, created_at。
@@ -475,10 +478,11 @@ public class AnalyticsRepository {
     }
 
     /**
-     * 单来源全量查询（UNION 查询异常时的兜底路径：按来源分别取数，由 service 归并排序后内存分页）。
+     * 单来源查询（UNION 查询异常时的兜底路径：按来源分别取数，由 service 归并排序后内存分页）；
+     * 每来源最多取 {@value #AUDIT_LOG_SOURCE_LIMIT} 条，避免降级时全表加载。
      */
     public List<AuditLogRow> auditLogRowsBySource(String type) {
-        String sql = auditSourceSql(type) + " ORDER BY created_at DESC, row_id DESC";
+        String sql = auditSourceSql(type) + " ORDER BY created_at DESC, row_id DESC LIMIT " + AUDIT_LOG_SOURCE_LIMIT;
         List<AuditLogRow> rows = jdbcTemplate.query(sql, AUDIT_ROW_MAPPER);
         return rows == null ? List.of() : rows;
     }

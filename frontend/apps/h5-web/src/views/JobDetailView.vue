@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { showToast } from 'vant';
 import { ApiError, getToken } from '@zpy/shared';
@@ -386,11 +386,9 @@ const POSTER_COLORS = {
   paper: '#f5f2eb',
   surface: '#ffffff',
   accent: '#2946c4',
-  accentSoft: 'rgba(41, 70, 196, 0.08)',
   accentFaint: 'rgba(41, 70, 196, 0.16)',
   ink: '#1d2129',
   ink2: '#5a6068',
-  ink3: '#8e9299',
   line: 'rgba(29, 33, 41, 0.10)',
   lineStrong: 'rgba(29, 33, 41, 0.16)',
 };
@@ -749,7 +747,7 @@ function drawPoster(canvas: HTMLCanvasElement): string | null {
   }
 }
 
-function generatePoster(): void {
+async function generatePoster(): Promise<void> {
   if (posterGenerating.value) {
     return;
   }
@@ -760,6 +758,8 @@ function generatePoster(): void {
   }
   posterGenerating.value = true;
   try {
+    // 等待按钮 loading 态完成一次渲染后再执行同步的 canvas 绘制，避免阻塞 UI
+    await nextTick();
     const dataUrl = drawPoster(canvas);
     if (!dataUrl) {
       posterUrl.value = '';
@@ -788,7 +788,7 @@ function savePoster(): void {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    showToast('海报已保存');
+    showToast('海报已生成，如未自动保存请长按图片保存');
   } catch {
     showToast('海报保存失败，请长按图片保存');
   }

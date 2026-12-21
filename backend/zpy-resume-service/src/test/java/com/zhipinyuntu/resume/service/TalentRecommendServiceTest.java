@@ -26,7 +26,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -536,15 +535,17 @@ class TalentRecommendServiceTest {
         vecHit.setSelfEvaluation("");
         vecHit.setExperiences(List.of());
         vecHit.setProjects(List.of());
-        when(resumeRepository.findById("res-vec")).thenReturn(Optional.of(vecNoKeyword));
-        when(resumeRepository.findById("res-c")).thenReturn(Optional.of(vecHit));
+        // 一次批量取回（跳过已在规则结果中的 res-a；res-d 缺失）
+        when(resumeRepository.findByIds(List.of("res-vec", "res-c", "res-d")))
+                .thenReturn(List.of(vecNoKeyword, vecHit));
 
         TalentRecommendResponse resp = service.recommend(HR, String.valueOf(JOB_ID), 3);
 
         // 规则命中 res-a 在前且只出现一次；向量命中去重后按 AI 顺序追加；res-d 因 limit 截断
         assertThat(resp.items()).extracting(TalentRecommendResponse.Item::resumeId)
                 .containsExactly("res-a", "res-vec", "res-c");
-        verify(resumeRepository, never()).findById("res-d");
+        verify(resumeRepository, never()).findById(anyString());
+        verify(resumeRepository, times(1)).findByIds(List.of("res-vec", "res-c", "res-d"));
         assertThat(resp.items().get(0).matchCount()).isEqualTo(5);
         // 向量追加项用同一 score 计算（可能 0）并同样脱敏
         assertThat(resp.items().get(1).matchCount()).isZero();
@@ -574,9 +575,8 @@ class TalentRecommendServiceTest {
         openNoKeyword.setSelfEvaluation("");
         openNoKeyword.setExperiences(List.of());
         openNoKeyword.setProjects(List.of());
-        when(resumeRepository.findById("closed")).thenReturn(Optional.of(closed));
-        when(resumeRepository.findById("missing")).thenReturn(Optional.empty());
-        when(resumeRepository.findById("open-no-keyword")).thenReturn(Optional.of(openNoKeyword));
+        when(resumeRepository.findByIds(List.of("closed", "missing", "open-no-keyword")))
+                .thenReturn(List.of(closed, openNoKeyword));
 
         TalentRecommendResponse resp = service.recommend(HR, String.valueOf(JOB_ID), 10);
 
@@ -584,8 +584,9 @@ class TalentRecommendServiceTest {
                 .containsExactly("open-no-keyword");
         assertThat(resp.items().get(0).matchCount()).isZero();
         assertThat(resp.items().get(0).matchedSkills()).isEmpty();
-        // 重复 id 只查一次 MongoDB
-        verify(resumeRepository, times(1)).findById("open-no-keyword");
+        // 重复 id 去重后只做一次批量查询，不再逐条 findById
+        verify(resumeRepository, times(1)).findByIds(List.of("closed", "missing", "open-no-keyword"));
+        verify(resumeRepository, never()).findById(anyString());
     }
 
     @Test
@@ -596,14 +597,29 @@ class TalentRecommendServiceTest {
                 .thenReturn(List.of("v1", "v2", "v3"));
         ResumeDocument v1 = open("v1", "2026-01-10T00:00:00+08:00");
         ResumeDocument v2 = open("v2", "2026-01-11T00:00:00+08:00");
-        when(resumeRepository.findById("v1")).thenReturn(Optional.of(v1));
-        when(resumeRepository.findById("v2")).thenReturn(Optional.of(v2));
+        when(resumeRepository.findByIds(List.of("v1", "v2", "v3"))).thenReturn(List.of(v1, v2));
 
         TalentRecommendResponse resp = service.recommend(HR, String.valueOf(JOB_ID), 2);
 
         assertThat(resp.items()).extracting(TalentRecommendResponse.Item::resumeId)
                 .containsExactly("v1", "v2");
-        verify(resumeRepository, never()).findById("v3");
+        verify(resumeRepository, never()).findById(anyString());
+    }
+
+    @Test
+    void vectorBatchLookupFailure_returnsRuleResultsUnchanged() {
+        when(jobClient.getJob(JOB_ID)).thenReturn(javaJob());
+        when(resumeRepository.findOpenToRecommend()).thenReturn(List.of(resumeA()));
+        when(aiClient.recommendResumes("100", "Java后端开发工程师 Java Spring Boot Spring Boot 后端", 20))
+                .thenReturn(List.of("res-vec"));
+        when(resumeRepository.findByIds(List.of("res-vec")))
+                .thenThrow(new RuntimeException("mongo down"));
+
+        TalentRecommendResponse resp = service.recommend(HR, String.valueOf(JOB_ID), 10);
+
+        assertThat(resp.items()).extracting(TalentRecommendResponse.Item::resumeId)
+                .containsExactly("res-a");
+        assertThat(resp.items().get(0).matchCount()).isEqualTo(5);
     }
 
     @Test

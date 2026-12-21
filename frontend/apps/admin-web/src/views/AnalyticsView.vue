@@ -280,9 +280,12 @@ async function onGenerateForecast(): Promise<void> {
   }
   forecastLoading.value = true;
   forecastError.value = '';
+  // 发起请求即清空上一次预测，避免失败后把旧结果误当作最新预测展示
+  forecast.value = null;
   try {
     forecast.value = await fetchAdminForecast();
   } catch (err) {
+    forecast.value = null;
     const message = errorMessage(err, '生成 AI 趋势预测失败，请稍后重试');
     forecastError.value = message;
     ElMessage.error(message);

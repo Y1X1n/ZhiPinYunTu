@@ -9,6 +9,7 @@ import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -37,6 +38,18 @@ public class ResumeRepository {
 
     public Optional<ResumeDocument> findById(String id) {
         return Optional.ofNullable(mongoTemplate.findById(id, ResumeDocument.class));
+    }
+
+    /**
+     * 按 id 集合批量查询简历（Mongo {@code _id in (...)} 一次取回，避免逐条 N+1）；空集合直接返回空列表。
+     */
+    public List<ResumeDocument> findByIds(Collection<String> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        Query query = new Query(Criteria.where("_id").in(ids));
+        List<ResumeDocument> documents = mongoTemplate.find(query, ResumeDocument.class);
+        return documents == null ? List.of() : documents;
     }
 
     public long countByUserId(long userId) {

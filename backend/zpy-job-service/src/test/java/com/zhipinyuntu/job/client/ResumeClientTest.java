@@ -154,6 +154,54 @@ class ResumeClientTest {
     }
 
     @Test
+    void fetchDefaultResumeIntent_picksLatestExperienceAndProjectByStartDateDesc() {
+        server.expect(requestTo(BASE_URL + "/api/resume/resumes/mine"))
+                .andRespond(withSuccess("""
+                        {"code":0,"data":[{"id":"resume-unordered","isDefault":true,
+                         "experiences":[
+                           {"company":"旧公司","title":"实习生","startDate":"2019-07","endDate":"2021-06","description":"旧经历"},
+                           {"company":"新公司","title":"高级工程师","startDate":"2022-03","endDate":"至今","description":"新经历"}
+                         ],
+                         "projects":[
+                           {"name":"旧项目","role":"开发","startDate":"2021-01","endDate":"2021-12","description":"旧项目描述"},
+                           {"name":"新项目","role":"负责人","startDate":"2023-05","endDate":"至今","description":"新项目描述"}
+                         ]}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        var result = client.fetchDefaultResumeIntent(AUTH);
+
+        assertThat(result).isPresent();
+        assertThat(result.get().profileText())
+                .contains("工作经历：新公司 高级工程师 新经历")
+                .contains("项目经历：新项目 负责人 新项目描述")
+                .doesNotContain("旧公司").doesNotContain("旧经历")
+                .doesNotContain("旧项目").doesNotContain("旧项目描述");
+    }
+
+    @Test
+    void fetchDefaultResumeIntent_missingStartDateFallsBackToFirstEntry() {
+        server.expect(requestTo(BASE_URL + "/api/resume/resumes/mine"))
+                .andRespond(withSuccess("""
+                        {"code":0,"data":[{"id":"resume-no-date","isDefault":true,
+                         "experiences":[
+                           {"company":"首段公司","title":"工程师","description":"首段描述"},
+                           {"company":"无日期公司","title":"顾问","description":"无日期描述"}
+                         ],
+                         "projects":[
+                           {"name":"首个项目","role":"后端","description":"首个描述"}
+                         ]}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        var result = client.fetchDefaultResumeIntent(AUTH);
+
+        assertThat(result).isPresent();
+        assertThat(result.get().profileText())
+                .contains("工作经历：首段公司 工程师 首段描述")
+                .contains("项目经历：首个项目 后端 首个描述")
+                .doesNotContain("无日期公司");
+    }
+
+    @Test
     void fetchDefaultResumeIntent_nonZeroCode_returnsEmpty() {
         server.expect(requestTo(BASE_URL + "/api/resume/resumes/mine"))
                 .andRespond(withSuccess("{\"code\":20001,\"message\":\"未登录\",\"data\":null}",

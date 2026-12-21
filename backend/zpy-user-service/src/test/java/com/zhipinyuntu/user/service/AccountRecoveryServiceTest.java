@@ -144,7 +144,7 @@ class AccountRecoveryServiceTest {
         verify(verificationCodeService).reserveCode("user@example.com", "EMAIL", "RESET_PASSWORD");
         ArgumentCaptor<String> textCaptor = ArgumentCaptor.forClass(String.class);
         verify(mailClient).send(eq("user@example.com"), eq("智聘云图 · 重置密码验证码"), textCaptor.capture());
-        assertThat(textCaptor.getValue()).contains("654321").contains("10 分钟");
+        assertThat(textCaptor.getValue()).contains("重置密码", "654321", "10 分钟");
         verify(verificationCodeService, never()).revokeCode(72L);
         verifyNoInteractions(smsClient, passwordHasher);
     }

@@ -394,7 +394,7 @@ class AnalyticsRepositoryTest {
         when(jdbcTemplate.query(
                 argThat((String sql) -> sql.contains("FROM job_svc.job_reviews")
                         && sql.contains("WHERE decision IS NOT NULL")
-                        && sql.endsWith("ORDER BY created_at DESC, row_id DESC")),
+                        && sql.endsWith("ORDER BY created_at DESC, row_id DESC LIMIT 5000")),
                 ArgumentMatchers.<RowMapper<AnalyticsRepository.AuditLogRow>>any()))
                 .thenReturn(null);
 

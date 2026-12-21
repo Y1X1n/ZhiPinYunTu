@@ -101,6 +101,29 @@ class SmsClientTest {
     }
 
     @Test
+    void sendCode_malformedWebhookUrl_throwsSmsSendExceptionInsteadOfIllegalArgument() {
+        SmsClient client = new SmsClient("ht tp://bad url", "token", objectMapper);
+
+        assertThatThrownBy(() -> client.sendCode("13912345678", "123456", "RESET_PASSWORD"))
+                .isInstanceOfSatisfying(SmsClient.SmsSendException.class, ex -> {
+                    assertThat(ex.getMessage()).isEqualTo("短信发送失败");
+                    assertThat(ex.getCause()).isInstanceOf(IllegalArgumentException.class);
+                });
+    }
+
+    @Test
+    void sendCode_illegalTokenCharacters_throwsSmsSendExceptionInsteadOfIllegalArgument() throws Exception {
+        SmsClient client = new SmsClient(webhookUrl, "bad\ntoken", objectMapper);
+
+        assertThatThrownBy(() -> client.sendCode("13912345678", "123456", "RESET_PASSWORD"))
+                .isInstanceOfSatisfying(SmsClient.SmsSendException.class, ex -> {
+                    assertThat(ex.getMessage()).isEqualTo("短信发送失败");
+                    assertThat(ex.getCause()).isInstanceOf(IllegalArgumentException.class);
+                });
+        assertThat(capturedBody.get()).isNull();
+    }
+
+    @Test
     void sendCode_unreachable_throwsSmsSendException() throws Exception {
         int closedPort;
         try (ServerSocket socket = new ServerSocket(0)) {

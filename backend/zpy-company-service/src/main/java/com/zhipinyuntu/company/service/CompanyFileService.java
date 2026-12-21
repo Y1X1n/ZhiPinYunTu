@@ -169,6 +169,7 @@ public class CompanyFileService {
         try {
             data = s3StorageClient.get(key);
         } catch (StorageException ex) {
+            log.warn("读取企业公开文件失败 key={}: {}", key, ex.getClass().getSimpleName());
             throw fileNotFound();
         }
         if (data == null || data.length == 0) {

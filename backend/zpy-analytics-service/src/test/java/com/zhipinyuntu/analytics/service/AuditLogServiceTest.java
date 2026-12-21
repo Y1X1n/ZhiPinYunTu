@@ -15,6 +15,7 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -22,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -483,5 +485,43 @@ class AuditLogServiceTest {
 
         assertThat(rows).extracting(AuditLogItem::id).containsExactly("USER_WARN-3", "COMPANY_AUDIT-1");
         verify(repository).auditLogRowsBySource("ADMIN_OP");
+    }
+
+    @Test
+    void listAuditLogsForExport_unionFailure_capsEachSourceAt5000() {
+        when(repository.auditLogPage(null, 10000, 0L))
+                .thenThrow(new DataAccessResourceFailureException("union failed"));
+        List<AuditLogRow> many = new ArrayList<>();
+        for (int i = 0; i < 5005; i++) {
+            many.add(userWarnRow(i + 1L, 1L, 44L, "warn-" + i, BASE.minusSeconds(i)));
+        }
+        when(repository.auditLogRowsBySource("USER_WARN")).thenReturn(many);
+        when(repository.auditLogRowsBySource(argThat(source -> !"USER_WARN".equals(source))))
+                .thenReturn(List.of());
+
+        List<AuditLogItem> rows = service.listAuditLogsForExport(null, 10000);
+
+        assertThat(rows).hasSize(5000);
+        assertThat(rows.get(0).id()).isEqualTo("USER_WARN-1");
+        assertThat(rows.get(rows.size() - 1).id()).isEqualTo("USER_WARN-5000");
+        verify(repository).auditLogRowsBySource("USER_WARN");
+    }
+
+    @Test
+    void listAuditLogs_fallback_capsEachSourceAt5000() {
+        when(repository.auditLogCount(null))
+                .thenThrow(new DataAccessResourceFailureException("union failed"));
+        List<AuditLogRow> many = new ArrayList<>();
+        for (int i = 0; i < 5005; i++) {
+            many.add(userWarnRow(i + 1L, 1L, 44L, "warn-" + i, BASE.minusSeconds(i)));
+        }
+        when(repository.auditLogRowsBySource("USER_WARN")).thenReturn(many);
+        when(repository.auditLogRowsBySource(argThat(source -> !"USER_WARN".equals(source))))
+                .thenReturn(List.of());
+
+        PageResult<AuditLogItem> result = service.listAuditLogs("USER_WARN", 1, 10);
+
+        assertThat(result.total()).isEqualTo(5000L);
+        assertThat(result.items()).hasSize(10);
     }
 }

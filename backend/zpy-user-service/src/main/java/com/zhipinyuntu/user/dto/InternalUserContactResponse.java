@@ -16,10 +16,18 @@ public record InternalUserContactResponse(
         String nickname,
         String status) {
 
+    /**
+     * 已注销账号手机号已匿名化为 {@code del_{id}_{epochMillis}}（且 deactivatedAt 非空）：
+     * 返回 {@code phone=null}，避免 notify-service 向匿名占位号发送短信；其他用户字段原样返回。
+     */
     public static InternalUserContactResponse from(User user) {
+        String phone = user.phone();
+        if (phone != null && (phone.startsWith("del_") || user.deactivatedAt() != null)) {
+            phone = null;
+        }
         return new InternalUserContactResponse(
                 user.id(),
-                user.phone(),
+                phone,
                 user.email(),
                 user.nickname(),
                 user.status());

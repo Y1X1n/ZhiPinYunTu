@@ -1,6 +1,5 @@
 package com.zhipinyuntu.job.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhipinyuntu.job.domain.Channel;
 import com.zhipinyuntu.job.domain.Job;
@@ -20,7 +19,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,7 +27,10 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 渠道分发（CHN-01 / CHN-02，M8_CONTRACTS §5.2）：职位进入 / 离开 PUBLISHED 时 best-effort 异步推送到全部启用渠道。
@@ -96,12 +97,23 @@ public class ChannelDispatchService {
         this.executor = executor;
     }
 
+    /** 异步分发线程池：2 个守护线程 + 有界队列（500），队列满时丢弃并记 warn，避免无界堆积。 */
+    private static final int DISPATCH_POOL_SIZE = 2;
+    private static final int DISPATCH_QUEUE_CAPACITY = 500;
+    private static final long DISPATCH_KEEP_ALIVE_SECONDS = 60L;
+
     private static ExecutorService newDaemonPool() {
-        return Executors.newFixedThreadPool(2, runnable -> {
-            Thread thread = new Thread(runnable, "channel-dispatch");
-            thread.setDaemon(true);
-            return thread;
-        });
+        AtomicInteger threadIndex = new AtomicInteger(1);
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                DISPATCH_POOL_SIZE, DISPATCH_POOL_SIZE, DISPATCH_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(DISPATCH_QUEUE_CAPACITY),
+                runnable -> {
+                    Thread thread = new Thread(runnable, "channel-dispatch-" + threadIndex.getAndIncrement());
+                    thread.setDaemon(true);
+                    return thread;
+                },
+                (runnable, pool) -> log.warn("渠道分发队列已满（容量 {}），丢弃本次分发", DISPATCH_QUEUE_CAPACITY));
+        return executor;
     }
 
     @PreDestroy

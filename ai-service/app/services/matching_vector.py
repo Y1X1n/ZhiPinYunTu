@@ -54,7 +54,12 @@ async def embed_items(payload: MatchingEmbedRequest) -> MatchingEmbedResponse:
     items: list[MatchingEmbedItem] = list(payload.items)
     texts = [_truncate_for_model(item.text) for item in items]
 
-    vectors = await asyncio.to_thread(embedding.embed_texts, texts, trace_id=trace_id)
+    vectors = await asyncio.to_thread(
+        embedding.embed_texts,
+        texts,
+        trace_id=trace_id,
+        requirement=REQUIREMENT_EMBED,
+    )
 
     job_records: list[dict[str, Any]] = []
     resume_records: list[dict[str, Any]] = []
@@ -151,6 +156,7 @@ async def recommend(payload: MatchingRecommendRequest) -> MatchingRecommendRespo
             embedding.embed_texts,
             [_truncate_for_model(payload.queryText)],
             trace_id=trace_id,
+            requirement=REQUIREMENT_RECOMMEND,
         )
         vector = vectors[0]
         query_mode = "TEXT"

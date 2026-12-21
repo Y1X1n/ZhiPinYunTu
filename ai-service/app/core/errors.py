@@ -138,6 +138,7 @@ _PATH_REQUIREMENTS: dict[str, str] = {
     "/api/ai/resume/parse": "AI-PRS-01",
     "/api/ai/resume/diagnose": "AI-PRS-02",
     "/api/ai/matching/embed": "AI-MTC-01",
+    "/api/ai/matching/embed/remove": "AI-MTC-01",
     "/api/ai/matching/evaluate": "AI-MTC-02",
     "/api/ai/matching/recommend": "AI-MTC-03",
     "/api/ai/kg/build": "AI-KG-01",

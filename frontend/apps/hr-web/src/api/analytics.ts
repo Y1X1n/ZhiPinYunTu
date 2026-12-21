@@ -80,14 +80,14 @@ export type ForecastDifficultyLevel = 'LOW' | 'MEDIUM' | 'HIGH';
 
 /** 需求趋势预测 */
 export interface ForecastTrend {
-  level: ForecastTrendLevel | string;
+  level: ForecastTrendLevel;
   score: number;
   reasons: string[];
 }
 
 /** 招聘难度预测 */
 export interface ForecastDifficulty {
-  level: ForecastDifficultyLevel | string;
+  level: ForecastDifficultyLevel;
   score: number;
   reasons: string[];
 }

@@ -15,10 +15,13 @@ import org.springframework.mock.http.client.MockClientHttpRequest;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
+import java.lang.reflect.Field;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -353,5 +356,28 @@ class ChannelDispatchServiceTest {
         assertThat(ChannelDispatchService.truncate(null, 10)).isNull();
         assertThat(ChannelDispatchService.truncate("abc", 10)).isEqualTo("abc");
         assertThat(ChannelDispatchService.truncate("0123456789abc", 10)).isEqualTo("0123456789");
+    }
+
+    // ------------------------------------------------------------------ 默认线程池（有界队列 + 拒绝丢弃 + @PreDestroy 关闭）
+
+    @Test
+    void defaultExecutor_isBoundedDaemonPoolWithDiscardHandlerAndShutsDownOnPreDestroy() throws Exception {
+        ChannelDispatchService defaultService = new ChannelDispatchService(channelRepository, objectMapper,
+                RestClient.builder().build(), new WebhookUrlGuard(true));
+        Field executorField = ChannelDispatchService.class.getDeclaredField("executor");
+        executorField.setAccessible(true);
+        ThreadPoolExecutor pool = (ThreadPoolExecutor) executorField.get(defaultService);
+
+        assertThat(pool.getCorePoolSize()).isEqualTo(2);
+        assertThat(pool.getMaximumPoolSize()).isEqualTo(2);
+        assertThat(pool.getQueue()).isInstanceOf(LinkedBlockingQueue.class);
+        assertThat(pool.getQueue().remainingCapacity()).isEqualTo(500);
+        // 拒绝策略仅记录 warn 并丢弃，不抛异常
+        assertThatCode(() -> pool.getRejectedExecutionHandler().rejectedExecution(() -> { }, pool))
+                .doesNotThrowAnyException();
+
+        defaultService.shutdown();
+
+        assertThat(pool.isShutdown()).isTrue();
     }
 }

@@ -19,12 +19,13 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -154,8 +155,9 @@ public class TalentRecommendService {
     }
 
     /**
-     * 向量补充召回：调 AI recommendResumes 取简历 id 序列 → 逐个取 Mongo 文档（仅 OPEN_TO_RECOMMEND）→
-     * 未在既有结果中则用同一打分逻辑生成脱敏 Item 追加末尾，直到 limit。任何失败静默忽略（保持现状）。
+     * 向量补充召回：调 AI recommendResumes 取简历 id 序列 → 一次批量取 Mongo 文档（{@link ResumeRepository#findByIds}，
+     * 仅 OPEN_TO_RECOMMEND）→ 按 AI 返回顺序重排，未在既有结果中则用同一打分逻辑生成脱敏 Item 追加末尾，直到 limit。
+     * 任何失败静默忽略（保持现状）。
      */
     private void appendVectorHits(List<TalentRecommendResponse.Item> items, Set<String> includedIds,
                                   long jobId, String title, List<String> keywords, int limit) {
@@ -171,6 +173,31 @@ public class TalentRecommendService {
         if (vectorIds == null || vectorIds.isEmpty()) {
             return;
         }
+        // 候选 id：去空、去重、跳过已在规则结果中的 id（保持 AI 返回顺序）
+        Set<String> candidates = new LinkedHashSet<>();
+        for (String resumeId : vectorIds) {
+            if (resumeId != null && !resumeId.isBlank() && !includedIds.contains(resumeId)) {
+                candidates.add(resumeId);
+            }
+        }
+        if (candidates.isEmpty()) {
+            return;
+        }
+        List<ResumeDocument> documents;
+        try {
+            documents = resumeRepository.findByIds(List.copyOf(candidates));
+        } catch (RuntimeException ex) {
+            log.warn("批量读取向量召回简历失败（忽略）jobId={}: {}", jobId, ex.toString());
+            return;
+        }
+        Map<String, ResumeDocument> byId = new HashMap<>();
+        if (documents != null) {
+            for (ResumeDocument document : documents) {
+                if (document != null && document.getId() != null) {
+                    byId.put(document.getId(), document);
+                }
+            }
+        }
         for (String resumeId : vectorIds) {
             if (items.size() >= limit) {
                 break;
@@ -178,14 +205,7 @@ public class TalentRecommendService {
             if (resumeId == null || resumeId.isBlank() || includedIds.contains(resumeId)) {
                 continue;
             }
-            Optional<ResumeDocument> found;
-            try {
-                found = resumeRepository.findById(resumeId);
-            } catch (RuntimeException ex) {
-                log.warn("读取向量召回简历失败（忽略）resumeId={}: {}", resumeId, ex.toString());
-                continue;
-            }
-            ResumeDocument doc = found == null ? null : found.orElse(null);
+            ResumeDocument doc = byId.get(resumeId);
             if (doc == null || !ResumeVisibility.OPEN_TO_RECOMMEND.name().equals(doc.getVisibility())) {
                 continue;
             }

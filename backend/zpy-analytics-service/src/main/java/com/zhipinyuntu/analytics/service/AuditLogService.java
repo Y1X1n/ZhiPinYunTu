@@ -113,7 +113,9 @@ public class AuditLogService {
                 try {
                     List<AuditLogRow> rows = repository.auditLogRowsBySource(source);
                     if (rows != null) {
-                        rows.stream().filter(Objects::nonNull).forEach(merged::add);
+                        rows.stream().filter(Objects::nonNull)
+                                .limit(AnalyticsRepository.AUDIT_LOG_SOURCE_LIMIT)
+                                .forEach(merged::add);
                     }
                 } catch (RuntimeException sourceEx) {
                     log.warn("操作日志来源查询失败，降级跳过 source={}: {}", source, sourceEx.toString());
@@ -134,7 +136,9 @@ public class AuditLogService {
             try {
                 List<AuditLogRow> rows = repository.auditLogRowsBySource(source);
                 if (rows != null) {
-                    rows.stream().filter(Objects::nonNull).forEach(merged::add);
+                    rows.stream().filter(Objects::nonNull)
+                            .limit(AnalyticsRepository.AUDIT_LOG_SOURCE_LIMIT)
+                            .forEach(merged::add);
                 }
             } catch (RuntimeException ex) {
                 log.warn("操作日志来源查询失败，降级跳过 source={}: {}", source, ex.toString());

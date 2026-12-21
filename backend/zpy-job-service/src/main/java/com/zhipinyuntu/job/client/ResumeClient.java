@@ -143,7 +143,7 @@ public class ResumeClient {
         }
         JsonNode experiences = resume.path("experiences");
         if (experiences.isArray() && !experiences.isEmpty()) {
-            JsonNode experience = experiences.get(0);
+            JsonNode experience = latestByStartDate(experiences);
             String text = joinNonBlank(" ", textOrNull(experience.get("company")),
                     textOrNull(experience.get("title")),
                     truncate(textOrNull(experience.get("description")), 300));
@@ -153,7 +153,7 @@ public class ResumeClient {
         }
         JsonNode projects = resume.path("projects");
         if (projects.isArray() && !projects.isEmpty()) {
-            JsonNode project = projects.get(0);
+            JsonNode project = latestByStartDate(projects);
             String text = joinNonBlank(" ", textOrNull(project.get("name")),
                     textOrNull(project.get("role")),
                     truncate(textOrNull(project.get("description")), 300));
@@ -165,6 +165,27 @@ public class ResumeClient {
             return null;
         }
         return truncate(String.join("\n", parts), 1500);
+    }
+
+    /**
+     * 取「最近一段」经历 / 项目：按 {@code startDate} 字符串降序选最新（ISO {@code yyyy-MM} 可直接字典序比较）；
+     * 缺失 {@code startDate} 的条目让位于带日期的条目，全部缺失时回退首个。
+     */
+    private static JsonNode latestByStartDate(JsonNode items) {
+        JsonNode best = items.get(0);
+        String bestStart = textOrNull(best.get("startDate"));
+        for (int i = 1; i < items.size(); i++) {
+            JsonNode candidate = items.get(i);
+            String start = textOrNull(candidate.get("startDate"));
+            if (start == null) {
+                continue;
+            }
+            if (bestStart == null || start.compareTo(bestStart) > 0) {
+                best = candidate;
+                bestStart = start;
+            }
+        }
+        return best;
     }
 
     private static String joinNonBlank(String separator, String... values) {

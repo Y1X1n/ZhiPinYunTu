@@ -42,7 +42,6 @@ public class AccountRecoveryService {
 
     private static final Pattern PHONE_PATTERN = Pattern.compile("^1[3-9]\\d{9}$");
     private static final String MAIL_SUBJECT_RESET = "智聘云图 · 重置密码验证码";
-    private static final String MAIL_SUBJECT_REGISTER = "智聘云图 · 注册验证码";
 
     private final UserRepository userRepository;
     private final PasswordHasher passwordHasher;
@@ -130,11 +129,10 @@ public class AccountRecoveryService {
         // 先占位（独立短事务：咨询锁 + 冷却校验 + 插入哈希）并提交，再执行外部 SMTP 发送
         VerificationCodeService.ReservedCode reserved = verificationCodeService.reserveCode(
                 target, VerificationCodeService.CHANNEL_EMAIL, scene);
-        String subject = VerificationCodeService.SCENE_REGISTER.equals(scene)
-                ? MAIL_SUBJECT_REGISTER : MAIL_SUBJECT_RESET;
-        String text = buildMailText(reserved.code(), scene);
+        // REGISTER 场景仅走短信（见 sendCode 前置分支），邮件只用于重置密码
+        String text = buildMailText(reserved.code());
         try {
-            mailClient.send(target, subject, text);
+            mailClient.send(target, MAIL_SUBJECT_RESET, text);
         } catch (RuntimeException ex) {
             revokeQuietly(reserved.id(), scene, target);
             log.warn("验证码邮件发送失败 scene={} target={} error={}", scene,
@@ -208,10 +206,9 @@ public class AccountRecoveryService {
         return trimmed;
     }
 
-    private static String buildMailText(String code, String scene) {
-        String action = VerificationCodeService.SCENE_REGISTER.equals(scene) ? "注册账号" : "重置密码";
+    private static String buildMailText(String code) {
         return "您好：\n\n"
-                + "您正在进行" + action + "操作，验证码为：" + code + "，10 分钟内有效。\n"
+                + "您正在进行重置密码操作，验证码为：" + code + "，10 分钟内有效。\n"
                 + "如非本人操作，请忽略本邮件，切勿将验证码告知他人。\n\n"
                 + "——智聘云图（本邮件由系统自动发送，请勿直接回复）";
     }

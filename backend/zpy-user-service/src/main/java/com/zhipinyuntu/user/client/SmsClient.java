@@ -71,14 +71,14 @@ public class SmsClient {
         } catch (JsonProcessingException ex) {
             throw new SmsSendException("序列化短信请求失败", ex);
         }
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(webhookUrl))
-                .timeout(READ_TIMEOUT)
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8));
-        if (!webhookToken.isEmpty()) {
-            builder.header("Authorization", "Bearer " + webhookToken);
-        }
         try {
+            HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(webhookUrl))
+                    .timeout(READ_TIMEOUT)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8));
+            if (!webhookToken.isEmpty()) {
+                builder.header("Authorization", "Bearer " + webhookToken);
+            }
             HttpResponse<Void> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.discarding());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 throw new SmsSendException("短信通道返回非 2xx: " + response.statusCode());

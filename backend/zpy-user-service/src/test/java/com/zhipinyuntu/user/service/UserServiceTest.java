@@ -126,6 +126,34 @@ class UserServiceTest {
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(21001));
     }
 
+    @Test
+    void getContact_deactivatedUser_returnsNullPhoneAndEmail() {
+        User deactivated = new User(11L, "del_11_1700000000000", "$2a$10$hash", "已注销用户", null, "SEEKER",
+                "DISABLED", null, null, T0, T0, T0);
+        when(userRepository.findById(11L)).thenReturn(Optional.of(deactivated));
+
+        InternalUserContactResponse response = service.getContact(11L);
+
+        assertThat(response.id()).isEqualTo(11L);
+        assertThat(response.phone()).isNull();
+        assertThat(response.email()).isNull();
+        assertThat(response.nickname()).isEqualTo("已注销用户");
+        assertThat(response.status()).isEqualTo("DISABLED");
+    }
+
+    @Test
+    void getContact_delPrefixedPhoneWithoutDeactivatedAt_returnsNullPhoneOnly() {
+        User anonymized = new User(12L, "del_12_1700000000000", "$2a$10$hash", "小招", null, "HR", "ACTIVE",
+                null, "keep@example.com", null, T0, T0);
+        when(userRepository.findById(12L)).thenReturn(Optional.of(anonymized));
+
+        InternalUserContactResponse response = service.getContact(12L);
+
+        assertThat(response.phone()).isNull();
+        assertThat(response.email()).isEqualTo("keep@example.com");
+        assertThat(response.nickname()).isEqualTo("小招");
+    }
+
     // ------------------------------------------------------------------ 个人资料 / 邮箱（M8）
 
     @Test

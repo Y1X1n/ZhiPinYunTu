@@ -68,7 +68,7 @@ public class AnalyticsExportService {
     public CsvFile exportOverview() {
         AdminDashboardResponse dashboard = analyticsService.adminDashboard();
         StringBuilder sb = new StringBuilder();
-        appendRow(sb, List.of("指标", "数值"));
+        appendHeaderRow(sb, OVERVIEW_HEADER);
 
         AdminDashboardResponse.Users users = dashboard.users();
         appendRow(sb, "users.seekers", users.seekers());
@@ -129,7 +129,7 @@ public class AnalyticsExportService {
     public CsvFile exportAuditLogs(String logType) {
         List<AuditLogItem> items = auditLogService.listAuditLogsForExport(logType, AUDIT_LOG_EXPORT_LIMIT);
         StringBuilder sb = new StringBuilder();
-        appendRow(sb, List.of("时间", "类型", "操作人ID", "对象类型", "对象ID", "摘要", "详情"));
+        appendHeaderRow(sb, AUDIT_LOG_HEADER);
         for (AuditLogItem item : items) {
             if (item == null) {
                 continue;
@@ -157,6 +157,13 @@ public class AnalyticsExportService {
 
     private static void appendRow(StringBuilder sb, String metric, long value) {
         appendRow(sb, metric, String.valueOf(value));
+    }
+
+    /**
+     * 表头行：常量按逗号拆列后走与数据行一致的 {@code escapeCsv} 转义（输出与常量原文一致）。
+     */
+    private static void appendHeaderRow(StringBuilder sb, String header) {
+        appendRow(sb, List.of(header.split(",")));
     }
 
     private static void appendRow(StringBuilder sb, List<String> cells) {

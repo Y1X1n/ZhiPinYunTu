@@ -14,7 +14,9 @@
   - resumes：``visibility == "OPEN_TO_RECOMMEND"`` + 可选 ``city == "..."`` / ``category == "..."``；
   - 过滤值含引号 / 反斜杠 / 控制字符时拒绝（422 ``VALIDATION_ERROR``），避免表达式注入；
 - 输出：``{id, score, city, category}``，Milvus COSINE 的 distance 即相似度，直接作 score（保留 4 位小数）；
-- 错误：Milvus 不可达 / 调用异常统一映射为 :class:`AIError` ``MILVUS_UNAVAILABLE``（HTTP 503，AI-MTC-03）。
+- 错误：Milvus 不可达 / 调用异常统一映射为 :class:`AIError` ``MILVUS_UNAVAILABLE``（HTTP 503）；
+  requirement 归属按操作区分：写 / 删（upsert_jobs / upsert_resumes / delete）为 AI-MTC-01，
+  读 / 检索（get_vector / search_jobs / search_resumes）为 AI-MTC-03。
 
 实现使用 ``pymilvus==2.5.18``（实测与 Milvus 2.4.15 兼容；pymilvus 3.x 在 2.4.15 上写入后不可见，故锁定 2.5.x）。
 """
@@ -31,6 +33,7 @@ from app.core.errors import AIError
 logger = logging.getLogger("ai_service.milvus_store")
 
 REQUIREMENT = "AI-MTC-03"
+REQUIREMENT_EMBED = "AI-MTC-01"
 T = TypeVar("T")
 
 DIMENSION = 512
@@ -65,21 +68,21 @@ _client: Any | None = None
 _client_key: tuple[str, str] | None = None
 
 
-def _unavailable(trace_id: str | None) -> AIError:
+def _unavailable(trace_id: str | None, requirement: str = REQUIREMENT) -> AIError:
     return AIError(
         code="MILVUS_UNAVAILABLE",
         message="向量检索服务暂不可用",
-        requirement=REQUIREMENT,
+        requirement=requirement,
         status_code=503,
         trace_id=trace_id,
     )
 
 
-def _validation_error(message: str, trace_id: str | None) -> AIError:
+def _validation_error(message: str, trace_id: str | None, requirement: str = REQUIREMENT) -> AIError:
     return AIError(
         code="VALIDATION_ERROR",
         message=message,
-        requirement=REQUIREMENT,
+        requirement=requirement,
         status_code=422,
         trace_id=trace_id,
     )
@@ -114,7 +117,7 @@ def _discard_client() -> None:
                 pass
 
 
-def _get_client(trace_id: str | None) -> Any:
+def _get_client(trace_id: str | None, requirement: str = REQUIREMENT) -> Any:
     """返回（必要时创建）进程级缓存的 MilvusClient；token 仅非空时传入。
 
     整个「检查缓存 → 关闭旧连接 → 建连 → 写回缓存」在锁内完成，避免多线程（``asyncio.to_thread``）
@@ -139,21 +142,26 @@ def _get_client(trace_id: str | None) -> Any:
         except Exception as exc:  # noqa: BLE001 - 连接失败统一映射 503
             logger.warning(
                 "milvus_connect_failed requirement=%s traceId=%s uri=%s errorType=%s",
-                REQUIREMENT,
+                requirement,
                 trace_id or "-",
                 key[0] or "-",
                 type(exc).__name__,
             )
-            raise _unavailable(trace_id) from None
+            raise _unavailable(trace_id, requirement) from None
 
         _client = client
         _client_key = key
         return client
 
 
-def _invoke(op: str, trace_id: str | None, callback: Callable[[Any], T]) -> T:
-    """执行 Milvus 调用并统一异常映射：业务 AIError 透传，其余一律 MILVUS_UNAVAILABLE。"""
-    client = _get_client(trace_id)
+def _invoke(
+    op: str,
+    trace_id: str | None,
+    callback: Callable[[Any], T],
+    requirement: str = REQUIREMENT,
+) -> T:
+    """执行 Milvus 调用并统一异常映射：业务 AIError 透传，其余一律 MILVUS_UNAVAILABLE（归属 requirement）。"""
+    client = _get_client(trace_id, requirement)
     try:
         return callback(client)
     except AIError:
@@ -161,17 +169,22 @@ def _invoke(op: str, trace_id: str | None, callback: Callable[[Any], T]) -> T:
     except Exception as exc:  # noqa: BLE001 - Milvus / gRPC / 网络异常统一映射 503
         logger.warning(
             "milvus_call_failed requirement=%s traceId=%s op=%s errorType=%s detail=%s",
-            REQUIREMENT,
+            requirement,
             trace_id or "-",
             op,
             type(exc).__name__,
             str(exc).replace("\n", " ")[:200],
         )
         _discard_client()
-        raise _unavailable(trace_id) from None
+        raise _unavailable(trace_id, requirement) from None
 
 
-def _ensure_collection(client: Any, entity_type: str, trace_id: str | None) -> str:
+def _ensure_collection(
+    client: Any,
+    entity_type: str,
+    trace_id: str | None,
+    requirement: str = REQUIREMENT,
+) -> str:
     """首次使用自动创建集合并加载（幂等）；已存在直接返回集合名。"""
     from pymilvus import DataType
 
@@ -214,7 +227,7 @@ def _ensure_collection(client: Any, entity_type: str, trace_id: str | None) -> s
                 raise
         logger.info(
             "milvus_collection_created requirement=%s traceId=%s collection=%s dimension=%d index=COSINE/AUTOINDEX",
-            REQUIREMENT,
+            requirement,
             trace_id or "-",
             name,
             DIMENSION,
@@ -249,24 +262,29 @@ def _ensure_loaded(client: Any, name: str) -> None:
 # ---------------------------------------------------------------------------
 # 记录与向量归一
 # ---------------------------------------------------------------------------
-def _normalize_vector(vector: Any, trace_id: str | None) -> list[float]:
+def _normalize_vector(vector: Any, trace_id: str | None, requirement: str = REQUIREMENT) -> list[float]:
     try:
         values = [float(x) for x in vector]
     except (TypeError, ValueError):
-        raise _validation_error("向量必须为数值列表", trace_id) from None
+        raise _validation_error("向量必须为数值列表", trace_id, requirement) from None
     if len(values) != DIMENSION:
-        raise _validation_error(f"向量维度必须为 {DIMENSION}", trace_id)
+        raise _validation_error(f"向量维度必须为 {DIMENSION}", trace_id, requirement)
     return values
 
 
-def _normalize_record(entity_type: str, record: dict[str, Any], trace_id: str | None) -> dict[str, Any]:
+def _normalize_record(
+    entity_type: str,
+    record: dict[str, Any],
+    trace_id: str | None,
+    requirement: str = REQUIREMENT,
+) -> dict[str, Any]:
     """把业务记录整理为 Milvus 行（字符串字段非空、长度钳制到 schema 上限）。"""
     raw_id = record.get("id")
     record_id = str(raw_id).strip() if raw_id is not None else ""
     if not record_id or len(record_id) > ID_MAX_LENGTH:
-        raise _validation_error("向量记录 id 不合法（长度需为 1-64）", trace_id)
+        raise _validation_error("向量记录 id 不合法（长度需为 1-64）", trace_id, requirement)
 
-    vector = _normalize_vector(record.get("vector"), trace_id)
+    vector = _normalize_vector(record.get("vector"), trace_id, requirement)
     city = str(record.get("city") or "").strip()[:CITY_MAX_LENGTH]
     category = str(record.get("category") or "").strip()[:CATEGORY_MAX_LENGTH]
 
@@ -285,13 +303,13 @@ def _normalize_record(entity_type: str, record: dict[str, Any], trace_id: str | 
     return row
 
 
-def _literal(value: str, field: str, trace_id: str | None) -> str:
+def _literal(value: str, field: str, trace_id: str | None, requirement: str = REQUIREMENT) -> str:
     """校验并返回过滤表达式中的字符串字面量值（拒绝引号 / 反斜杠 / 控制字符）。"""
     text = str(value).strip()
     if any(ch in text for ch in _FORBIDDEN_FILTER_CHARS):
-        raise _validation_error(f"筛选条件 {field} 包含非法字符", trace_id)
+        raise _validation_error(f"筛选条件 {field} 包含非法字符", trace_id, requirement)
     if len(text) > max(CITY_MAX_LENGTH, CATEGORY_MAX_LENGTH):
-        raise _validation_error(f"筛选条件 {field} 过长", trace_id)
+        raise _validation_error(f"筛选条件 {field} 过长", trace_id, requirement)
     return text
 
 
@@ -300,13 +318,14 @@ def _build_filter(
     city: str | None,
     category: str | None,
     trace_id: str | None,
+    requirement: str = REQUIREMENT,
 ) -> str:
     base = JOBS_PUBLISHED_STATUS if entity_type == TYPE_JOB else RESUMES_OPEN_VISIBILITY
     clauses = [f'{_status_field_for(entity_type)} == "{base}"']
     if city is not None and str(city).strip():
-        clauses.append(f'city == "{_literal(city, "city", trace_id)}"')
+        clauses.append(f'city == "{_literal(city, "city", trace_id, requirement)}"')
     if category is not None and str(category).strip():
-        clauses.append(f'category == "{_literal(category, "category", trace_id)}"')
+        clauses.append(f'category == "{_literal(category, "category", trace_id, requirement)}"')
     return " and ".join(clauses)
 
 
@@ -314,23 +333,39 @@ def _build_filter(
 # 公共 API
 # ---------------------------------------------------------------------------
 def upsert_jobs(records: Sequence[dict[str, Any]], *, trace_id: str | None = None) -> int:
-    """写入 / 覆盖职位向量（``zpy_jobs_vec``），返回写入条数。"""
+    """写入 / 覆盖职位向量（``zpy_jobs_vec``，AI-MTC-01），返回写入条数。"""
     if not records:
         return 0
-    rows = [_normalize_record(TYPE_JOB, record, trace_id) for record in records]
-    return _invoke("upsert_jobs", trace_id, lambda client: _upsert(client, TYPE_JOB, rows, trace_id))
+    rows = [_normalize_record(TYPE_JOB, record, trace_id, REQUIREMENT_EMBED) for record in records]
+    return _invoke(
+        "upsert_jobs",
+        trace_id,
+        lambda client: _upsert(client, TYPE_JOB, rows, trace_id, REQUIREMENT_EMBED),
+        requirement=REQUIREMENT_EMBED,
+    )
 
 
 def upsert_resumes(records: Sequence[dict[str, Any]], *, trace_id: str | None = None) -> int:
-    """写入 / 覆盖简历向量（``zpy_resumes_vec``），返回写入条数。"""
+    """写入 / 覆盖简历向量（``zpy_resumes_vec``，AI-MTC-01），返回写入条数。"""
     if not records:
         return 0
-    rows = [_normalize_record(TYPE_RESUME, record, trace_id) for record in records]
-    return _invoke("upsert_resumes", trace_id, lambda client: _upsert(client, TYPE_RESUME, rows, trace_id))
+    rows = [_normalize_record(TYPE_RESUME, record, trace_id, REQUIREMENT_EMBED) for record in records]
+    return _invoke(
+        "upsert_resumes",
+        trace_id,
+        lambda client: _upsert(client, TYPE_RESUME, rows, trace_id, REQUIREMENT_EMBED),
+        requirement=REQUIREMENT_EMBED,
+    )
 
 
-def _upsert(client: Any, entity_type: str, rows: list[dict[str, Any]], trace_id: str | None) -> int:
-    name = _ensure_collection(client, entity_type, trace_id)
+def _upsert(
+    client: Any,
+    entity_type: str,
+    rows: list[dict[str, Any]],
+    trace_id: str | None,
+    requirement: str = REQUIREMENT,
+) -> int:
+    name = _ensure_collection(client, entity_type, trace_id, requirement)
     # 集合已存在但未加载（如 Milvus 重启 / 集合被卸载）时先加载，与 delete / get / search 一致
     _ensure_loaded(client, name)
     result = client.upsert(collection_name=name, data=rows, timeout=WRITE_TIMEOUT_SECONDS)
@@ -342,14 +377,25 @@ def _upsert(client: Any, entity_type: str, rows: list[dict[str, Any]], trace_id:
 
 
 def delete(entity_type: str, ids: Sequence[str], *, trace_id: str | None = None) -> int:
-    """按主键删除向量；集合不存在或 id 不存在视为 0，返回实际删除条数。"""
+    """按主键删除向量（AI-MTC-01）；集合不存在或 id 不存在视为 0，返回实际删除条数。"""
     clean_ids = list(dict.fromkeys(str(item).strip() for item in ids if str(item).strip()))
     if not clean_ids:
         return 0
-    return _invoke("delete", trace_id, lambda client: _delete(client, entity_type, clean_ids, trace_id))
+    return _invoke(
+        "delete",
+        trace_id,
+        lambda client: _delete(client, entity_type, clean_ids, trace_id, REQUIREMENT_EMBED),
+        requirement=REQUIREMENT_EMBED,
+    )
 
 
-def _delete(client: Any, entity_type: str, ids: list[str], trace_id: str | None) -> int:
+def _delete(
+    client: Any,
+    entity_type: str,
+    ids: list[str],
+    trace_id: str | None,
+    requirement: str = REQUIREMENT,
+) -> int:
     name = _collection_for(entity_type)
     if not client.has_collection(collection_name=name, timeout=DEFAULT_TIMEOUT_SECONDS):
         return 0
@@ -366,7 +412,7 @@ def _delete(client: Any, entity_type: str, ids: list[str], trace_id: str | None)
     result = client.delete(collection_name=name, ids=existing_ids, timeout=WRITE_TIMEOUT_SECONDS)
     logger.info(
         "milvus_deleted requirement=%s traceId=%s collection=%s requested=%d existing=%d deleteCount=%s",
-        REQUIREMENT,
+        requirement,
         trace_id or "-",
         name,
         len(ids),
@@ -381,7 +427,12 @@ def get_vector(entity_type: str, entity_id: str, *, trace_id: str | None = None)
     clean_id = str(entity_id).strip()
     if not clean_id:
         return None
-    return _invoke("get_vector", trace_id, lambda client: _get_vector(client, entity_type, clean_id, trace_id))
+    return _invoke(
+        "get_vector",
+        trace_id,
+        lambda client: _get_vector(client, entity_type, clean_id, trace_id),
+        requirement=REQUIREMENT,
+    )
 
 
 def _get_vector(client: Any, entity_type: str, entity_id: str, trace_id: str | None) -> list[float] | None:
@@ -429,7 +480,8 @@ def search_jobs(
     return _invoke(
         "search_jobs",
         trace_id,
-        lambda client: _search(client, TYPE_JOB, vector, top_k, city, category, trace_id),
+        lambda client: _search(client, TYPE_JOB, vector, top_k, city, category, trace_id, REQUIREMENT),
+        requirement=REQUIREMENT,
     )
 
 
@@ -445,7 +497,8 @@ def search_resumes(
     return _invoke(
         "search_resumes",
         trace_id,
-        lambda client: _search(client, TYPE_RESUME, vector, top_k, city, category, trace_id),
+        lambda client: _search(client, TYPE_RESUME, vector, top_k, city, category, trace_id, REQUIREMENT),
+        requirement=REQUIREMENT,
     )
 
 
@@ -457,11 +510,12 @@ def _search(
     city: str | None,
     category: str | None,
     trace_id: str | None,
+    requirement: str = REQUIREMENT,
 ) -> list[dict[str, Any]]:
-    vec = _normalize_vector(vector, trace_id)
+    vec = _normalize_vector(vector, trace_id, requirement)
     limit = max(1, min(int(top_k), 50))
-    expr = _build_filter(entity_type, city, category, trace_id)
-    name = _ensure_collection(client, entity_type, trace_id)
+    expr = _build_filter(entity_type, city, category, trace_id, requirement)
+    name = _ensure_collection(client, entity_type, trace_id, requirement)
     _ensure_loaded(client, name)
     search_params = {"metric_type": "COSINE"}
     try:
@@ -509,7 +563,7 @@ def _search(
         )
     logger.info(
         "milvus_search requirement=%s traceId=%s collection=%s filter=%s topK=%d hits=%d",
-        REQUIREMENT,
+        requirement,
         trace_id or "-",
         name,
         expr,

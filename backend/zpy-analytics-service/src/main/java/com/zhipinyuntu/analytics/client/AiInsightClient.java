@@ -228,9 +228,9 @@ public class AiInsightClient {
             log.warn("{}返回结构不合法（缺少 timeToHire 对象）", label);
             throw new BizException(CommonErrorCode.SERVICE_UNAVAILABLE);
         }
-        Integer estimatedDays = readInt(node, "estimatedDays", label);
-        Integer rangeMin = readInt(node, "rangeMin", label);
-        Integer rangeMax = readInt(node, "rangeMax", label);
+        Integer estimatedDays = readInt(node, "estimatedDays");
+        Integer rangeMin = readInt(node, "rangeMin");
+        Integer rangeMax = readInt(node, "rangeMax");
         if (estimatedDays == null || rangeMin == null || rangeMax == null) {
             log.warn("{}返回结构不合法（timeToHire 数值字段缺失）", label);
             throw new BizException(CommonErrorCode.SERVICE_UNAVAILABLE);
@@ -266,7 +266,7 @@ public class AiInsightClient {
         return new ForecastResponse.SupplyGap(ratio, conclusionNode.asText().trim());
     }
 
-    private static Integer readInt(JsonNode node, String field, String label) {
+    private static Integer readInt(JsonNode node, String field) {
         JsonNode value = node.get(field);
         if (value == null || !value.isNumber()) {
             return null;

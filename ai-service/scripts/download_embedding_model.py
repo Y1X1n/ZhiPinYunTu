@@ -15,6 +15,7 @@
   ``special_tokens_map.json``、``vocab.txt``、``config.json``（tokenizer 配置与模型元信息）；
 - 已存在且非空的文件跳过（``--force`` 强制重新下载）；
 - 支持断点续传（``.part`` 临时文件 + HTTP Range）、失败自动重试（指数退避）、打印下载进度；
+  HTTP 416 时先校验本地 ``.part`` 大小是否等于远端文件总大小，仅一致时判定完成，否则删除后从头下载；
 - 全部完成后校验关键文件存在，输出模型目录与关键文件大小。
 """
 
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -85,6 +87,53 @@ def _format_seconds(seconds: float) -> str:
     return f"{sec}s"
 
 
+def _parse_content_range_total(value: str | None) -> int | None:
+    """解析 ``Content-Range`` 中的总大小（``bytes 0-0/<total>`` 或 ``bytes */<total>``）。"""
+    if not value:
+        return None
+    match = re.search(r"bytes\s+(?:\d+-\d+|\*)/(\d+)", value.strip())
+    if not match:
+        return None
+    try:
+        total = int(match.group(1))
+    except ValueError:
+        return None
+    return total if total > 0 else None
+
+
+def _remote_total_size(client: httpx.Client, url: str) -> int | None:
+    """查询远端文件总大小：优先 ``Range: bytes=0-0`` 的 ``Content-Range``，回退 HEAD 的 ``Content-Length``。
+
+    无法确认时返回 ``None``（调用方不得在无法确认大小时判定本地 ``.part`` 完整）。
+    """
+    try:
+        with client.stream("GET", url, headers={"Range": "bytes=0-0"}, follow_redirects=True) as response:
+            if response.status_code in (200, 206):
+                total = _parse_content_range_total(response.headers.get("content-range"))
+                if total is not None:
+                    return total
+                # 服务端忽略 Range 返回 200 时，Content-Length 即完整文件大小（不读取响应体）
+                if response.status_code == 200:
+                    content_length = response.headers.get("content-length")
+                    if content_length and content_length.isdigit():
+                        return int(content_length) or None
+            elif response.status_code == 416:
+                total = _parse_content_range_total(response.headers.get("content-range"))
+                if total is not None:
+                    return total
+    except Exception:  # noqa: BLE001 - 探测失败时回退 HEAD
+        pass
+    try:
+        response = client.head(url, follow_redirects=True)
+        if response.status_code in (200, 206):
+            content_length = response.headers.get("content-length")
+            if content_length and content_length.isdigit():
+                return int(content_length) or None
+    except Exception:  # noqa: BLE001 - 无法确认远端大小
+        pass
+    return None
+
+
 def _download_once(
     client: httpx.Client,
     *,
@@ -92,68 +141,86 @@ def _download_once(
     target: Path,
     label: str,
 ) -> None:
-    """单次尝试下载（流式写入 target.part，支持 Range 断点续传）。"""
+    """单次尝试下载（流式写入 target.part，支持 Range 断点续传；416 时校验远端大小后再判定完成）。
+
+    最多两轮：若带 Range 请求收到 416 且本地 ``.part`` 与远端总大小不一致（或无法确认），
+    删除 ``.part`` 后第二轮从头下载；第二轮仍 416 则抛错交由外层有限重试，避免死循环。
+    """
     part = target.with_name(target.name + ".part")
-    existing = part.stat().st_size if part.exists() else 0
-    headers: dict[str, str] = {}
-    if existing > 0:
-        headers["Range"] = f"bytes={existing}-"
 
-    with client.stream("GET", url, headers=headers, follow_redirects=True) as response:
-        if response.status_code == 416:
-            # Range 超出范围：远端文件大小等于本地 .part 大小，直接完成
-            if existing > 0:
-                part.replace(target)
-                print(f"[{label}] 已存在完整临时文件（{_format_size(existing)}），跳过下载")
-                return
-            raise RuntimeError("HTTP 416 且无本地临时文件")
-        response.raise_for_status()
-        resume = response.status_code == 206 and existing > 0
-        if not resume:
-            existing = 0
-        content_length = response.headers.get("content-length")
-        total = existing + int(content_length) if content_length and content_length.isdigit() else None
+    for _ in range(2):
+        existing = part.stat().st_size if part.exists() else 0
+        headers: dict[str, str] = {}
+        if existing > 0:
+            headers["Range"] = f"bytes={existing}-"
 
-        mode = "ab" if resume else "wb"
-        downloaded = existing
-        started = time.perf_counter()
-        last_report = started
-        with part.open(mode) as fh:
-            if resume:
-                print(f"[{label}] 断点续传：从 {_format_size(existing)} 继续")
-            for chunk in response.iter_bytes(CHUNK_SIZE):
-                if not chunk:
+        with client.stream("GET", url, headers=headers, follow_redirects=True) as response:
+            if response.status_code == 416:
+                remote_total = _remote_total_size(client, url)
+                if existing > 0 and remote_total is not None and existing == remote_total:
+                    part.replace(target)
+                    print(f"[{label}] 本地临时文件已完整（{_format_size(existing)}），跳过下载")
+                    return
+                if part.exists():
+                    part.unlink()
+                if remote_total is not None:
+                    print(
+                        f"[{label}] HTTP 416：本地临时文件大小（{_format_size(existing)}）"
+                        f"与远端（{_format_size(remote_total)}）不一致，已删除并从头重新下载",
+                        flush=True,
+                    )
                     continue
-                fh.write(chunk)
-                downloaded += len(chunk)
-                now = time.perf_counter()
-                if now - last_report >= PROGRESS_EVERY_SECONDS:
-                    elapsed = max(now - started, 1e-6)
-                    speed = (downloaded - existing) / elapsed
-                    if total:
-                        pct = downloaded / total * 100
-                        eta = (total - downloaded) / speed if speed > 0 else 0
-                        print(
-                            f"[{label}] {pct:5.1f}% {_format_size(downloaded)}/{_format_size(total)} "
-                            f"{_format_size(speed)}/s ETA {_format_seconds(eta)}",
-                            flush=True,
-                        )
-                    else:
-                        print(
-                            f"[{label}] {_format_size(downloaded)} {_format_size(speed)}/s",
-                            flush=True,
-                        )
-                    last_report = now
+                raise RuntimeError("HTTP 416 且无法确认远端文件大小，已删除本地临时文件并交由重试")
+            response.raise_for_status()
+            resume = response.status_code == 206 and existing > 0
+            if not resume:
+                existing = 0
+            content_length = response.headers.get("content-length")
+            total = existing + int(content_length) if content_length and content_length.isdigit() else None
 
-    size = part.stat().st_size
-    if total is not None and size < total:
-        raise RuntimeError(f"下载不完整：{size}/{total} 字节")
-    if size <= 0:
-        raise RuntimeError("下载结果为空文件")
-    part.replace(target)
-    elapsed = max(time.perf_counter() - started, 1e-6)
-    speed = (size - existing) / elapsed if size > existing else 0
-    print(f"[{label}] 完成 {_format_size(size)}（{_format_size(speed)}/s）→ {target}", flush=True)
+            mode = "ab" if resume else "wb"
+            downloaded = existing
+            started = time.perf_counter()
+            last_report = started
+            with part.open(mode) as fh:
+                if resume:
+                    print(f"[{label}] 断点续传：从 {_format_size(existing)} 继续")
+                for chunk in response.iter_bytes(CHUNK_SIZE):
+                    if not chunk:
+                        continue
+                    fh.write(chunk)
+                    downloaded += len(chunk)
+                    now = time.perf_counter()
+                    if now - last_report >= PROGRESS_EVERY_SECONDS:
+                        elapsed = max(now - started, 1e-6)
+                        speed = (downloaded - existing) / elapsed
+                        if total:
+                            pct = downloaded / total * 100
+                            eta = (total - downloaded) / speed if speed > 0 else 0
+                            print(
+                                f"[{label}] {pct:5.1f}% {_format_size(downloaded)}/{_format_size(total)} "
+                                f"{_format_size(speed)}/s ETA {_format_seconds(eta)}",
+                                flush=True,
+                            )
+                        else:
+                            print(
+                                f"[{label}] {_format_size(downloaded)} {_format_size(speed)}/s",
+                                flush=True,
+                            )
+                        last_report = now
+
+        size = part.stat().st_size
+        if total is not None and size < total:
+            raise RuntimeError(f"下载不完整：{size}/{total} 字节")
+        if size <= 0:
+            raise RuntimeError("下载结果为空文件")
+        part.replace(target)
+        elapsed = max(time.perf_counter() - started, 1e-6)
+        speed = (size - existing) / elapsed if size > existing else 0
+        print(f"[{label}] 完成 {_format_size(size)}（{_format_size(speed)}/s）→ {target}", flush=True)
+        return
+
+    raise RuntimeError("HTTP 416：删除本地临时文件后重新下载仍失败")
 
 
 def download_file(
