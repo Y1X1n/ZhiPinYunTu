@@ -28,4 +28,5 @@ logs/
 private-samples/
 guojin-demo-dist/
 .pytest_cache/
+.qoder/
 Thumbs.db

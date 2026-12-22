@@ -1,0 +1,261 @@
+name: zhipinyuntu
+
+# 国金演示全栈应用层叠加编排（与中间件 docker-compose.yml 一起使用）
+# 构建前准备：宿主先 mvn -DskipTests package 和 pnpm -r build（或使用 scripts/guojin 脚本一键构建）
+# 启动：docker compose -f docker-compose.yml -f compose.app.yml up -d --build
+
+x-java-env: &java-common-env
+  NACOS_ENABLED: "true"
+  NACOS_ADDR: nacos:8848
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: ${POSTGRES_DB:-zpy}
+  POSTGRES_USER: ${POSTGRES_USER:-zpy}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-zpy_dev_password}
+  DB_POOL_MAX: "5"
+  KAFKA_BOOTSTRAP: kafka:19092
+  MONGO_URI: mongodb://mongodb:27017/zpy
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  ES_URIS: http://elasticsearch:9200
+  S3_ENDPOINT: http://objectstorage:9000
+  S3_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:-minioadmin}
+  S3_SECRET_KEY: ${OBJECT_STORAGE_SECRET_KEY:-minioadmin}
+  S3_BUCKET: zpy
+  AI_SERVICE_URL: http://ai-service:8200
+  INTERNAL_TOKEN: ${INTERNAL_TOKEN:-zpy-internal-dev-token}
+  JWT_SECRET: ${JWT_SECRET:-zpy-dev-jwt-secret-change-me-0123456789}
+  ZPY_USER_SERVICE_URL: http://zpy-user-service:8101
+  ZPY_COMPANY_SERVICE_URL: http://zpy-company-service:8102
+  ZPY_JOB_SERVICE_URL: http://zpy-job-service:8103
+  ZPY_RESUME_SERVICE_URL: http://zpy-resume-service:8104
+  ZPY_APPLICATION_SERVICE_URL: http://zpy-application-service:8105
+  ZPY_TALENT_SERVICE_URL: http://zpy-talent-service:8110
+  JAVA_TOOL_OPTIONS: -Xms128m -Xmx320m -XX:MaxMetaspaceSize=128m
+
+x-java-deps: &java-common-deps
+  postgres:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
+  mongodb:
+    condition: service_healthy
+  nacos:
+    condition: service_started
+  kafka:
+    condition: service_started
+  ai-service:
+    condition: service_healthy
+
+services:
+  kafka:
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,CONTAINER://:19092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092,CONTAINER://kafka:19092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,CONTAINER:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+
+  ai-service:
+    build:
+      context: ../ai-service
+      dockerfile: Dockerfile
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-docker.m.daocloud.io/library/python:3.13-slim}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}
+    environment:
+      APP_ENV: prod
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      DEEPSEEK_CHAT_MODEL: ${DEEPSEEK_CHAT_MODEL:-deepseek-chat}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-zpy-internal-dev-token}
+      MILVUS_URI: http://milvus:19530
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-zpy_dev_password}
+    ports:
+      - "8200:8200"
+    depends_on:
+      milvus:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8200/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 20s
+    restart: unless-stopped
+
+  zpy-gateway:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        JAR_FILE: zpy-gateway/target/zpy-gateway-0.1.0-SNAPSHOT.jar
+        JRE_IMAGE: ${JRE_IMAGE:-docker.m.daocloud.io/library/eclipse-temurin:17-jre}
+    environment:
+      <<: *java-common-env
+      SERVER_PORT: "18080"
+      REDIS_CONNECT_TIMEOUT: 1s
+      REDIS_TIMEOUT: 2s
+    ports:
+      - "18080:18080"
+    depends_on:
+      nacos:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  zpy-user-service:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        JAR_FILE: zpy-user-service/target/zpy-user-service-0.1.0-SNAPSHOT.jar
+        JRE_IMAGE: ${JRE_IMAGE:-docker.m.daocloud.io/library/eclipse-temurin:17-jre}
+    environment:
+      <<: *java-common-env
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-1025}
+      SMS_WEBHOOK_URL: ${SMS_WEBHOOK_URL:-}
+    depends_on: *java-common-deps
+    restart: unless-stopped
+
+  zpy-company-service:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        JAR_FILE: zpy-company-service/target/zpy-company-service-0.1.0-SNAPSHOT.jar
+        JRE_IMAGE: ${JRE_IMAGE:-docker.m.daocloud.io/library/eclipse-temurin:17-jre}
+    environment:
+      <<: *java-common-env
+    depends_on: *java-common-deps
+    restart: unless-stopped
+
+  zpy-job-service:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        JAR_FILE: zpy-job-service/target/zpy-job-service-0.1.0-SNAPSHOT.jar
+        JRE_IMAGE: ${JRE_IMAGE:-docker.m.daocloud.io/library/eclipse-temurin:17-jre}
+    environment:
+      <<: *java-common-env
+      CHANNEL_ALLOW_PRIVATE_HOSTS: ${CHANNEL_ALLOW_PRIVATE_HOSTS:-false}
+    depends_on: *java-common-deps
+    restart: unless-stopped
+
+  zpy-resume-service:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        JAR_FILE: zpy-resume-service/target/zpy-resume-service-0.1.0-SNAPSHOT.jar
+        JRE_IMAGE: ${JRE_IMAGE:-docker.m.daocloud.io/library/eclipse-temurin:17-jre}
+    environment:
+      <<: *java-common-env
+    depends_on: *java-common-deps
+    restart: unless-stopped
+
+  zpy-application-service:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        JAR_FILE: zpy-application-service/target/zpy-application-service-0.1.0-SNAPSHOT.jar
+        JRE_IMAGE: ${JRE_IMAGE:-docker.m.daocloud.io/library/eclipse-temurin:17-jre}
+    environment:
+      <<: *java-common-env
+    depends_on: *java-common-deps
+    restart: unless-stopped
+
+  zpy-fair-service:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        JAR_FILE: zpy-fair-service/target/zpy-fair-service-0.1.0-SNAPSHOT.jar
+        JRE_IMAGE: ${JRE_IMAGE:-docker.m.daocloud.io/library/eclipse-temurin:17-jre}
+    environment:
+      <<: *java-common-env
+    depends_on: *java-common-deps
+    restart: unless-stopped
+
+  zpy-notify-service:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        JAR_FILE: zpy-notify-service/target/zpy-notify-service-0.1.0-SNAPSHOT.jar
+        JRE_IMAGE: ${JRE_IMAGE:-docker.m.daocloud.io/library/eclipse-temurin:17-jre}
+    environment:
+      <<: *java-common-env
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-1025}
+      SMS_WEBHOOK_URL: ${SMS_WEBHOOK_URL:-}
+      NOTIFY_SMS_ENABLED: ${NOTIFY_SMS_ENABLED:-false}
+    depends_on: *java-common-deps
+    restart: unless-stopped
+
+  zpy-analytics-service:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        JAR_FILE: zpy-analytics-service/target/zpy-analytics-service-0.1.0-SNAPSHOT.jar
+        JRE_IMAGE: ${JRE_IMAGE:-docker.m.daocloud.io/library/eclipse-temurin:17-jre}
+    environment:
+      <<: *java-common-env
+    depends_on: *java-common-deps
+    restart: unless-stopped
+
+  zpy-hub-service:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        JAR_FILE: zpy-hub-service/target/zpy-hub-service-0.1.0-SNAPSHOT.jar
+        JRE_IMAGE: ${JRE_IMAGE:-docker.m.daocloud.io/library/eclipse-temurin:17-jre}
+    environment:
+      <<: *java-common-env
+    depends_on: *java-common-deps
+    restart: unless-stopped
+
+  zpy-talent-service:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        JAR_FILE: zpy-talent-service/target/zpy-talent-service-0.1.0-SNAPSHOT.jar
+        JRE_IMAGE: ${JRE_IMAGE:-docker.m.daocloud.io/library/eclipse-temurin:17-jre}
+    environment:
+      <<: *java-common-env
+      TALENT_OFFLINE_RULE_MODE: ${TALENT_OFFLINE_RULE_MODE:-false}
+      TALENT_SEED_ENABLED: "true"
+      JAVA_TOOL_OPTIONS: -Xms128m -Xmx384m -XX:MaxMetaspaceSize=128m
+    depends_on: *java-common-deps
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+      args:
+        NGINX_IMAGE: ${NGINX_IMAGE:-docker.m.daocloud.io/library/nginx:alpine}
+    ports:
+      - "5173:5173"
+      - "5174:5174"
+      - "5175:5175"
+    depends_on:
+      zpy-gateway:
+        condition: service_started
+    restart: unless-stopped

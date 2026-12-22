@@ -1,0 +1,11 @@
+.git
+.qoder
+**/.venv
+**/node_modules
+**/target
+**/__pycache__
+**/.pytest_cache
+.env
+**/.env
+private-samples
+guojin-demo-dist
