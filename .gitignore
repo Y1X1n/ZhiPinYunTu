@@ -23,4 +23,9 @@ logs/
 .vscode/
 *.iml
 .DS_Store
+
+# competition private materials and local packaging (never commit confidential inputs)
+private-samples/
+guojin-demo-dist/
+.pytest_cache/
 Thumbs.db

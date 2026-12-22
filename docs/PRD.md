@@ -2,8 +2,8 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v1.8 |
-| 更新日期 | 2026-12-21 |
+| 文档版本 | v2.0 |
+| 更新日期 | 2026-12-22 |
 | 文档状态 | 待评审 |
 | 产品名称 | 智聘云图 · AI 驱动的智能招聘平台 |
 | 依据材料 | 《智聘云图 · 系统架构图》《智聘云图 · 应用流程图》 |
@@ -30,6 +30,7 @@
 | v1.5 | 2026-12-21 | M6 实现完成并验收（E2E 18/18、UI 2 项）；M0–M6 全部里程碑完成；验收证据见 docs/ACCEPTANCE_M1-M3.md §3.1–§3.3 |
 | v1.6 | 2026-12-21 | 语音端点修正（D21，修正 D20）：DeepSeek 工具 API 实际提供 `/v1/tools/asr` 与 `/v1/tools/tts`，AI-VOC-01/02 真实调用落地；H5 面试录音转 16kHz 16-bit PCM WAV 上传，新增开关式语音播报（默认关），见验收报告 §3.5 |
 | v1.7 | 2026-12-21 | 管理端「用户与系统」补全（M7）：RBAC 权限点（10 项）与内置角色（超级管理员/审核员/运营）、管理员账号管理（ADM-USR-02/03）、数据字典 / 公告 / 敏感词库与风控规则配置（ADM-SYS-01/02/04）、职位提交本地敏感词检测联动；新增 docs/M7_CONTRACTS.md；新错误码 21002–21007、40015 |
+| v2.0 | 2026-12-22 | 国金证券人才管理命题改造立项：确认 D23–D34，新增「识人对练（AI 模拟候选人训练面试官）、人才盘点、员工发展」三大环节与统一知识/规则底座，独立 `zpy-talent-service`（8110 / talent_svc）承载；专项 PRD 见 docs/PRD_GUOJIN_ADAPTATION.md，接口契约见 docs/TALENT_CONTRACTS.md |
 | v1.8 | 2026-12-21 | 全量补齐（M8）：HR 企业主页管理（HR-ENT-04）、个人中心与账号注销（ACC-04/05）、验证码找回密码与邮件/短信可配置通道（ACC-02/06、NTF-03/04/05）、通知偏好（NTF-06）、警告与操作日志补齐（ADM-CRC-02、ADM-SYS-03）、网关限流与熔断（NFR-04）、中枢并发限流与优先级（HUB-06）、求职助手流式输出（JS-QA-01）、面试录音回放（HR-INT-03）、AI 预测分析（HR-ANA-03 / AI-ANL-02）、报表导出（ADM-ANA-03）、渠道分发/回传/分享（CHN-01/02/03）、本地 ONNX Embedding + Milvus 向量召回（AI-MTC-01/03，D19 更新）；新增 docs/M8_CONTRACTS.md；新错误码 20008–20010、21008–21011、40016、40051；PRD 7.5 全部能力已落地 |
 
 **阅读约定**
@@ -1016,6 +1017,19 @@ stateDiagram-v2
 | D20 | 语音 ASR/TTS 端点实测 | DeepSeek 官方 API（api.deepseek.com）实测无 /audio/transcriptions、/audio/speech（均 404）；ASR 适配层按可配置预留（DEEPSEEK_ASR_BASE_URL + DEEPSEEK_ASR_MODEL），未配置或调用失败返回 50002 并提示改用文字作答（NFR-09）；M2 面试以文本作答为主链路，语音为可选增强，TTS 延后（P1） | 2026-12-20（**已由 D21 修正**） |
 | D21 | 语音工具 API 对齐官方端点（修正 D20） | DeepSeek 官方文档已提供 Tools API：`POST /v1/tools/asr`（multipart `file`：16-bit PCM WAV 或 Ogg Opus，≤8MiB、≤120 秒，语言自动检测，返回 `{request_id,text,duration_ms}`）与 `POST /v1/tools/tts`（JSON `text/voice_id=stella|tide/format=wav|pcm/filter_markdown`，响应流式音频，≤10000 计费字符、≤64KiB 请求体）。D20「无音频端点」系按 OpenAI 风格路径 `/audio/*` 探测导致的误判，予以修正。AI-VOC-01/02 复用 `DEEPSEEK_API_KEY` 与 `DEEPSEEK_BASE_URL` 真实调用；H5 面试录音在浏览器端转 16kHz 16-bit PCM WAV（≤120 秒自动停止）后上传；TTS 为开关式播报（默认关、偏好本地持久化，自动播放被拦截可点击播放，失败静默降级不影响作答） | 2026-12-21 |
 | D22 | M8 全量补齐的技术选型 | ① 向量召回：不新增付费供应商，采用**本地 ONNX 模型 `bge-small-zh-v1.5`**（512 维，CLS+L2，`ai-service/models/` gitignored，脚本从 hf-mirror 下载）+ Milvus 2.4.15（`pymilvus 2.5.18`）；② 邮件/短信：可配置 SMTP 与通用 Webhook 适配层（缺省未配置明确报错，本地以模拟接收端验收；D6 的真实供应商账号仍由部署方提供）；③ 第三方渠道：以带 HMAC-SHA256 签名的可配置 Webhook 渠道实现分发（PUBLISH/OFFLINE）与回传（VIEW/APPLICATION/CLICK），分享链接+海报为 CHN-03；④ 网关限流（Redis 固定窗口，登录类 30 次/分、默认 3000 次/分）+ Resilience4j 熔断降级（503/60003）；⑤ 中枢 AI 并发闸门（总并发默认 3、批量匹配默认 1，面试类优先）；⑥ 预测分析/流式问答调用 DeepSeek 真实完成 | 2026-12-21 |
+
+| D23 | 国金改造新业务归属模块 | 新建独立 `zpy-talent-service`（端口 8110、PG schema `talent_svc`、API 前缀 `/api/talent/**`），不改招聘投递/Offer 表结构；`analytics_svc` 保持只读 | 2026-12-22 |
+| D24 | 国金内部用户顶层角色与业务子角色 | 顶层角色仍为 `HR` 登录 `hr-web`；业务角色 `HR_MANAGER/BIZ_MANAGER/INTERVIEWER/REVIEWER` 与部门数据范围存 `talent_member_roles`，由 `TalentAccessGuard` 每次查库校验（禁用 HR Token 下 `AuthUser.hasPermission`） | 2026-12-22 |
+| D25 | AI 候选人防剧透机制 | 物理信息隔离：Java 用触发词正则确定性解锁 `unlockedFactKeys`，只把已解锁层 `layerText` 传给 LLM；输出再经 `usedFactKeys` 与数字指标守卫 | 2026-12-22 |
+| D26 | 对练反馈算分方式 | LLM 判锚点等级(1–5)与逐字证据，Python/Java 按锚点映射分与权重确定性加权算总分；规则扣分透明单列，人工复核只追加不覆盖 AI 原稿 | 2026-12-22 |
+| D27 | 对练报告受众与 D8 边界 | 对练学员（面试官本人）可见自己的训练反馈与回放；复核意见只追加留痕；原 D8「候选人不可见评分报告」仅约束原招聘求职者 | 2026-12-22 |
+| D28 | 语音/情绪/非语言表达边界 | ASR 转写先经面试官确认/编辑再发送；TTS 为合成朗读并明确标识；不采视频、不做情绪/微表情/声纹/语调打分；界面与报告/导出固定声明边界 | 2026-12-22 |
+| D29 | 盘点数据归集与存储 | XLSX 多 Sheet / CSV（Apache POI + Commons CSV）导入，staging 只插不改保留原始行与行号，重传递增 `revision`；身份证手机号等敏感列自动忽略不入库 | 2026-12-22 |
+| D30 | 人数不一致与统计口径 | 默认按原始行口径展示，人数对账同时展示底表行数/去重数/上报数/编制数，比例强制带分子分母；人数不一致报 `BLOCKER`，不自动改数 | 2026-12-22 |
+| D31 | 盘点审批模式 | P0 单级审批（提交人 → 审批人）+ 禁自审（职责分离）+ 撤回/驳回重提 + 快照 hash 锁定；正式评价快照只插不改并加数据库防改触发器 | 2026-12-22 |
+| D32 | 员工本人发展意愿入口 | 在 `hr-web` 提供 `/talent/my-development` 本人门户（按 `talent_employees.bound_user_id` 强制校验本人身份），不改 `h5-web` | 2026-12-22 |
+| D33 | 发展证据门禁 | 只读取已审批 `talent_official_evaluations` 作为历史评价来源；缺正式评价或有效本人意愿进入 `NEED_MORE_EVIDENCE` 只给补充清单与访谈提纲；反标签固化三重守卫 | 2026-12-22 |
+| D34 | 离线/断网演示策略 | 默认真实 DeepSeek 在线模式；另设显式开启的 `TALENT_OFFLINE_RULE_MODE=true` 本地规则模板演练模式（全局横幅与逐条来源标签明示），绝不静默用预置文本冒充 AI | 2026-12-22 |
 
 > 原 Q1–Q14 已全部关闭；后续如出现新问题，在此表追加新决策编号。
 

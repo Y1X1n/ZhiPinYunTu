@@ -36,9 +36,22 @@ from app.core.errors import (
     validation_error_handler,
 )
 from app.core.logging import setup_logging
-from app.routers import analysis, compliance, interview, job, kg, matching, qa, resume, voice
+from app.routers import (
+    analysis,
+    coach,
+    compliance,
+    interview,
+    job,
+    kg,
+    matching,
+    qa,
+    resume,
+    talent_insight,
+    talent_kb,
+    voice,
+)
 
-API_VERSION = "0.7.0"
+API_VERSION = "0.8.0"
 
 # 本地前端 dev 端口（DEV_STANDARDS §2.1）：hr-web 5173 / h5-web 5174 / admin-web 5175
 DEV_CORS_ORIGINS = [
@@ -51,7 +64,7 @@ DEV_CORS_ORIGINS = [
 ]
 
 # 按 PRD 7.5 能力域顺序注册全部路由模块（job 为 M1 新增的职位描述与画像生成）
-ROUTER_MODULES = (resume, job, matching, kg, interview, voice, qa, analysis, compliance)
+ROUTER_MODULES = (resume, job, matching, kg, interview, voice, qa, analysis, compliance, coach, talent_kb, talent_insight)
 
 
 def create_app() -> FastAPI:

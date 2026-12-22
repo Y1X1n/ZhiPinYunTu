@@ -84,6 +84,43 @@
 | 60003 | SERVICE_UNAVAILABLE | 服务暂不可用 | 熔断/降级 | 启用 |
 | 60999 | INTERNAL_ERROR | 系统繁忙，请稍后再试 | 未知异常兜底 | 启用 |
 
+| 43001 | TALENT_TENANT_REQUIRED | 未关联企业组织，请先加入企业后再使用人才管理功能 | talent-service | 启用（GJ） |
+| 43010 | TALENT_KB_STATE_INVALID | 当前知识包/规则版本状态不允许该操作（仅草稿可编辑） | talent-service 知识与规则 | 启用（GJ） |
+| 43011 | TALENT_KB_PUBLISH_INVALID | 知识包发布校验未通过，请检查必填知识项、锚点等级与权重配置 | talent-service 知识发布 | 启用（GJ） |
+| 43012 | TALENT_RULE_CONFIG_MISSING | 缺少已发布生效的规则配置，请先在规则配置页发布版本 | talent-service 规则 | 启用（GJ） |
+| 43101 | TALENT_ITEM_CODE_DUPLICATE | 知识条目编码在该版本内重复 | talent-service 知识条目 | 启用（GJ） |
+| 43102 | TALENT_KB_STRUCTURE_INVALID | 知识条目结构化字段不符合类型要求 | talent-service 知识条目 | 启用（GJ） |
+| 43103 | TALENT_ROLE_SCOPE_INVALID | 业务角色与数据范围不匹配（如业务管理者必须指定管辖部门） | talent-service 成员权限 | 启用（GJ） |
+| 43104 | TALENT_EMPLOYEE_BINDING_CONFLICT | 该员工档案已绑定其他登录账号 | talent-service 成员权限 | 启用（GJ） |
+| 43105 | TALENT_LAST_ADMIN_PROTECTED | 不能停用或移除最后一位企业所有者的人力资源管理角色 | talent-service 成员权限 | 启用（GJ） |
+| 44001 | COACH_SCENARIO_DISABLED | 对练情境或候选人模板不存在或已停用 | talent-service 识人对练 | 启用（GJ） |
+| 44002 | COACH_SESSION_NOT_FOUND | 对练会话不存在 | talent-service 识人对练 | 启用（GJ） |
+| 44003 | COACH_SESSION_STATE_INVALID | 当前对练状态不允许该操作 | talent-service 识人对练 | 启用（GJ） |
+| 44004 | COACH_TURN_CONFLICT | 本轮对练已被并发更新，请刷新后重试 | talent-service 识人对练 | 启用（GJ） |
+| 44005 | COACH_CANDIDATE_REPLY_FAILED | AI 候选人本轮应答未通过校验或服务暂不可用，请重试发送本轮 | talent-service 识人对练 | 启用（GJ） |
+| 44006 | COACH_TURNS_INSUFFICIENT | 至少需要完成 2 轮有效问答后才能生成训练反馈报告 | talent-service 识人对练 | 启用（GJ） |
+| 44007 | COACH_AUDIO_INVALID | 对练录音标识不合法或不属于本场会话 | talent-service 录音回放 | 启用（GJ） |
+| 44008 | COACH_REPORT_NOT_READY | 对练反馈报告尚未生成完成 | talent-service 对练报告 | 启用（GJ） |
+| 45001 | INV_BATCH_NOT_FOUND | 盘点批次不存在 | talent-service 人才盘点 | 启用（GJ） |
+| 45002 | INV_SAMPLE_PACKAGE_UNKNOWN | 指定的受控测试包编码不存在或不在白名单内 | talent-service 盘点导入 | 启用（GJ） |
+| 45005 | INV_IMPORT_EMPTY_OR_UNPARSEABLE | 导入文件未解析到有效数据行，请核对模板与表头 | talent-service 盘点导入 | 启用（GJ） |
+| 45006 | INV_IMPORT_ROW_LIMIT_EXCEEDED | 单表数据行数超过上限（20000 行），请拆分后再导入 | talent-service 盘点导入 | 启用（GJ） |
+| 45010 | INV_BATCH_LOCKED | 当前盘点批次处于待审批、已审批或已归档锁定状态，不能修改数据 | talent-service 盘点状态机 | 启用（GJ） |
+| 45011 | INV_FILE_PARSE_FAILED | 盘点文件解析失败，请检查文件是否损坏或为支持的模板格式 | talent-service 盘点导入 | 启用（GJ） |
+| 45012 | INV_SCOPE_ROW_FORBIDDEN | 文件中包含超出您管辖部门范围的数据行，已整批拒绝导入 | talent-service 盘点权限 | 启用（GJ） |
+| 45020 | INV_SUBMIT_PRECONDITION_FAILED | 存在未处理的阻断问题或未说明的异常提示，暂不能提交审批 | talent-service 盘点提交 | 启用（GJ） |
+| 45021 | INV_CALIBRATION_REASON_REQUIRED | 调整评价或保存校准项须填写校准分类、理由与依据说明（或当前未产生调整） | talent-service 盘点校准 | 启用（GJ） |
+| 45022 | INV_SELF_APPROVAL_FORBIDDEN | 职责分离要求：不能审批或驳回本人提交的盘点批次 | talent-service 盘点审批 | 启用（GJ） |
+| 45023 | INV_BLOCKER_ACK_FORBIDDEN | 阻断级问题不能通过填写说明跳过，请修正源数据后重新导入 | talent-service 盘点异常 | 启用（GJ） |
+| 45024 | INV_REJECT_REASON_REQUIRED | 驳回盘点批次必须填写驳回原因（至少 5 个字） | talent-service 盘点审批 | 启用（GJ） |
+| 45025 | INV_APPROVAL_SNAPSHOT_MISMATCH | 批次内容或版本在提交后发生变化，请刷新核对后再审批 | talent-service 盘点审批 | 启用（GJ） |
+| 46001 | DEV_PLAN_NOT_FOUND | 发展建议记录不存在 | talent-service 员工发展 | 启用（GJ） |
+| 46002 | DEV_WISH_INVALID | 发展意愿内容不完整或有效期不合法 | talent-service 发展意愿 | 启用（GJ） |
+| 46003 | DEV_WISH_FORBIDDEN | 只能操作本人的发展意愿 | talent-service 发展意愿 | 启用（GJ） |
+| 46004 | DEV_PLAN_STATE_INVALID | 当前发展建议状态不允许编辑或确认 | talent-service 发展计划状态机 | 启用（GJ） |
+| 46005 | DEV_PLAN_NOT_SHARED | 该发展建议尚未由管理者确认共享，暂不可查看或反馈 | talent-service 发展计划权限 | 启用（GJ） |
+| 46006 | DEV_PLAN_DRAFT_EMPTY | 发展建议为空时不能确认定稿，请至少保留一条建议或填写讨论纪要 | talent-service 发展计划确认 | 启用（GJ） |
+
 **AI 服务错误 code 与 50xxx 映射**
 
 | AI 服务 code | 对应整型码 | 说明 |
@@ -95,5 +132,6 @@
 | `TTS_TEXT_REJECTED` | 50005 | 文本不可读或未通过内容审核（HTTP 422） |
 | `EMBEDDING_NOT_CONFIGURED` | —（HTTP 503，部署配置问题） | 本地向量模型未安装（AI-MTC-01/03，M8） |
 | `MILVUS_UNAVAILABLE` | —（HTTP 503，下游不可用） | 向量检索服务暂不可用（Milvus 连接 / 查询失败，AI-MTC-01/03，M8） |
-| `FORBIDDEN` | —（HTTP 403） | 向量写/召回内部接口缺少有效 `X-Internal-Token`（AI-MTC-01/03，M8 审查修复） |
+| `FORBIDDEN` | —（HTTP 403） | 向量写/召回及人才域内部 AI 接口缺少有效 `X-Internal-Token`（AI-MTC-01/03、AI-CCH/AI-KNB/AI-INV/AI-DVP） |
+| `AI_CANDIDATE_GUARD_REJECTED` | 44005（Java 映射） | AI 候选人应答未通过事实边界或数字白名单守卫（HTTP 422） |
 | `NOT_IMPLEMENTED` | 50099 | 骨架占位（仅开发期返回 HTTP 501；M8 后 AI 服务已无 501 占位） |

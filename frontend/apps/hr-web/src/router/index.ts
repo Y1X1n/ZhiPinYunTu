@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router';
 import type { RouteRecordRaw } from 'vue-router';
 import { clearAuth, getToken, getUser } from '@zpy/shared';
 import type { UserRole } from '@zpy/shared';
+import { canShowTalentMenuItem, TALENT_MENU_ITEMS, useTalentStore } from '../stores/talent';
 import MainLayout from '../layouts/MainLayout.vue';
 import LoginView from '../views/LoginView.vue';
 import OnboardingView from '../views/OnboardingView.vue';
@@ -151,6 +152,20 @@ const routes: RouteRecordRaw[] = [
         component: SettingsView,
         meta: { title: '账号设置' },
       },
+      { path: 'talent/dashboard', name: 'talent-dashboard', component: () => import('../views/talent/TalentDashboardView.vue'), meta: { title: '人才管理工作台', talentPerm: 'coach:dashboard' } },
+      { path: 'talent/coach', name: 'talent-coach', component: () => import('../views/talent/CoachHallView.vue'), meta: { title: '识人对练大厅', talentPerm: 'coach:practice' } },
+      { path: 'talent/coach/:id/session', name: 'talent-coach-session', component: () => import('../views/talent/CoachSessionView.vue'), meta: { title: '模拟面试对练室', talentPerm: 'coach:practice' } },
+      { path: 'talent/coach/:id/report', name: 'talent-coach-report', component: () => import('../views/talent/CoachReportView.vue'), meta: { title: '对练反馈与回放', talentPerm: 'coach:view_self' } },
+      { path: 'talent/inventory', name: 'talent-inventory', component: () => import('../views/talent/InventoryListView.vue'), meta: { title: '人才盘点批次', talentPerm: 'inv:view' } },
+      { path: 'talent/inventory/:id/import', name: 'talent-inventory-import', component: () => import('../views/talent/InventoryImportView.vue'), meta: { title: '材料归集与规则检查', talentPerm: 'inv:view' } },
+      { path: 'talent/inventory/:id/analysis', name: 'talent-inventory-analysis', component: () => import('../views/talent/InventoryAnalysisView.vue'), meta: { title: '人才分布与梯队分析', talentPerm: 'inv:view' } },
+      { path: 'talent/inventory/:id/calibration', name: 'talent-inventory-calibration', component: () => import('../views/talent/InventoryCalibrationView.vue'), meta: { title: '人才盘点校准与审批', talentPerm: 'inv:view' } },
+      { path: 'talent/development', name: 'talent-development', component: () => import('../views/talent/DevelopmentListView.vue'), meta: { title: '员工发展总览', talentPerm: 'dev:view' } },
+      { path: 'talent/development/:employeeId', name: 'talent-development-detail', component: () => import('../views/talent/DevelopmentDetailView.vue'), meta: { title: '员工发展建议详情', talentPerm: 'dev:view' } },
+      { path: 'talent/my-development', name: 'talent-my-development', component: () => import('../views/talent/MyDevelopmentView.vue'), meta: { title: '我的发展意愿与沟通', talentPerm: 'dev:wish_self' } },
+      { path: 'talent/knowledge', name: 'talent-knowledge', component: () => import('../views/talent/KnowledgeBaseView.vue'), meta: { title: '知识与胜任锚点库', talentPerm: 'kb:view' } },
+      { path: 'talent/rules', name: 'talent-rules', component: () => import('../views/talent/RulesConfigView.vue'), meta: { title: '规则参数配置', talentPerm: 'kb:view' } },
+      { path: 'talent/access', name: 'talent-access', component: () => import('../views/talent/TalentAccessView.vue'), meta: { title: '业务角色与数据权限', talentPerm: 'talent:member_manage' } },
     ],
   },
   {
@@ -172,7 +187,7 @@ const router = createRouter({
  * - 本地角色与本端不匹配 → 清除登录态并回登录页；
  * - 仅读本地存储、不发起网络请求；401 / 20001 由 request 层清除登录态，由随后的导航或刷新触发本守卫。
  */
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
   const token = getToken();
   const user = getUser();
   const authenticated = Boolean(token && user && user.role === EXPECTED_ROLE);
@@ -198,6 +213,21 @@ router.beforeEach((to) => {
   if (user.role !== EXPECTED_ROLE) {
     clearAuth();
     return { path: LOGIN_PATH, query: { redirect: to.fullPath } };
+  }
+
+  if (to.path === '/talent' || to.path.startsWith('/talent/')) {
+    const store = useTalentStore();
+    const ctx = await store.load();
+    if (!ctx) {
+      return { path: '/dashboard', query: { talentUnavailable: '1' } };
+    }
+    const required = typeof to.meta.talentPerm === 'string' ? to.meta.talentPerm : '';
+    const allowed = !required
+      || (required === 'coach:view_self' ? ctx.permissions.includes('coach:view_self') : ctx.permissions.includes(required));
+    if (!allowed) {
+      const first = TALENT_MENU_ITEMS.find((item) => canShowTalentMenuItem(item, ctx));
+      return { path: first ? first.path : '/dashboard', replace: true };
+    }
   }
 
   return true;

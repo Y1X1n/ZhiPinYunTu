@@ -155,6 +155,13 @@ _PATH_REQUIREMENTS: dict[str, str] = {
     "/api/ai/analysis/forecast": "AI-ANL-02",
     "/api/ai/compliance/check": "AI-CRC-01",
     "/api/ai/job/generate": "AI-JOB-01",
+    "/api/ai/coach/turn": "AI-CCH-01",
+    "/api/ai/coach/evaluate": "AI-CCH-02",
+    "/api/ai/talent-kb/embed": "AI-KNB-01",
+    "/api/ai/talent-kb/remove": "AI-KNB-02",
+    "/api/ai/talent-kb/search": "AI-KNB-03",
+    "/api/ai/talent-insight/inventory": "AI-INV-01",
+    "/api/ai/talent-insight/development": "AI-DVP-01",
 }
 
 

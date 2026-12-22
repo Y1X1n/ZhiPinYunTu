@@ -82,6 +82,10 @@ spring:
               uri: lb://zpy-hub-service
               predicates:
                 - Path=/api/hub/**
+            - id: zpy-talent-service
+              uri: lb://zpy-talent-service
+              predicates:
+                - Path=/api/talent/**
             # AI 服务（Python/FastAPI，不注册 Nacos，使用固定地址；默认 http://127.0.0.1:8200，可用 AI_SERVICE_URL 覆盖）
             # 注意：JwtGatewayFilter 对 /api/ai/** 强制要求有效 JWT（AI 服务自身无鉴权，防匿名调用模型）
             - id: zpy-ai-service

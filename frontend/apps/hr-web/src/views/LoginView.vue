@@ -6,6 +6,7 @@ import type { FormInstance, FormRules } from 'element-plus';
 import { ApiError, clearAuth, login, register, setAuth } from '@zpy/shared';
 import type { UserRole } from '@zpy/shared';
 import ForgotPasswordDialog from '../components/ForgotPasswordDialog.vue';
+import { getTalentContext } from '../api/talentMember';
 
 /**
  * 登录 / 注册（PRD 8.1，ACC-01 / ACC-02）：
@@ -15,6 +16,21 @@ import ForgotPasswordDialog from '../components/ForgotPasswordDialog.vue';
  * - 忘记密码入口（ACC-06 / M8）：打开 ForgotPasswordDialog（验证码找回密码，成功后回填账号）。
  */
 const EXPECTED_ROLE: UserRole = 'HR';
+const showDemoFill = import.meta.env.VITE_DEMO_LOGIN_FILL === 'true';
+const demoAccounts = [
+  { label: '王人力 · HR管理', phone: '13988000001' },
+  { label: '李投行 · 业务主管', phone: '13988000002' },
+  { label: '张面试 · 面试官/员工', phone: '13988000003' },
+  { label: '赵复核 · 审批人', phone: '13988000004' },
+  { label: '陈研究 · 主管兼审批', phone: '13988000005' },
+];
+
+function fillDemoAccount(phone: string): void {
+  form.phone = phone;
+  form.password = 'Zpy@123456';
+  errorMessage.value = '';
+  formRef.value?.clearValidate();
+}
 const HOME_PATH = '/dashboard';
 const LOGIN_PATH = '/login';
 const PHONE_PATTERN = /^1[3-9]\d{9}$/;
@@ -181,6 +197,17 @@ async function onSubmit(): Promise<void> {
 
     setAuth(result.token, result.user);
     ElMessage.success(mode.value === 'login' ? '登录成功' : '注册成功');
+    if (!route.query.redirect && mode.value === 'login') {
+      try {
+        const ctx = await getTalentContext();
+        if (ctx && ctx.roles && ctx.roles.length > 0) {
+          await router.replace('/talent/dashboard');
+          return;
+        }
+      } catch {
+        // 未分配人才角色或人才服务不可用：回退原工作台
+      }
+    }
     await router.replace(resolveRedirect());
   } catch (err) {
     showError(err instanceof ApiError ? err.message : '操作失败，请检查网络后重试');
@@ -291,6 +318,12 @@ async function onSubmit(): Promise<void> {
             <el-button link type="primary" @click="switchMode">{{ switchText }}</el-button>
           </div>
         </el-form>
+        <div v-if="showDemoFill" style="margin-top: 14px; padding: 12px; border: 1px dashed var(--zpy-line, #d8d2c4); border-radius: 8px;">
+          <div style="font-size: 12px; color: var(--zpy-ink-3, #6b675f); margin-bottom: 8px;">演示账号一键填充（仅本地演示构建显示，仍走真实登录）</div>
+          <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+            <el-button v-for="item in demoAccounts" :key="item.phone" size="small" @click="fillDemoAccount(item.phone)">{{ item.label }}</el-button>
+          </div>
+        </div>
       </el-card>
     </main>
 

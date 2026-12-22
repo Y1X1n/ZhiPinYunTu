@@ -30,6 +30,7 @@
         <module>zpy-notify-service</module>
         <module>zpy-analytics-service</module>
         <module>zpy-hub-service</module>
+        <module>zpy-talent-service</module>
     </modules>
 
     <properties>
@@ -40,6 +41,8 @@
         <spring-cloud-alibaba.version>2025.0.0.0</spring-cloud-alibaba.version>
         <!-- JWT（jjwt 0.12.x：Apache-2.0，纯 Java 无 servlet 依赖，网关与业务服务共用） -->
         <jjwt.version>0.12.6</jjwt.version>
+        <poi.version>5.3.0</poi.version>
+        <commons-csv.version>1.12.0</commons-csv.version>
     </properties>
 
     <dependencyManagement>
@@ -81,6 +84,21 @@
                 <groupId>io.jsonwebtoken</groupId>
                 <artifactId>jjwt-jackson</artifactId>
                 <version>${jjwt.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.poi</groupId>
+                <artifactId>poi</artifactId>
+                <version>${poi.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.poi</groupId>
+                <artifactId>poi-ooxml</artifactId>
+                <version>${poi.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-csv</artifactId>
+                <version>${commons-csv.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

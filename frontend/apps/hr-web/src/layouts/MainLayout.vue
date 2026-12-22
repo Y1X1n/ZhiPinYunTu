@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { clearAuth, getUser } from '@zpy/shared';
+import { canShowTalentMenuItem, TALENT_MENU_ITEMS, useTalentStore } from '../stores/talent';
 
 interface MenuItem {
   path: string;
@@ -48,6 +49,28 @@ const menuGroups: MenuGroup[] = [
 /** 侧栏底部固定：账号设置 */
 const footMenu: MenuItem[] = [{ path: '/settings', title: '账号设置' }];
 
+const talentStore = useTalentStore();
+const talentMenuGroups = computed<MenuGroup[]>(() => {
+  const ctx = talentStore.context;
+  if (!ctx) return [];
+  const groups: MenuGroup[] = [];
+  for (const item of TALENT_MENU_ITEMS) {
+    if (!canShowTalentMenuItem(item, ctx)) continue;
+    let g = groups.find((entry) => entry.label === item.group);
+    if (!g) {
+      g = { label: item.group, items: [] };
+      groups.push(g);
+    }
+    g.items.push({ path: item.path, title: item.title });
+  }
+  return groups;
+});
+const allVisibleGroups = computed<MenuGroup[]>(() => [...talentMenuGroups.value, ...menuGroups]);
+const allVisibleMenuItems = computed<MenuItem[]>(() => [
+  ...talentMenuGroups.value.flatMap((g) => g.items),
+  ...menuItems,
+]);
+
 const menuItems: MenuItem[] = [...menuGroups.flatMap((group) => group.items), ...footMenu];
 
 const route = useRoute();
@@ -64,7 +87,11 @@ watch(
   () => route.fullPath,
   () => {
     syncCurrentUser();
+    if (route.path === '/talent' || route.path.startsWith('/talent/')) {
+      void talentStore.load();
+    }
   },
+  { immediate: true },
 );
 
 onMounted(() => {
@@ -103,6 +130,7 @@ const roleLabel = computed(() => {
 
 // 退出登录（ACC-02）：清除本地 token / 用户信息并回到登录页
 function onLogout(): void {
+  talentStore.clear();
   clearAuth();
   ElMessage.success('已退出登录');
   void router.replace('/login');
@@ -110,7 +138,7 @@ function onLogout(): void {
 
 // 详情页 / 子页高亮所属菜单（取最长前缀匹配）
 const activeMenu = computed(() => {
-  const matched = menuItems
+  const matched = allVisibleMenuItems.value
     .map((item) => item.path)
     .filter((path) => route.path === path || route.path.startsWith(`${path}/`))
     .sort((a, b) => b.length - a.length);
@@ -126,10 +154,10 @@ const pageTitle = computed(() => (typeof route.meta.title === 'string' ? route.m
       <div class="layout-brand">
         <span class="zpy-mark brand-mark" aria-hidden="true"></span>
         <span class="brand-name zpy-display">智聘云图</span>
-        <span class="brand-role">招聘端</span>
+        <span class="brand-role">{{ talentStore.context ? '人才工作台' : '招聘端' }}</span>
       </div>
       <nav class="layout-nav" aria-label="主导航">
-        <section v-for="group in menuGroups" :key="group.label" class="menu-group">
+        <section v-for="group in allVisibleGroups" :key="group.label" class="menu-group">
           <div class="menu-group-label zpy-eyebrow">{{ group.label }}</div>
           <el-menu :default-active="activeMenu" router class="layout-menu">
             <el-menu-item v-for="item in group.items" :key="item.path" :index="item.path">
