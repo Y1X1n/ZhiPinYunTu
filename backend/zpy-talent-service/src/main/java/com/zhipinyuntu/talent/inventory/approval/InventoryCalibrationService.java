@@ -134,7 +134,7 @@ public class InventoryCalibrationService {
                 toJson(objectMapper, attachmentKeys), ctx.userId());
 
         long batchVersion = batch.version();
-        if (batchVersionBeforeCalibrating(batch.status())) {
+        if (shouldMarkCalibrating(batch.status())) {
             int updated = repository.markBatchCalibrating(batchId);
             if (updated > 0) {
                 batchVersion = batch.version() + 1;
@@ -153,7 +153,7 @@ public class InventoryCalibrationService {
         return result;
     }
 
-    private boolean batchVersionBeforeCalibrating(String status) {
+    private boolean shouldMarkCalibrating(String status) {
         return "DRAFT_IMPORT".equals(status) || "DATA_CHECKED".equals(status) || "REJECTED".equals(status);
     }
 
