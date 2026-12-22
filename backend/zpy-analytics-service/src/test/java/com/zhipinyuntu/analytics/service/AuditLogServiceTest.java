@@ -25,6 +25,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -84,6 +85,12 @@ class AuditLogServiceTest {
                                           String detail, Instant at) {
         return new AuditLogRow(AnalyticsRepository.LOG_TYPE_ADMIN_OP, id, adminId, targetId,
                 action, detail, null, null, null, null, at);
+    }
+
+    private static AuditLogRow talentRow(long id, String action, String targetType, long targetId,
+                                         Long actorId, String summary, Instant at) {
+        return new AuditLogRow(AnalyticsRepository.LOG_TYPE_TALENT_AUDIT, id, actorId, targetId,
+                action, summary, null, null, null, null, at, targetType);
     }
 
     private static OffsetDateTime at(Instant instant) {
@@ -366,9 +373,176 @@ class AuditLogServiceTest {
     void normalizeType_acceptsNewTypesAndRejectsUnknown() {
         assertThat(AuditLogService.normalizeType("USER_WARN")).isEqualTo("USER_WARN");
         assertThat(AuditLogService.normalizeType(" ADMIN_OP ")).isEqualTo("ADMIN_OP");
+        assertThat(AuditLogService.normalizeType(" TALENT_AUDIT ")).isEqualTo("TALENT_AUDIT");
         assertThat(AuditLogService.normalizeType(null)).isNull();
+        assertThat(AnalyticsRepository.AUDIT_LOG_TYPES).hasSize(7).contains("TALENT_AUDIT");
         assertThatThrownBy(() -> AuditLogService.normalizeType("ADMIN_OPERATION"))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
+    }
+
+    @Test
+    void listAuditLogs_invalidTalentLikeType_throws10002WithHintContainingTalentAudit() {
+        assertThatThrownBy(() -> service.listAuditLogs("TALENT", 1, 10))
+                .isInstanceOfSatisfying(BizException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(10002);
+                    assertThat(ex.getMessage()).contains("TALENT_AUDIT");
+                });
+        assertThatThrownBy(() -> service.listAuditLogs("talent_audit", 1, 10))
+                .isInstanceOfSatisfying(BizException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(10002);
+                    assertThat(ex.getMessage()).contains("TALENT_AUDIT");
+                });
+        assertThatThrownBy(() -> service.listAuditLogsForExport("talent_audit", 100))
+                .isInstanceOfSatisfying(BizException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(10002);
+                    assertThat(ex.getMessage()).contains("TALENT_AUDIT");
+                });
+        verifyNoInteractions(repository);
+    }
+
+    @Test
+    void listAuditLogs_talentAuditType_mapsTargetTypeFromRowAndSummaryDetail() {
+        when(repository.auditLogCount("TALENT_AUDIT")).thenReturn(4L);
+        when(repository.auditLogPage("TALENT_AUDIT", 10, 0L)).thenReturn(List.of(
+                talentRow(11, "INV_APPROVED", "INVENTORY_BATCH", 42L, null,
+                        "批次 INV-1 状态 PENDING_APPROVAL → APPROVED", BASE),
+                talentRow(12, "KB_PUBLISHED", "KB_PACKAGE", 7L, 99L,
+                        "知识包 KB-7 发布 v3", BASE.minusSeconds(5)),
+                talentRow(13, "NEW_CUSTOM_ACTION", "CUSTOM_TALENT_TARGET", 0L, 5L,
+                        "自定义摘要", BASE.minusSeconds(10)),
+                talentRow(14, "  ", "KB_ITEM", 3L, 5L, "表内摘要文本", BASE.minusSeconds(15))));
+
+        PageResult<AuditLogItem> result = service.listAuditLogs("  TALENT_AUDIT  ", 1, 10);
+
+        assertThat(result.total()).isEqualTo(4L);
+        assertThat(result.items()).hasSize(4);
+
+        AuditLogItem first = result.items().get(0);
+        assertThat(first.id()).isEqualTo("TALENT_AUDIT-11");
+        assertThat(first.logType()).isEqualTo("TALENT_AUDIT");
+        assertThat(first.actorId()).isNull();
+        assertThat(first.targetType()).isEqualTo("INVENTORY_BATCH");
+        assertThat(first.targetId()).isEqualTo(42L);
+        assertThat(first.summary()).isEqualTo("人才盘点：审批通过");
+        assertThat(first.detail()).isEqualTo("批次 INV-1 状态 PENDING_APPROVAL → APPROVED");
+        assertThat(first.createdAt()).isEqualTo(at(BASE));
+
+        AuditLogItem second = result.items().get(1);
+        assertThat(second.actorId()).isEqualTo(99L);
+        assertThat(second.targetType()).isEqualTo("KB_PACKAGE");
+        assertThat(second.targetId()).isEqualTo(7L);
+        assertThat(second.summary()).isEqualTo("知识库：发布知识包");
+        assertThat(second.detail()).isEqualTo("知识包 KB-7 发布 v3");
+
+        AuditLogItem unknown = result.items().get(2);
+        assertThat(unknown.targetType()).isEqualTo("CUSTOM_TALENT_TARGET");
+        assertThat(unknown.summary()).isEqualTo("NEW_CUSTOM_ACTION");
+        assertThat(unknown.detail()).isEqualTo("自定义摘要");
+
+        AuditLogItem blankAction = result.items().get(3);
+        assertThat(blankAction.summary()).isEqualTo("表内摘要文本");
+        assertThat(blankAction.detail()).isEqualTo("表内摘要文本");
+
+        verify(repository).auditLogCount("TALENT_AUDIT");
+        verify(repository).auditLogPage("TALENT_AUDIT", 10, 0L);
+    }
+
+    @Test
+    void listAuditLogs_talentAuditActionMappings_allKnownActionsToChinese() {
+        String[][] mappings = {
+                {"ROLE_ASSIGNED", "成员角色：分配角色"},
+                {"KB_PUBLISHED", "知识库：发布知识包"},
+                {"RULE_PUBLISHED", "规则配置：发布规则"},
+                {"INV_IMPORTED", "人才盘点：导入数据"},
+                {"INV_RULE_RUN", "人才盘点：执行规则"},
+                {"INV_CALIBRATION_SAVED", "人才盘点：保存校准"},
+                {"INV_SUBMITTED", "人才盘点：提交审批"},
+                {"INV_APPROVED", "人才盘点：审批通过"},
+                {"INV_REJECTED", "人才盘点：审批驳回"},
+                {"OFFICIAL_EVAL_CREATED", "正式评价：生成评价"},
+                {"DEV_PLAN_GENERATED", "发展计划：生成计划"},
+                {"DEV_PLAN_EDITED", "发展计划：编辑草稿"},
+                {"DEV_PLAN_CONFIRMED", "发展计划：确认定稿"},
+                {"WISH_SUBMITTED", "发展意愿：提交意愿"},
+                {"COACH_REPORT_REVIEWED", "对练报告：人工复核"},
+        };
+        for (String[] pair : mappings) {
+            AuditLogItem item = AuditLogService.toItem(talentRow(1, pair[0], "INVENTORY_BATCH",
+                    10L, 2L, "脱敏摘要", BASE));
+            assertThat(item.summary()).as("action %s", pair[0]).isEqualTo(pair[1]);
+            assertThat(item.detail()).isEqualTo("脱敏摘要");
+            assertThat(item.targetType()).isEqualTo("INVENTORY_BATCH");
+        }
+    }
+
+    @Test
+    void listAuditLogs_blankTypeNormalAndFallbackPaths_includeTalentAuditSource() {
+        AuditLogRow talent = talentRow(50, "INV_SUBMITTED", "INVENTORY_BATCH", 8L, 3L,
+                "批次已提交", BASE.plusSeconds(5));
+        when(repository.auditLogCount(null)).thenReturn(1L);
+        when(repository.auditLogPage(null, 10, 0L)).thenReturn(List.of(talent));
+
+        PageResult<AuditLogItem> normal = service.listAuditLogs(null, 1, 10);
+        assertThat(normal.items()).extracting(AuditLogItem::id).containsExactly("TALENT_AUDIT-50");
+
+        org.mockito.Mockito.reset(repository);
+        when(repository.auditLogCount(null)).thenThrow(new DataAccessResourceFailureException("union failed"));
+        when(repository.auditLogRowsBySource(any())).thenReturn(List.of());
+        when(repository.auditLogRowsBySource("TALENT_AUDIT")).thenReturn(List.of(talent));
+        when(repository.auditLogRowsBySource("ADMIN_OP")).thenReturn(List.of(
+                adminOpRow(5, "ROLE_CREATED", 1L, 3L, "新建角色", BASE)));
+
+        PageResult<AuditLogItem> fallback = service.listAuditLogs("   ", 1, 10);
+
+        assertThat(fallback.total()).isEqualTo(2L);
+        assertThat(fallback.items()).extracting(AuditLogItem::id)
+                .containsExactly("TALENT_AUDIT-50", "ADMIN_OP-5");
+        assertThat(fallback.items().get(0).summary()).isEqualTo("人才盘点：提交审批");
+        assertThat(fallback.items().get(0).targetType()).isEqualTo("INVENTORY_BATCH");
+        for (String source : AnalyticsRepository.AUDIT_LOG_TYPES) {
+            verify(repository).auditLogRowsBySource(source);
+        }
+    }
+
+    @Test
+    void listAuditLogs_talentAuditFallback_queriesOnlyTalentSource() {
+        when(repository.auditLogCount("TALENT_AUDIT"))
+                .thenThrow(new DataAccessResourceFailureException("union failed"));
+        when(repository.auditLogRowsBySource("TALENT_AUDIT")).thenReturn(List.of(
+                talentRow(8, "COACH_REPORT_REVIEWED", "COACH_SESSION", 15L, 3L, "报告复核完成", BASE)));
+
+        PageResult<AuditLogItem> result = service.listAuditLogs("TALENT_AUDIT", 1, 10);
+
+        assertThat(result.total()).isEqualTo(1L);
+        assertThat(result.items()).hasSize(1);
+        assertThat(result.items().get(0).id()).isEqualTo("TALENT_AUDIT-8");
+        assertThat(result.items().get(0).summary()).isEqualTo("对练报告：人工复核");
+        assertThat(result.items().get(0).detail()).isEqualTo("报告复核完成");
+        assertThat(result.items().get(0).targetType()).isEqualTo("COACH_SESSION");
+        verify(repository, never()).auditLogPage(any(), anyInt(), anyLong());
+        verify(repository, times(1)).auditLogRowsBySource(any());
+        verify(repository).auditLogRowsBySource("TALENT_AUDIT");
+    }
+
+    @Test
+    void listAuditLogsForExport_talentAuditTypeAndFallback_supported() {
+        when(repository.auditLogPage("TALENT_AUDIT", 5000, 0L)).thenReturn(List.of(
+                talentRow(21, "WISH_SUBMITTED", "DEV_WISH", 6L, 4L, "意愿已提交", BASE)));
+        List<AuditLogItem> filtered = service.listAuditLogsForExport("TALENT_AUDIT", 5000);
+        assertThat(filtered).hasSize(1);
+        assertThat(filtered.get(0).logType()).isEqualTo("TALENT_AUDIT");
+        assertThat(filtered.get(0).summary()).isEqualTo("发展意愿：提交意愿");
+        assertThat(filtered.get(0).targetType()).isEqualTo("DEV_WISH");
+        assertThat(filtered.get(0).detail()).isEqualTo("意愿已提交");
+
+        when(repository.auditLogPage(null, 100, 0L))
+                .thenThrow(new DataAccessResourceFailureException("union failed"));
+        when(repository.auditLogRowsBySource("TALENT_AUDIT")).thenReturn(List.of(
+                talentRow(22, "RULE_PUBLISHED", "RULE_CONFIG", 2L, 1L, "规则已发布", BASE)));
+        List<AuditLogItem> merged = service.listAuditLogsForExport(null, 100);
+        assertThat(merged).extracting(AuditLogItem::id).containsExactly("TALENT_AUDIT-22");
+        assertThat(merged.get(0).summary()).isEqualTo("规则配置：发布规则");
+        verify(repository).auditLogRowsBySource("TALENT_AUDIT");
     }
 
     @Test

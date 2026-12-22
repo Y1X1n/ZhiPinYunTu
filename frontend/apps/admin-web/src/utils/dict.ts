@@ -232,9 +232,10 @@ function hasOwnKey(map: Record<string, unknown>, key: string): boolean {
 }
 
 /**
- * 操作日志来源类型（§3.2 type；M8_CONTRACTS §4.1 追加 USER_WARN / ADMIN_OP，顺序与后端聚合类型顺序一致）：
+ * 操作日志来源类型（§3.2 type；M8_CONTRACTS §4.1 追加 USER_WARN / ADMIN_OP，GJ-SEC 追加 TALENT_AUDIT，
+ * 顺序与后端聚合类型顺序一致）：
  * COMPANY_AUDIT 企业审核 / JOB_REVIEW 职位审核 / REPORT_HANDLE 举报处置 / USER_STATUS 用户管理 /
- * USER_WARN 用户警告 / ADMIN_OP 管理操作
+ * USER_WARN 用户警告 / ADMIN_OP 管理操作 / TALENT_AUDIT 人才管理操作
  */
 export const LOG_TYPE: Record<string, TagMeta> = {
   COMPANY_AUDIT: { label: '企业审核', type: 'primary' },
@@ -243,15 +244,29 @@ export const LOG_TYPE: Record<string, TagMeta> = {
   USER_STATUS: { label: '用户管理', type: 'info' },
   USER_WARN: { label: '用户警告', type: 'warning' },
   ADMIN_OP: { label: '管理操作', type: 'primary' },
+  TALENT_AUDIT: { label: '人才管理操作', type: 'success' },
 };
 
-/** 操作日志对象类型（§3.2 targetType；M8_CONTRACTS §4.1 追加 SYSTEM 系统配置） */
+/** 操作日志对象类型（§3.2 targetType；M8_CONTRACTS §4.1 追加 SYSTEM；GJ-SEC 追加人才域对象类型，未列出的原样回退） */
 export const TARGET_TYPE: Record<string, string> = {
   COMPANY: '企业',
   JOB: '职位',
   REPORT: '举报',
   USER: '用户',
   SYSTEM: '系统配置',
+  INVENTORY_BATCH: '盘点批次',
+  INVENTORY_CALIBRATION: '盘点校准',
+  INVENTORY_ISSUE: '盘点异常',
+  COACH_SESSION: '对练会话',
+  COACH_REPORT: '对练报告',
+  KB_PACKAGE: '知识包',
+  KB_ITEM: '知识条目',
+  RULE_CONFIG: '规则配置',
+  DEV_PLAN: '发展计划',
+  DEV_WISH: '发展意愿',
+  EMPLOYEE: '员工',
+  MEMBER_ROLE: '成员角色',
+  OFFICIAL_EVALUATION: '正式评价',
 };
 
 /** 中枢任务类型（§3.3 taskType）：MATCH_EVALUATE 匹配评估 / INTERVIEW_QUESTIONS 面试出题 / INTERVIEW_EVALUATE 面试评估 */
@@ -277,7 +292,7 @@ export function logTypeMeta(logType: string | null | undefined): TagMeta {
   return { label: logType ? logType : '未知', type: 'info' };
 }
 
-/** 操作日志对象类型 → 中文标签（企业 / 职位 / 举报 / 用户）；未知值原样展示 */
+/** 操作日志对象类型 → 中文标签（企业 / 职位 / 举报 / 用户 / 系统配置 / 人才域对象类型）；未知值原样展示 */
 export function targetTypeLabel(targetType: string | null | undefined): string {
   if (targetType && hasOwnKey(TARGET_TYPE, targetType)) {
     return TARGET_TYPE[targetType];

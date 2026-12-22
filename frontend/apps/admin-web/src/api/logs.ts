@@ -8,16 +8,17 @@ import type { PageResult } from '@zpy/shared';
  * 请求统一经 `@zpy/shared` 的 request 封装（baseURL `/api`、自动带 token、失败抛 ApiError）。
  */
 
-/** 操作日志来源类型（§3.2 type；M8_CONTRACTS §4.1 追加 USER_WARN / ADMIN_OP） */
+/** 操作日志来源类型（§3.2 type；M8_CONTRACTS §4.1 追加 USER_WARN / ADMIN_OP；GJ-SEC 追加 TALENT_AUDIT） */
 export type AuditLogType =
   | 'COMPANY_AUDIT'
   | 'JOB_REVIEW'
   | 'REPORT_HANDLE'
   | 'USER_STATUS'
   | 'USER_WARN'
-  | 'ADMIN_OP';
+  | 'ADMIN_OP'
+  | 'TALENT_AUDIT';
 
-/** 操作日志对象类型（§3.2 targetType；M8_CONTRACTS §4.1 追加 SYSTEM） */
+/** 操作日志对象类型（§3.2 targetType；M8_CONTRACTS §4.1 追加 SYSTEM；TALENT_AUDIT 为业务 target_type 字符串） */
 export type AuditTargetType = 'COMPANY' | 'JOB' | 'REPORT' | 'USER' | 'SYSTEM';
 
 /** GET /api/analytics/admin/audit-logs 列表项（§3.2；id 为跨源唯一字符串，如 "COMPANY_AUDIT-12"） */
