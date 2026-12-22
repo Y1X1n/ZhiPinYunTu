@@ -121,7 +121,7 @@ public class AnalyticsController {
 
     /**
      * ADMIN 管理端操作日志聚合（ADM-SYS-03，M4_CONTRACTS §3.2 / M8 §4.1；role=ADMIN + 权限 log:view）：
-     * 跨表只读聚合六个来源（COMPANY_AUDIT / JOB_REVIEW / REPORT_HANDLE / USER_STATUS / USER_WARN / ADMIN_OP），
+     * 跨表只读聚合七个来源（COMPANY_AUDIT / JOB_REVIEW / REPORT_HANDLE / USER_STATUS / USER_WARN / ADMIN_OP / TALENT_AUDIT），
      * 按 created_at DESC 统一分页；type 空=全部（非法 10002）；page 默认 1，pageSize 默认 10 最大 100。
      */
     @GetMapping("/admin/audit-logs")

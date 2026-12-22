@@ -165,6 +165,27 @@ class AnalyticsExportServiceTest {
     }
 
     @Test
+    void exportAuditLogs_talentAuditTypePassesWhitelistAndNeutralizesFormula() {
+        AnalyticsExportService realAudit = new AnalyticsExportService(analyticsService,
+                new AuditLogService(repository), Clock.fixed(FIXED, ZoneId.of("Asia/Shanghai")));
+        AnalyticsRepository.AuditLogRow row = new AnalyticsRepository.AuditLogRow(
+                "TALENT_AUDIT", 31L, null, 12L,
+                "=IMPORTXML(\"http://evil\")", "=HYPERLINK(\"http://x\")", null, null, null, null,
+                Instant.parse("2026-12-21T02:00:00Z"), "INVENTORY_BATCH");
+        when(repository.auditLogPage("TALENT_AUDIT", 5000, 0L)).thenReturn(List.of(row));
+
+        String content = text(realAudit.exportAuditLogs("TALENT_AUDIT"));
+
+        String[] lines = content.split("\n");
+        assertThat(lines[0]).isEqualTo("\uFEFF时间,类型,操作人ID,对象类型,对象ID,摘要,详情");
+        assertThat(lines).hasSize(2);
+        assertThat(lines[1]).contains(",TALENT_AUDIT,,INVENTORY_BATCH,12,");
+        assertThat(lines[1]).contains("\"'=IMPORTXML").contains("\"'=HYPERLINK");
+        assertThat(lines[1]).doesNotContain(",=IMPORTXML").doesNotContain(",=HYPERLINK");
+        verify(repository).auditLogPage("TALENT_AUDIT", 5000, 0L);
+    }
+
+    @Test
     void escapeCsv_followsRfc4180Rules() {
         assertThat(AnalyticsExportService.escapeCsv(null)).isEmpty();
         assertThat(AnalyticsExportService.escapeCsv("")).isEmpty();

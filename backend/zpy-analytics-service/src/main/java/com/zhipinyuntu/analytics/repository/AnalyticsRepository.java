@@ -20,8 +20,8 @@ import java.util.stream.Collectors;
  * {@code application_svc.applications}、{@code application_svc.interview_invites}、
  * {@code application_svc.offers}、{@code hub_svc.hub_tasks}；管理端操作日志聚合读取
  * {@code company_svc.company_audits} / {@code job_svc.job_reviews} / {@code job_svc.reports} /
- * {@code user_svc.admin_operations}（USER_STATUS + USER_WARN）/ {@code user_svc.admin_audit_events}；
- * 本服务不写任何业务表。</p>
+ * {@code user_svc.admin_operations}（USER_STATUS + USER_WARN）/ {@code user_svc.admin_audit_events} /
+ * {@code talent_svc.talent_audit_events}（TALENT_AUDIT）；本服务不写任何业务表。</p>
  *
  * <p>日期分组统一按 {@code AT TIME ZONE 'Asia/Shanghai'} 转本地日期，趋势返回 {@code YYYY-MM-DD}；
  * 起止日期由调用方按 Asia/Shanghai 计算传入（不依赖数据库会话时区）。</p>
@@ -194,25 +194,30 @@ public class AnalyticsRepository {
     public static final String LOG_TYPE_USER_WARN = "USER_WARN";
     /** 日志来源类型：管理端审计事件（user_svc.admin_audit_events，M8 §4.1）。 */
     public static final String LOG_TYPE_ADMIN_OP = "ADMIN_OP";
+    /** 日志来源类型：人才管理审计事件（talent_svc.talent_audit_events，GJ-SEC）。 */
+    public static final String LOG_TYPE_TALENT_AUDIT = "TALENT_AUDIT";
 
     /** 全部日志来源（固定顺序；type 为空时按此顺序 UNION ALL）。 */
     public static final List<String> AUDIT_LOG_TYPES = List.of(
             LOG_TYPE_COMPANY_AUDIT, LOG_TYPE_JOB_REVIEW, LOG_TYPE_REPORT_HANDLE, LOG_TYPE_USER_STATUS,
-            LOG_TYPE_USER_WARN, LOG_TYPE_ADMIN_OP);
+            LOG_TYPE_USER_WARN, LOG_TYPE_ADMIN_OP, LOG_TYPE_TALENT_AUDIT);
 
     /** 单来源兜底查询上限（降级路径防全表加载；与导出上限一致）。 */
     public static final int AUDIT_LOG_SOURCE_LIMIT = 5000;
 
     /**
-     * 统一列（11 列）：log_type, row_id, actor_id, target_id, action, reason, risk_level, note,
-     * job_id, job_title, created_at。
-     * 说明：USER_STATUS 来源的 {@code reason} 列承载 admin_operations.detail。
+     * 统一列（12 列）：log_type, row_id, actor_id, target_id, action, reason, risk_level, note,
+     * job_id, job_title, created_at, target_type。
+     * 说明：USER_STATUS 来源的 {@code reason} 列承载 admin_operations.detail；
+     * TALENT_AUDIT 来源的 {@code reason} 列承载 talent_audit_events.summary，{@code target_type} 列承载业务对象类型
+     * （其余 6 源 {@code target_type} 恒为 NULL，保持 UNION ALL 列数与类型完全一致）。
      */
     private static final String AUDIT_SOURCE_COMPANY_AUDIT = """
             SELECT 'COMPANY_AUDIT' AS log_type, id AS row_id, auditor_id AS actor_id, company_id AS target_id,
                    action AS action, reason AS reason, CAST(NULL AS varchar) AS risk_level,
                    CAST(NULL AS text) AS note, CAST(NULL AS bigint) AS job_id,
-                   CAST(NULL AS varchar) AS job_title, created_at AS created_at
+                   CAST(NULL AS varchar) AS job_title, created_at AS created_at,
+                   CAST(NULL AS varchar) AS target_type
             FROM company_svc.company_audits
             """;
 
@@ -220,7 +225,8 @@ public class AnalyticsRepository {
             SELECT 'JOB_REVIEW' AS log_type, id AS row_id, reviewer_id AS actor_id, job_id AS target_id,
                    decision AS action, reason AS reason, risk_level AS risk_level,
                    CAST(NULL AS text) AS note, CAST(NULL AS bigint) AS job_id,
-                   CAST(NULL AS varchar) AS job_title, created_at AS created_at
+                   CAST(NULL AS varchar) AS job_title, created_at AS created_at,
+                   CAST(NULL AS varchar) AS target_type
             FROM job_svc.job_reviews
             WHERE decision IS NOT NULL
             """;
@@ -228,7 +234,8 @@ public class AnalyticsRepository {
     private static final String AUDIT_SOURCE_REPORT_HANDLE = """
             SELECT 'REPORT_HANDLE' AS log_type, id AS row_id, handled_by AS actor_id, id AS target_id,
                    status AS action, reason AS reason, CAST(NULL AS varchar) AS risk_level,
-                   handle_note AS note, job_id AS job_id, job_title AS job_title, handled_at AS created_at
+                   handle_note AS note, job_id AS job_id, job_title AS job_title, handled_at AS created_at,
+                   CAST(NULL AS varchar) AS target_type
             FROM job_svc.reports
             WHERE handled_at IS NOT NULL
             """;
@@ -237,7 +244,8 @@ public class AnalyticsRepository {
             SELECT 'USER_STATUS' AS log_type, id AS row_id, admin_id AS actor_id, target_user_id AS target_id,
                    action AS action, detail AS reason, CAST(NULL AS varchar) AS risk_level,
                    CAST(NULL AS text) AS note, CAST(NULL AS bigint) AS job_id,
-                   CAST(NULL AS varchar) AS job_title, created_at AS created_at
+                   CAST(NULL AS varchar) AS job_title, created_at AS created_at,
+                   CAST(NULL AS varchar) AS target_type
             FROM user_svc.admin_operations
             WHERE action IN ('USER_ENABLED', 'USER_DISABLED')
             """;
@@ -246,7 +254,8 @@ public class AnalyticsRepository {
             SELECT 'USER_WARN' AS log_type, id AS row_id, admin_id AS actor_id, target_user_id AS target_id,
                    action AS action, detail AS reason, CAST(NULL AS varchar) AS risk_level,
                    CAST(NULL AS text) AS note, CAST(NULL AS bigint) AS job_id,
-                   CAST(NULL AS varchar) AS job_title, created_at AS created_at
+                   CAST(NULL AS varchar) AS job_title, created_at AS created_at,
+                   CAST(NULL AS varchar) AS target_type
             FROM user_svc.admin_operations
             WHERE action = 'USER_WARNED'
             """;
@@ -255,8 +264,25 @@ public class AnalyticsRepository {
             SELECT 'ADMIN_OP' AS log_type, id AS row_id, admin_id AS actor_id, COALESCE(target_id, 0) AS target_id,
                    action AS action, detail AS reason, CAST(NULL AS varchar) AS risk_level,
                    CAST(NULL AS text) AS note, CAST(NULL AS bigint) AS job_id,
-                   CAST(NULL AS varchar) AS job_title, created_at AS created_at
+                   CAST(NULL AS varchar) AS job_title, created_at AS created_at,
+                   CAST(NULL AS varchar) AS target_type
             FROM user_svc.admin_audit_events
+            """;
+
+    /**
+     * TALENT_AUDIT 来源：target_id 为 varchar，安全转 bigint（非 1–18 位纯数字回退 0，避免非数字/溢出导致整条 UNION 失败）；
+     * 显式 CAST 对齐其余来源的 BIGINT / VARCHAR / TIMESTAMPTZ 类型。
+     */
+    private static final String AUDIT_SOURCE_TALENT_AUDIT = """
+            SELECT 'TALENT_AUDIT' AS log_type, CAST(id AS BIGINT) AS row_id,
+                   CAST(actor_user_id AS BIGINT) AS actor_id,
+                   CAST(CASE WHEN target_id ~ '^[0-9]{1,18}$' THEN target_id ELSE '0' END AS BIGINT) AS target_id,
+                   CAST(action AS VARCHAR) AS action, CAST(summary AS VARCHAR) AS reason,
+                   CAST(NULL AS varchar) AS risk_level,
+                   CAST(NULL AS text) AS note, CAST(NULL AS bigint) AS job_id,
+                   CAST(NULL AS varchar) AS job_title, CAST(created_at AS TIMESTAMPTZ) AS created_at,
+                   CAST(target_type AS VARCHAR) AS target_type
+            FROM talent_svc.talent_audit_events
             """;
 
     private static final RowMapper<AuditLogRow> AUDIT_ROW_MAPPER = (rs, rowNum) -> {
@@ -272,7 +298,8 @@ public class AnalyticsRepository {
                 rs.getString("note"),
                 rs.getObject("job_id", Long.class),
                 rs.getString("job_title"),
-                createdAt == null ? null : createdAt.toInstant());
+                createdAt == null ? null : createdAt.toInstant(),
+                rs.getString("target_type"));
     };
 
     private final JdbcTemplate jdbcTemplate;
@@ -498,6 +525,7 @@ public class AnalyticsRepository {
             case LOG_TYPE_USER_STATUS -> AUDIT_SOURCE_USER_STATUS;
             case LOG_TYPE_USER_WARN -> AUDIT_SOURCE_USER_WARN;
             case LOG_TYPE_ADMIN_OP -> AUDIT_SOURCE_ADMIN_OP;
+            case LOG_TYPE_TALENT_AUDIT -> AUDIT_SOURCE_TALENT_AUDIT;
             default -> throw new IllegalArgumentException("未知操作日志类型: " + type);
         };
     }
@@ -576,10 +604,11 @@ public class AnalyticsRepository {
     }
 
     /**
-     * 操作日志聚合原始行（六个来源 UNION ALL 后的统一列；服务层映射为 {@code AuditLogItem}）。
+     * 操作日志聚合原始行（七个来源 UNION ALL 后的统一列；服务层映射为 {@code AuditLogItem}）。
      * 说明：{@code reason} 列对 USER_STATUS / USER_WARN 来源承载 {@code admin_operations.detail}，
-     * 对 ADMIN_OP 来源承载 {@code admin_audit_events.detail}；
-     * {@code jobId} / {@code jobTitle} 仅 REPORT_HANDLE 来源有值。
+     * 对 ADMIN_OP 来源承载 {@code admin_audit_events.detail}，对 TALENT_AUDIT 来源承载 {@code talent_audit_events.summary}；
+     * {@code jobId} / {@code jobTitle} 仅 REPORT_HANDLE 来源有值；
+     * {@code targetType} 仅 TALENT_AUDIT 来源有值（承载表内 target_type），其余来源为 null 由服务层按 logType 推导。
      */
     public record AuditLogRow(
             String logType,
@@ -592,8 +621,16 @@ public class AnalyticsRepository {
             String note,
             Long jobId,
             String jobTitle,
-            Instant createdAt
+            Instant createdAt,
+            String targetType
     ) {
+        /** 兼容无独立 targetType 的 11 参构造（targetType 置 null，按 logType 推导对象类型）。 */
+        public AuditLogRow(String logType, long rowId, Long actorId, long targetId, String action,
+                           String reason, String riskLevel, String note, Long jobId, String jobTitle,
+                           Instant createdAt) {
+            this(logType, rowId, actorId, targetId, action, reason, riskLevel, note, jobId, jobTitle,
+                    createdAt, null);
+        }
     }
 
     /** 投递汇总查询内部行。 */

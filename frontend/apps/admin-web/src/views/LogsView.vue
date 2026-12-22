@@ -18,11 +18,11 @@ import { displayText, formatDateTime } from '../utils/format';
 /**
  * 操作日志 + 中枢任务观测
  * （PRD 8.3 / ADM-SYS-03 / HUB-05，M4_CONTRACTS §3.2、§3.3、§5.3；M8_CONTRACTS §4.1、§12.1）：
- * - Tab「操作日志」：类型筛选（全部 / 企业审核 / 职位审核 / 举报处置 / 用户管理 / 用户警告 / 管理操作，
+ * - Tab「操作日志」：类型筛选（全部 / 企业审核 / 职位审核 / 举报处置 / 用户管理 / 用户警告 / 管理操作 / 人才管理操作，
  *   选项与标签随 utils/dict 的 LOG_TYPE 自动更新）+ 刷新 + 导出明细；
  *   → GET /api/analytics/admin/audit-logs?type=&page=&pageSize=10；
  *   → GET /api/analytics/admin/export?type=audit-logs&logType=（带 token fetch blob → 下载 zpy-audit-logs-<时间>.csv）；
- *   表格：时间、类型标签、操作人（actorId）、对象（targetType 中文 + targetId，含 SYSTEM 系统配置）、摘要、详情；
+ *   表格：时间、类型标签、操作人（actorId）、对象（targetType 中文 + targetId，含 SYSTEM 系统配置与人才域业务对象类型）、摘要、详情；
  * - Tab「中枢任务」：状态 / 任务类型 / 业务 ID 关键词 + 查询 / 重置 / 刷新
  *   → GET /api/hub/admin/tasks?status=&taskType=&keyword=&page=&pageSize=10；
  *   表格：ID、类型标签、业务 ID、状态标签、重试次数、错误信息、traceId、创建时间、更新时间；

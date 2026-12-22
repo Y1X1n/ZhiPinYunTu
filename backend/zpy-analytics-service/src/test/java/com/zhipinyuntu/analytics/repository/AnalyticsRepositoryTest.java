@@ -255,13 +255,15 @@ class AnalyticsRepositoryTest {
     @Test
     void auditLogTypes_fixedOrderIncludesNewSources() {
         assertThat(AnalyticsRepository.AUDIT_LOG_TYPES).containsExactly(
-                "COMPANY_AUDIT", "JOB_REVIEW", "REPORT_HANDLE", "USER_STATUS", "USER_WARN", "ADMIN_OP");
+                "COMPANY_AUDIT", "JOB_REVIEW", "REPORT_HANDLE", "USER_STATUS", "USER_WARN", "ADMIN_OP",
+                "TALENT_AUDIT");
         assertThat(AnalyticsRepository.LOG_TYPE_USER_WARN).isEqualTo("USER_WARN");
         assertThat(AnalyticsRepository.LOG_TYPE_ADMIN_OP).isEqualTo("ADMIN_OP");
+        assertThat(AnalyticsRepository.LOG_TYPE_TALENT_AUDIT).isEqualTo("TALENT_AUDIT");
     }
 
     @Test
-    void auditLogCount_withoutType_unionsAllSixSources() {
+    void auditLogCount_withoutType_unionsAllSevenSources() {
         when(jdbcTemplate.queryForObject(
                 argThat((String sql) -> sql.startsWith("SELECT count(*) FROM (")
                         && sql.contains("UNION ALL")
@@ -275,13 +277,149 @@ class AnalyticsRepositoryTest {
                         && sql.contains("WHERE action = 'USER_WARNED'")
                         && sql.contains("FROM user_svc.admin_audit_events")
                         && sql.contains("COALESCE(target_id, 0) AS target_id")
-                        && sql.contains("'ADMIN_OP' AS log_type")),
+                        && sql.contains("'ADMIN_OP' AS log_type")
+                        && sql.contains("FROM talent_svc.talent_audit_events")
+                        && sql.contains("'TALENT_AUDIT' AS log_type")
+                        && countUnionBranches(sql) == 7),
                 eq(Long.class)))
                 .thenReturn(42L);
 
         long count = repository.auditLogCount(null);
 
         assertThat(count).isEqualTo(42L);
+    }
+
+    @Test
+    void auditUnion_allBranchesProjectSameTwelveColumnsWithExplicitTargetTypes() {
+        when(jdbcTemplate.queryForObject(
+                argThat((String sql) -> sql.startsWith("SELECT count(*) FROM (") && countUnionBranches(sql) == 7),
+                eq(Long.class)))
+                .thenReturn(0L);
+
+        repository.auditLogCount(null);
+
+        org.mockito.ArgumentCaptor<String> captor = org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.Mockito.verify(jdbcTemplate).queryForObject(captor.capture(), eq(Long.class));
+        String unionSql = captor.getValue();
+        int start = unionSql.indexOf('(') + 1;
+        int end = unionSql.lastIndexOf(')');
+        String inner = unionSql.substring(start, end);
+        String[] branches = inner.split("\nUNION ALL\n");
+        assertThat(branches).hasSize(7);
+        for (String branch : branches) {
+            int selectIdx = branch.indexOf("SELECT ") + "SELECT ".length();
+            int fromIdx = branch.indexOf("\nFROM ");
+            assertThat(fromIdx).as("branch has top-level FROM: %s", branch).isPositive();
+            String selectList = branch.substring(selectIdx, fromIdx);
+            assertThat(topLevelColumnCount(selectList)).as("12 columns in branch: %s", branch).isEqualTo(12);
+            assertThat(selectList.trim()).endsWith("AS target_type");
+        }
+        assertThat(inner).contains(
+                "CAST(id AS BIGINT) AS row_id",
+                "CAST(actor_user_id AS BIGINT) AS actor_id",
+                "CAST(summary AS VARCHAR) AS reason",
+                "CAST(target_type AS VARCHAR) AS target_type",
+                "CAST(created_at AS TIMESTAMPTZ) AS created_at");
+    }
+
+    private static int countUnionBranches(String sql) {
+        int count = 0;
+        int idx = 0;
+        while ((idx = sql.indexOf("UNION ALL", idx)) >= 0) {
+            count++;
+            idx += "UNION ALL".length();
+        }
+        return count + 1;
+    }
+
+    private static int topLevelColumnCount(String selectList) {
+        int depth = 0;
+        int cols = 1;
+        boolean inQuote = false;
+        for (char c : selectList.toCharArray()) {
+            if (c == '\'') {
+                inQuote = !inQuote;
+            } else if (!inQuote) {
+                if (c == '(') {
+                    depth++;
+                } else if (c == ')') {
+                    depth--;
+                } else if (c == ',' && depth == 0) {
+                    cols++;
+                }
+            }
+        }
+        return cols;
+    }
+
+    @Test
+    void auditLogCount_talentAuditType_selectsOnlyTalentAuditEvents() {
+        when(jdbcTemplate.queryForObject(
+                argThat((String sql) -> sql.contains("FROM talent_svc.talent_audit_events")
+                        && sql.contains("'TALENT_AUDIT' AS log_type")
+                        && !sql.contains("company_svc.company_audits")
+                        && !sql.contains("job_svc.job_reviews")
+                        && !sql.contains("job_svc.reports")
+                        && !sql.contains("user_svc.admin_operations")
+                        && !sql.contains("user_svc.admin_audit_events")
+                        && !sql.contains("UNION ALL")),
+                eq(Long.class)))
+                .thenReturn(7L);
+
+        assertThat(repository.auditLogCount("TALENT_AUDIT")).isEqualTo(7L);
+    }
+
+    @Test
+    void auditLogPage_talentAuditType_singleSourceWithCastsAndMapsTargetType() throws Exception {
+        when(jdbcTemplate.query(
+                argThat((String sql) -> sql.contains("'TALENT_AUDIT' AS log_type")
+                        && sql.contains("FROM talent_svc.talent_audit_events")
+                        && sql.contains("CAST(id AS BIGINT) AS row_id")
+                        && sql.contains("CAST(actor_user_id AS BIGINT) AS actor_id")
+                        && sql.contains("AS target_id")
+                        && sql.contains("CAST(action AS VARCHAR) AS action")
+                        && sql.contains("CAST(summary AS VARCHAR) AS reason")
+                        && sql.contains("CAST(created_at AS TIMESTAMPTZ) AS created_at")
+                        && sql.contains("CAST(target_type AS VARCHAR) AS target_type")
+                        && !sql.contains("UNION ALL")
+                        && sql.endsWith("ORDER BY created_at DESC, log_type ASC, row_id DESC LIMIT ? OFFSET ?")),
+                ArgumentMatchers.<RowMapper<AnalyticsRepository.AuditLogRow>>any(), eq(10), eq(0L)))
+                .thenAnswer(inv -> {
+                    RowMapper<?> mapper = inv.getArgument(1);
+                    when(rs.getString("log_type")).thenReturn("TALENT_AUDIT");
+                    when(rs.getLong("row_id")).thenReturn(31L);
+                    when(rs.getObject("actor_id", Long.class)).thenReturn(null);
+                    when(rs.getLong("target_id")).thenReturn(42L);
+                    when(rs.getString("action")).thenReturn("INV_APPROVED");
+                    when(rs.getString("reason")).thenReturn("批次状态 PENDING_APPROVAL → APPROVED");
+                    when(rs.getString("risk_level")).thenReturn(null);
+                    when(rs.getString("note")).thenReturn(null);
+                    when(rs.getString("job_title")).thenReturn(null);
+                    when(rs.getString("target_type")).thenReturn("INVENTORY_BATCH");
+                    when(rs.getObject("created_at", OffsetDateTime.class))
+                            .thenReturn(OffsetDateTime.parse("2026-12-21T02:00:00Z"));
+                    return List.of(mapper.mapRow(rs, 0));
+                });
+
+        List<AnalyticsRepository.AuditLogRow> rows = repository.auditLogPage("TALENT_AUDIT", 10, 0L);
+
+        assertThat(rows).containsExactly(new AnalyticsRepository.AuditLogRow(
+                "TALENT_AUDIT", 31L, null, 42L, "INV_APPROVED", "批次状态 PENDING_APPROVAL → APPROVED",
+                null, null, null, null, Instant.parse("2026-12-21T02:00:00Z"), "INVENTORY_BATCH"));
+    }
+
+    @Test
+    void auditLogRowsBySource_talentAuditQueriesTalentTableWithSourceLimit() {
+        when(jdbcTemplate.query(
+                argThat((String sql) -> sql.contains("'TALENT_AUDIT' AS log_type")
+                        && sql.contains("FROM talent_svc.talent_audit_events")
+                        && sql.contains("CAST(target_type AS VARCHAR) AS target_type")
+                        && !sql.contains("UNION ALL")
+                        && sql.endsWith("ORDER BY created_at DESC, row_id DESC LIMIT 5000")),
+                ArgumentMatchers.<RowMapper<AnalyticsRepository.AuditLogRow>>any()))
+                .thenReturn(List.of());
+
+        assertThat(repository.auditLogRowsBySource("TALENT_AUDIT")).isEmpty();
     }
 
     @Test
