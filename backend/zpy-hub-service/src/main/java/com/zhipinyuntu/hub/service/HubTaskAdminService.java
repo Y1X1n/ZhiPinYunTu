@@ -38,10 +38,13 @@ public class HubTaskAdminService {
     static final List<String> STATUSES = List.of("PENDING", "RUNNING", "DONE", "FAILED");
 
     /** 任务类型全集。 */
-    static final List<String> TASK_TYPES = List.of(
+    public static final List<String> TASK_TYPES = List.of(
             HubTaskRepository.TASK_TYPE_MATCH_EVALUATE,
             HubTaskRepository.TASK_TYPE_INTERVIEW_QUESTIONS,
-            HubTaskRepository.TASK_TYPE_INTERVIEW_EVALUATE);
+            HubTaskRepository.TASK_TYPE_INTERVIEW_EVALUATE,
+            HubTaskRepository.TASK_TYPE_TALENT_COACH_EVALUATE,
+            HubTaskRepository.TASK_TYPE_TALENT_INVENTORY_INSIGHT,
+            HubTaskRepository.TASK_TYPE_TALENT_DEV_PLAN);
 
     private final HubTaskRepository hubTaskRepository;
     private final ObjectMapper objectMapper;
@@ -55,7 +58,8 @@ public class HubTaskAdminService {
      * 任务观测分页查询。
      *
      * @param statusParam   状态：空=全部；非空仅支持 PENDING / RUNNING / DONE / FAILED（非法 10002）
-     * @param taskTypeParam 任务类型：空=全部；非空仅支持 MATCH_EVALUATE / INTERVIEW_QUESTIONS / INTERVIEW_EVALUATE（非法 10002）
+     * @param taskTypeParam 任务类型：空=全部；非空仅支持 MATCH_EVALUATE / INTERVIEW_QUESTIONS / INTERVIEW_EVALUATE /
+     *                      TALENT_COACH_EVALUATE / TALENT_INVENTORY_INSIGHT / TALENT_DEV_PLAN（非法 10002）
      * @param keyword       业务 id 关键词（去空白后对 biz_id 做 ILIKE，空=不过滤）
      * @param pageParam     页码（默认 1，小于 1 按 1）
      * @param pageSizeParam 每页条数（小于 1 取默认 10，最大 100）
@@ -130,7 +134,7 @@ public class HubTaskAdminService {
     }
 
     /**
-     * 任务类型参数归一：null / 空白视为不过滤；非空必须为约定三种类型之一，否则 10002。
+     * 任务类型参数归一：null / 空白视为不过滤；非空必须为约定六种类型之一，否则 10002。
      */
     static String normalizeTaskType(String value) {
         if (value == null || value.isBlank()) {
@@ -139,7 +143,8 @@ public class HubTaskAdminService {
         String trimmed = value.trim();
         if (!TASK_TYPES.contains(trimmed)) {
             throw new BizException(CommonErrorCode.PARAM_INVALID,
-                    "任务类型仅支持 MATCH_EVALUATE / INTERVIEW_QUESTIONS / INTERVIEW_EVALUATE");
+                    "任务类型仅支持 MATCH_EVALUATE / INTERVIEW_QUESTIONS / INTERVIEW_EVALUATE / "
+                            + "TALENT_COACH_EVALUATE / TALENT_INVENTORY_INSIGHT / TALENT_DEV_PLAN");
         }
         return trimmed;
     }

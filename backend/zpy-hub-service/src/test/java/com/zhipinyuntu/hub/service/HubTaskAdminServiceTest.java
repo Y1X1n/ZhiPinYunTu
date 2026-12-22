@@ -131,6 +131,27 @@ class HubTaskAdminServiceTest {
     }
 
     @Test
+    void listTasks_talentTaskTypes_areSupportedAndPassThrough() {
+        assertThat(HubTaskAdminService.TASK_TYPES).contains(
+                HubTaskRepository.TASK_TYPE_TALENT_COACH_EVALUATE,
+                HubTaskRepository.TASK_TYPE_TALENT_INVENTORY_INSIGHT,
+                HubTaskRepository.TASK_TYPE_TALENT_DEV_PLAN);
+        assertThat(HubTaskAdminService.TASK_TYPES).hasSize(6);
+
+        for (String taskType : List.of("TALENT_COACH_EVALUATE", "TALENT_INVENTORY_INSIGHT", "TALENT_DEV_PLAN")) {
+            when(hubTaskRepository.countByFilter("DONE", taskType, null)).thenReturn(1L);
+            when(hubTaskRepository.findByFilter("DONE", taskType, null, 10, 0L))
+                    .thenReturn(List.of(row(50, taskType, "1001", "DONE", 0, null, "t", "{\"overallScore\":80}")));
+
+            PageResult<HubTaskItem> result = service.listTasks("DONE", taskType, null, 1, 10);
+
+            assertThat(result.total()).isEqualTo(1L);
+            assertThat(result.items().get(0).taskType()).isEqualTo(taskType);
+            assertThat(HubTaskAdminService.normalizeTaskType(taskType)).isEqualTo(taskType);
+        }
+    }
+
+    @Test
     void listTasks_invalidTaskType_throws10002() {
         assertThatThrownBy(() -> service.listTasks(null, "UNKNOWN_TASK", null, 1, 10))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
