@@ -1,49 +1,51 @@
 # 国金证券命题改造执行台账（STATUS）
 
-> 持续授权开发台账（用户 2026-12-22 明确「开干、允许多子代理并行开发」）。D23–D34 已确认并入 `docs/PRD.md` v2.0；专项 PRD 为 `docs/PRD_GUOJIN_ADAPTATION.md`，跨代理契约 `docs/TALENT_CONTRACTS.md` v1.0。
+> 当前状态：**开发与合并全部完成，进入交付验收与实测证据固化阶段**（最新状态与全部实测数字以 [docs/ACCEPTANCE_GUOJIN.md](../ACCEPTANCE_GUOJIN.md) 为准）。
+>
+> - 交付分支：`guojin`（已推送 `origin/guojin`；`main` 保持原招聘平台代码不变）
+> - 用户授权：2026-12-22 明确「接着跑吧允许多子代理并行开发」「这个项目你可以单开一个guojin分支」「接着做 做到贴合题目要求」，全程持续自主推进。
+> - 方案基线：`docs/PRD_GUOJIN_ADAPTATION.md`（T-01~T-18、D23–D34、25 张表、14 页面）+ `docs/TALENT_CONTRACTS.md` v1.0（D23–D34 同步并入 `docs/PRD.md` v2.0）。
 
-## 环境与外部状态（实测）
+## 1. 分支与并行合并总账（全部已合并进 `guojin`）
 
-- Docker Desktop 已通过 `docker desktop start -d` 无窗口拉起，10 个中间件容器已启动并 healthy/up。
-- GitHub `origin` 当前直连 `443` 不通（hosts 指向加速器 `127.0.0.1`，加速器未运行）：**按规范不自行修改 hosts**，各阶段在本地正常 commit，加速器恢复后统一 `git push`。
-- DeepSeek 余额实测约 **7.32 CNY**：控制策略为单测/Mock 优先迭代，真实 LLM E2E 按里程碑集中跑、精简 prompt 与 token 上限，记录消耗。
-- 本地 ONNX `bge-small-zh` + Milvus + `langgraph==1.3.5`（venv 已安装）可用；leader 已在共享 `.venv` 预装 `pytest`，子代理不得并行改共享 `.venv`。
-- 构建注意：Windows 下 Maven 与 `vite build` 并发跑时 rolldown 原生进程偶发 `0xC000001D` 退出；前端子代理自测以 `pnpm --filter hr-web typecheck`（vue-tsc）为硬门禁，leader 集成时串行跑 `vite build`。
+并行策略：由 leader 手工 `git worktree add -b <branch> <绝对路径> <明确基线commit>` 锁基线、严格文件边界、子代理只跑 Mockito 单测（禁 `@SpringBootTest` 起 Tomcat 抢端口/连共享库）、leader 合并后亲自复跑测试与真实全栈 E2E。全部工作树与临时分支在收尾时已清理（清理前校验分支已合并或树内容等价于基线 commit，脏工作树已先打包备份到本机 `%TEMP%`；含 `node_modules` 链接目录先安全摘除 1110 个 junction 再删目录，主仓库 `node_modules` 完好）。当前仅保留 `main`、`guojin` 两个本地分支与主工作树。
 
-## 阶段进度与合并台账（leader 在 main 亲自复跑核验）
-
-| 开发流 | 分支 | 合并状态 | 子代理自测 + leader 在 main 复验结果 | Merge commit |
-| --- | --- | --- | --- | --- |
-| G0 基线与契约 | main（直接提交） | 已提交 `70fc423` | 25 表 Flyway 真实 PG16 验证；guard 单测绿；网关与 talent 模块 install 通过；hr-web typecheck/build 通过 | `70fc423` |
-| Docker 编排/引导/E2E 基建 | main（leader 直接编写） | 已提交（本地） | 叠加 `compose.app.yml`（23 服务）`docker compose config -q` 校验通过；Python 脚本 py_compile 全过；UI mjs `node --check` 过 | `fe83b00` / `ec77e32` / `2e8ef26` / `b9c956c` / `5a25afc` |
-| AUDIT 第 7 源审计聚合 | `feat/talent-audit`（`1a779f4`） | 已合并 | leader 复跑 `zpy-analytics-service test` exit 0；`admin-web typecheck` 0 错误 | `5292357` |
-| HUB 三类异步任务中枢 | `feat/talent-hub`（`397de83`） | 已合并 | leader 复跑 `zpy-hub-service test` exit 0（含新增 50 个用例，共 148 项） | 见 git log merge commit |
-| AI 候选人对练与评估图 | `feat/ai-talent-coach`（`03c44e2`） | 已合并 | leader 复跑 pytest `37 passed`；子代理真实 DeepSeek 冒烟 2 次（turn 一次过守卫，evaluate 分数复算一致、quote 全子串） | `a695571` |
-| AI 知识向量与盘点/发展图 | `feat/ai-talent-kb`（`265ae68`） | 已合并 | leader 在两分支合并后同一进程跑 `pytest tests/ -q` **`74 passed`**；OpenAPI 确认 7 个新 AI 端点全部挂载；子代理真实 Milvus+ONNX 与 2 次真实 DeepSeek 冒烟通过 | merge commit |
-| 前端 FE-KB（知识/规则/权限） | `feat/talent-fe-kb`（`6fc214f`） | 已合并 | leader 复跑 `hr-web typecheck` 0 错误 | merge commit |
-| 前端 FE-INV（盘点四页） | `feat/talent-fe-inv`（`39f6d06`） | 已合并 | leader 复跑 `hr-web typecheck` 0 错误 | `c30a43f` |
-| 前端 FE-DEV（发展三页） | `feat/talent-fe-dev`（`a5f7aa0`） | 已合并 | leader 复跑 `hr-web typecheck` 0 错误 | `7768de1` |
-| 前端 FE-COACH（工作台/对练四页） | `feat/talent-fe-coach`（`b3e407a`） | 已合并 | **四组前端全部合并后** leader 在 main 串行跑 `vue-tsc --noEmit` 与 `vite build` **均通过**（14 个新页面路由全部真实实现） | merge commit |
-
-### 仍在进行的后端开发流（并行中）
-
-| 开发流 | 工作树与分支 | 当前真实状态（基于文件与 surefire 报告） |
+| 工作流 | 落地包 / 路径 | 合并与 leader 复验结果 |
 | --- | --- | --- |
-| COACH Java 对练后端（原生 worktree） | `.qoder/worktrees/agent-general-purpose-7d44d97f`（`worktree-agent-general-purpose-7d44d97f`） | 已有 39 个 Java 文件，surefire 报告 7 个测试类（含 CoachServiceTest 34、Internal 14、RuleEngine 12、Guard 9 等）共 **80 项测试 0 失败** |
-| DEV Java 发展后端（原生 worktree） | `.qoder/worktrees/agent-general-purpose-61876825`（`worktree-agent-general-purpose-61876825`） | 已有 37 个 Java 文件，surefire 报告 5 个测试类共 **77 项测试 0 失败** |
-| KB-ORG Java 知识/组织/权限后端 | `/e/My_project/zpy-wt/kb`（`feat/talent-kb`） | `kb/`、`orgmember/`、`rulecfg/` 与三组 Controller 及测试文件已写入，正在测试阶段 |
-| INVENTORY 盘点（拆为三步执行） | 纯内核先行 + 后续两个服务层并行 | 先前单代理两次因吞吐量过低未产出完成，已停止并改为：① `INV-CORE` 纯 Java 内核（解析/12 规则/统计，在 `/e/My_project/zpy-wt/inv-core`，分支 `feat/talent-inv-core`）正在开发；② 内核合并进 main 后，`INV-IMPORT` 与 `INV-APPROVAL` 两个代理基于已存在内核并行写服务与 Controller |
+| G0 基线与契约（leader 直接编写） | `zpy-talent-service` 骨架、Flyway V1–V4（25 表 + `reject_append_only_mutation()` 函数 + 只追加触发器 + 表 19 正式评价触发器）、`TalentAccessGuard`（23 权限点）、`TalentErrorCode`、父 `pom.xml`、网关 `Path=/api/talent/**` 路由与 `InternalBoundaryFilter` | 提交 `70fc423`；25 表在真实 PG16 迁移通过；单测绿 |
+| 盘点纯内核（leader 直接编写，commit `0f3b5f5`） | `inventory/core/`：XLSX/CSV 解析与敏感列丢弃、3 套受控测试包 `.xlsx` 生成、模板 zip、12 规则 `InventoryRuleEngine`、统计/九宫格/梯队/后备 `InventoryStatsCalculator` | 单测验证 `NORMAL_SEED` 0 BLOCKER 0 WARNING、问题包触发对应规则、比例分母 0 为 null |
+| KB-ORG Java（知识/组织/权限/规则配置） | `orgmember/**`、`kb/**`、`rulecfg/**`、`KbOrgSeedContributor`、`controller/{orgmember,kb}` | 已合并；leader 全模块单测 345 项 0 失败 |
+| 对练 Java 后端 | `coach/**`、`CoachSeedContributor`、`talent-seed/` JSON、`controller/coach/**` | 已合并；leader 补修 `requireSessionReadAccess`（非本人仅 `COMPLETED` 可看，封堵进行中会话与录音越权读取） |
+| 发展 Java 后端 | `development/**`、`DevOfflineGenerator`、`controller/development/**` | 已合并；证据门禁、`aiDraft` 只读保护、revision diff、并发版本守卫、离线双分支 |
+| 盘点导入与校准审批（INV-IMPORT / INV-APPROVAL） | `inventory/importing/**`、`inventory/approval/**` | 已合并；leader 联调抓出并修复：`insertStagingRows` 动态 SQL 补 `RETURNING id`（修「查询没有返回任何行」）、补 `GET /batches/{id}` 映射与 `getBatchDetail`、批次查询补 `submitSnapshotHash` |
+| 4 个前端工作流（FE-KB / FE-COACH / FE-INV / FE-DEV） | `hr-web` 14 个 `views/talent/*.vue` 与 `components/talent/**`；leader 写 `api/talent*.ts`、`stores/talent.ts`、路由与守卫、`MainLayout` 动态菜单、`LoginView` 演示填充卡与默认跳转 | 四组全部合并；`vue-tsc --noEmit` 0 错误、`vite build` 成功；leader 精修界面代码字段文案与离线来源标签（含发展 `guardReport.model` 读取补全与「离线规则引擎生成（非大模型）」标签） |
+| AI 7 端点与 4 张 LangGraph 图 | `graphs/{coach_turn,coach_eval,inventory_insight,dev_plan}_graph.py`、`services/{coach_talent,talent_kb,talent_milvus,talent_insight}.py`、3 个 router、prompts/schemas | 已合并；leader 统一用装饰器 `internal_guard` 保证 403 优先于 422，并补 `test_internal_auth_precedence.py`（7 端点） |
+| Hub 三类异步任务 | `TalentHubClient`（每次请求 `freshClient()`、显式 `HTTP_1_1`）、`TalentHubException`、`TalentAiTaskProcessor`、3 个 Consumer、`TASK_TYPES` 注册 | 已合并；leader 复跑 Hub 模块单测 **148** 项全绿；联调期修 `Connection` 受限头问题与 `IOException` 堆栈日志 |
+| 第 7 源审计聚合 | analytics `AnalyticsRepository` / `AuditLogService` / `TALENT_AUDIT` + admin-web 日志源文案 | 已合并；analytics 模块单测 **130** 项 0 失败；UI 截图 `ui_10_admin_talent_logs.png` |
+| 文档与交付手册 | PRD/契约/错误码/README + `docs/guojin/` 实施方案、语音边界说明、规则数据字典手册、15 分钟演示逐字稿与 22 问答 QA | 已提交；方案与代码中 LangGraph 节点名、字段名交叉核对 |
 
-### 工具与环境经验记录
+## 2. 端到端联调与真运行修复记录（只写实际发生并已验证的）
 
-1. Qoder 原生 Agent `isolation: "worktree"` 按 `origin/main`（`2a70c3c`）而不是本地未 push HEAD 建 worktree，且偶发 `Cannot persist worktree creation baseline`。对策：统一由 leader 用 `git worktree add -b <branch> <path> <明确commit>` 创建手工 worktree，并在提示中强制绝对路径与每条 Bash `cd` 到该 worktree；完成后由 leader merge 分支。
-2. 含 `node_modules`（pnpm junction）的 worktree 直接 `git worktree remove` 会报 `Directory not empty` 并可能先删掉 `.git` 指针文件留下残余目录；统一在收尾用 PowerShell 删除目录后再 `git worktree prune` 清理注册。
-3. 子代理任务 `.output` 文件是 0 字节占位，不能用它判断活跃度；应看 git 文件变化、surefire 报告摘要或真实 `~/.qoder/.../agent-<id>.jsonl` mtime（只看元数据，不读内容）。
-4. 大 PRD（1700+ 行）整读会显著拖慢子代理甚至上下文溢出：提示中一律要求 Grep 行号后按 `offset/limit` 切片读，并要求增量 commit 防丢工作。
+1. **G1 权限与边界**：初跑 73/73 → 修 AI 鉴权顺序后 75/75（宿主机）；Docker 实测时发现 KB 向量同步全部 `FAILED`（`KbAiClient` 默认 JDK `HTTP_2` 发 h2c 头致 uvicorn 丢 body 422）→ 修 `KbAiClient`/`CompanyTenantResolver` 强制 `HTTP_1_1` 并给 G1 加 2 条硬 RAG 断言（`vector/rebuild` 全 `SYNCED`、Milvus `VECTOR` 检索 `items` 非空）→ **Docker 上 79/79 全过**，数据库 305 条知识条目全部 `SYNCED`。
+2. **G2 对练**：初跑发现「非本人 HR 可读进行中会话详情并下载 WAV 录音」越权漏洞 → 修 `requireSessionReadAccess` → **37/37**（宿主机）。联调脚本对非 JSON 音频响应不再直接 `.json()` 防脚本崩溃。
+3. **G3 盘点**：修 `insertStagingRows` 的 `RETURNING id`、补 `GET /batches/{id}` 与 `submitSnapshotHash`、修复测试脚本尾斜杠/非幂等问题 → **56/56**（宿主机与 Docker 均为 56/56）。
+4. **G4 发展**：修测试环境 AI uvicorn 被连带杀掉的假「网络异常」后 **34/34**；将 D02 断言由「返回数等于全部 SQL 总数」改为「返回数 = min(SQL 总数, 3)（符合最近 3 期 PRD 口径）且返回 ID 均在正式评价表内」（加强而非放宽断言）→ **35/35**（宿主机）。
+5. **显式离线规则模式（D34）**：`offline_mode_smoke.py` 初版把 `expectedVersion` 写死为 2 撞乐观锁、证据不足分支误读 `aiDraft.model`（实际在 `guardReport.model`）→ 改为实时读会话 `version` 与校验 `guardReport.model` → **20/20 全过**，切回在线后鉴权扫描依然全过。
+6. **未登录/内部接口扫描**：`auth_sweep_guojin.py` 修 `clean_path` 尾斜杠 → 未登录 **89/89** 拦截（401/20001）、内部接口外部阻断 **6/6**（403），宿主机与 Docker 网关均通过。
+7. **Docker 全栈真实构建与运行**：
+   - 首次跑通 `deploy/docker-compose.yml` + `deploy/compose.app.yml`（23 容器），11 个 Java 全部以容器 IP 注册 Nacos 且健康，Nginx 5173/5174/5175 页面与 `/api/` 代理均通。
+   - 抓出两个环境/交付缺陷并固化进代码与脚本：① PowerShell 5.1 `Get-Content` GBK 吞行导致 `DEEPSEEK_API_KEY` 未进容器（`AI_NOT_CONFIGURED`）→ 改用 `UTF8` 读取 + `compose.app.yml` `env_file` 直读 `ai-service/.env`（`environment` 不再用空默认值覆盖）；② `KbAiClient` 的 h2c 丢 body bug（见第 1 条）。另修 `backend/.dockerignore` 的 `*`/`!*/target/*.jar` 父目录排除重纳入隐患，并补齐 `start-docker-demo.ps1`/`stop-docker-demo.ps1`（纯 ASCII 防 PS 5.1 中文解析报错）。
 
-## 后续待办
+## 3. 已固化的硬指标快照（实测）
 
-1. 合并剩余 Java 后端分支（COACH、DEV、KB、INV-CORE + INV-IMPORT/INV-APPROVAL）→ leader 跑 `mvn -q install` 全量后端测试。
-2. 启动本地全栈（Nacos、11 Java、AI 8200、三端前端）→ 跑 `bootstrap_guojin_demo.py` → 按成本保护顺序跑 `run_all_gj_e2e.py`（g1/g3/g4 确定性 → g2/flow 真实 LLM）→ 跑 `ui_check_talent.mjs` → 复跑原 M1–M8 回归脚本。
-3. 视测试结果补齐离线规则模式覆盖度与安全审查（可跑 `ocr` 或代码审查子代理），写 `docs/ACCEPTANCE_GUOJIN.md` 真实验收报告与截图。
-4. GitHub 推送当前因加速器未运行失败（hosts 指向 `127.0.0.1`），按纪律不修改 hosts；待用户启动加速器后统一 push 所有本地 commit。
+- `zpy-talent-service` 单测：**345 / 345**（0 失败 0 错误；修 `KbAiClient` 后重跑确认）；`zpy-gateway` 39、`zpy-hub-service` 148、`zpy-analytics-service` 130 全绿。
+- AI 服务 pytest：**81 passed**（`74` 业务图/守卫用例 + `7` 内部鉴权优先级用例，单次全量 `81 passed in 12.34s`）。
+- 原 M0–M8 E2E（宿主机模式 `guojin`）：35 + 19 + 18 + 26 + 18 + 78 + 157 = **351/351**；原 UI 路由 **34/34**、M7 UI **10/10**。
+- 国金宿主机模式 E2E：G1 75/75、G3 56/56、G4 35/35、G2 37/37；UI `ui_check_talent.mjs` 32/32（后续新增演示填充卡断言为 33 项，Docker Nginx 截图见 `ACCEPTANCE_GUOJIN.md`）。
+- 离线模式 smoke：**20/20**；鉴权扫描：**89/89 + 6/6**。
+
+## 4. 交付说明
+
+- 一键脚本（`scripts/guojin/`，全部纯 ASCII）：`start-docker-demo.ps1` / `stop-docker-demo.ps1`（Docker 全栈 23 容器）、`start-local.ps1` / `stop-local.ps1`（宿主机进程联调），均支持离线规则模式开关。
+- 演示 5 账号（密码 `Zpy@123456`）：王人力 `13988000001`、李投行 `13988000002`、张面试 `13988000003`、赵复核 `13988000004`、陈研究 `13988000005`；登录页默认显示一键填充卡（`VITE_DEMO_LOGIN_FILL=false` 可隐藏），所有账号仍走真实登录接口。
+- 所有内置组织、岗位标准、简历、绩效、评价与发展数据均为程序生成的虚构模拟数据，非国金证券真实数据；AI 只作训练与分析参考，人事决策由人作出。

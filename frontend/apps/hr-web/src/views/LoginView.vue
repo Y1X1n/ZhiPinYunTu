@@ -16,7 +16,7 @@ import { getTalentContext } from '../api/talentMember';
  * - 忘记密码入口（ACC-06 / M8）：打开 ForgotPasswordDialog（验证码找回密码，成功后回填账号）。
  */
 const EXPECTED_ROLE: UserRole = 'HR';
-const showDemoFill = import.meta.env.VITE_DEMO_LOGIN_FILL === 'true';
+const showDemoFill = import.meta.env.VITE_DEMO_LOGIN_FILL !== 'false';
 const demoAccounts = [
   { label: '王人力 · HR管理', phone: '13988000001' },
   { label: '李投行 · 业务主管', phone: '13988000002' },
@@ -319,7 +319,7 @@ async function onSubmit(): Promise<void> {
           </div>
         </el-form>
         <div v-if="showDemoFill" style="margin-top: 14px; padding: 12px; border: 1px dashed var(--zpy-line, #d8d2c4); border-radius: 8px;">
-          <div style="font-size: 12px; color: var(--zpy-ink-3, #6b675f); margin-bottom: 8px;">演示账号一键填充（仅本地演示构建显示，仍走真实登录）</div>
+          <div style="font-size: 12px; color: var(--zpy-ink-3, #6b675f); margin-bottom: 8px;">演示账号一键填充（虚构演示账号，点击后仍走真实登录）</div>
           <div style="display: flex; flex-wrap: wrap; gap: 6px;">
             <el-button v-for="item in demoAccounts" :key="item.phone" size="small" @click="fillDemoAccount(item.phone)">{{ item.label }}</el-button>
           </div>

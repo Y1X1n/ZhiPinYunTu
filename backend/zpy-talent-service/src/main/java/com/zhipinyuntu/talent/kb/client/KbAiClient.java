@@ -35,7 +35,8 @@ public class KbAiClient {
             @Value("${zpy.internal-token:${INTERNAL_TOKEN:zpy-internal-dev-token}}") String internalToken,
             ObjectMapper objectMapper) {
         this(aiServiceUrl, internalToken, objectMapper,
-                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build());
+                // 内网为明文 HTTP，JDK 默认 HTTP_2 会发 h2c 升级头导致 uvicorn/h11 丢弃请求体（服务端收到空 body 422），必须固定 HTTP/1.1
+                HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(3)).build());
     }
 
     public KbAiClient(String aiServiceUrl, String internalToken, ObjectMapper objectMapper, HttpClient httpClient) {
@@ -99,8 +100,9 @@ public class KbAiClient {
             HttpResponse<String> response = httpClient.send(request,
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                String snippet = response.body() == null ? "" : response.body().substring(0, Math.min(500, response.body().length()));
                 throw new BizException(CommonErrorCode.AI_TIMEOUT,
-                        "AI 知识库接口返回非成功状态 HTTP " + response.statusCode());
+                        "AI 知识库接口返回非成功状态 HTTP " + response.statusCode() + " body=" + snippet);
             }
             JsonNode root = objectMapper.readTree(response.body());
             if (root == null || !root.isObject()) {

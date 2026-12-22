@@ -42,7 +42,8 @@ public class CompanyTenantResolver implements TenantCompanyResolver {
         this.baseUrl = companyServiceUrl.endsWith("/")
                 ? companyServiceUrl.substring(0, companyServiceUrl.length() - 1) : companyServiceUrl;
         this.objectMapper = objectMapper;
-        this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+        // 内网明文 HTTP 固定 HTTP/1.1，避免 JDK 默认 HTTP_2 h2c 升级头被对端服务误判而丢弃请求体
+        this.httpClient = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(3)).build();
     }
 
     @Override

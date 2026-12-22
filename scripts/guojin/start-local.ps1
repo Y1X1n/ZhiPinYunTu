@@ -80,12 +80,13 @@ $aiPy = Join-Path $aiDir ".venv\Scripts\python.exe"
 if (-not (Test-Path (Join-Path $aiDir ".env"))) { Write-Warning "ai-service/.env missing: LLM features will report not configured." }
 # Load .env into process environment for child uvicorn (never printed)
 if (Test-Path (Join-Path $aiDir ".env")) {
-    Get-Content (Join-Path $aiDir ".env") | ForEach-Object {
+    [System.IO.File]::ReadAllLines((Join-Path $aiDir ".env"), [System.Text.Encoding]::UTF8) | ForEach-Object {
         if ($_ -match "^\s*([^#=\s]+)\s*=\s*(.*)\s*$") {
-            Set-Item -Path ("Env:" + $matches[1]) -Value $matches[2].Trim('"').Trim("'")
+            Set-Item -Path ("Env:" + $matches[1]) -Value $matches[2].Trim().Trim('"').Trim("'")
         }
     }
 }
+if ([string]::IsNullOrWhiteSpace($env:DEEPSEEK_API_KEY)) { Write-Warning "DEEPSEEK_API_KEY was not loaded from ai-service/.env; online LLM calls will return AI_NOT_CONFIGURED." }
 Start-Process $aiPy -ArgumentList @("-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8200") -WorkingDirectory $aiDir -WindowStyle Hidden -RedirectStandardOutput (Join-Path $LogDir "ai.out.log") -RedirectStandardError (Join-Path $LogDir "ai.err.log")
 Write-Host "Started ai-service on 8200"
 

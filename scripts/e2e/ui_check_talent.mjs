@@ -128,6 +128,23 @@ try {
     adm: await login('13800000000', 'Admin@123456'),
   };
 
+  // 0) 演示账号一键填充卡：5 个账号按钮齐全且点击回填手机号与密码
+  await nav(HR_BASE + '/login', 1200);
+  const fillRes = await evalJs(`(() => {
+    const btns = Array.from(document.querySelectorAll('button')).filter(b => /王人力|李投行|张面试|赵复核|陈研究/.test(b.textContent || ''));
+    if (btns.length !== 5) return { count: btns.length };
+    btns[0].click();
+    return { count: btns.length, clicked: true };
+  })()`);
+  await sleep(300);
+  const fillVals = await evalJs(`(() => {
+    const p = document.querySelector('input[placeholder="请输入手机号"]');
+    const pw = document.querySelector('input[placeholder="请输入密码（至少 8 位）"]');
+    return { phone: p ? p.value : '', pwLen: pw ? pw.value.length : 0 };
+  })()`);
+  rec('登录页演示账号一键填充卡 5 按钮可回填手机号与密码', fillRes?.count === 5 && fillVals?.phone === '13988000001' && fillVals?.pwLen >= 8, JSON.stringify({ fillRes, fillVals }));
+  await shot('ui_00_demo_login_fill.png');
+
   // 1) 五角色菜单权限与路由守卫
   const rolesSpec = [
     { key: 'hr', auth: acc.hr, must: ['人才管理工作台', '识人对练大厅', '人才盘点批次', '员工发展总览', '知识与胜任锚点库', '业务角色与数据权限'], mustNot: [] },

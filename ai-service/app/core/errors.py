@@ -210,6 +210,9 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
     """请求参数校验失败（FastAPI / pydantic）→ HTTP 422 统一错误体 ``VALIDATION_ERROR``。"""
     errors = exc.errors()
     first = errors[0] if errors else {}
+    body_keys = sorted(exc.body.keys()) if isinstance(exc.body, dict) else type(exc.body).__name__
+    logger.info("validation_failed path=%s locs=%s body_keys=%s", request.url.path,
+                [(list(e.get("loc", ())), e.get("type")) for e in errors[:5]], body_keys)
     loc_parts = [str(part) for part in first.get("loc", ()) if part not in ("body", "query", "path", "header")]
     location = ".".join(loc_parts)
     detail = str(first.get("msg", "参数不合法"))

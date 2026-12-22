@@ -155,6 +155,22 @@ def main() -> int:
     diff = hr.data("GET", f"/talent/kb/packages/{draft_pkg['id']}/diff/{base_pkg['id']}")
     counter.check(diff is not None, "知识包版本 diff 可查询")
 
+    rebuild_vec = hr.data("POST", "/talent/kb/vector/rebuild", body={"packageId": int(draft_pkg["id"])})
+    counter.check(rebuild_vec.get("itemCount", 0) > 0 and rebuild_vec.get("failedCount") == 0
+                  and rebuild_vec.get("syncedCount") == rebuild_vec.get("itemCount"),
+                  "知识包向量重灌全部真实写入 Milvus（failedCount=0 且 syncedCount=itemCount）", rebuild_vec)
+
+    real_search = httpx.post("http://127.0.0.1:8200/api/ai/talent-kb/search",
+                             headers={"X-Internal-Token": internal_token},
+                             json={"companyId": company_id, "packageId": int(draft_pkg["id"]),
+                                   "queryText": (anchor_item.get("title") or "个人行动 STAR")[:12], "topK": 5},
+                             timeout=30)
+    rs_json = real_search.json() if real_search.status_code == 200 else {}
+    counter.check(real_search.status_code == 200 and rs_json.get("retrievalMode") == "VECTOR"
+                  and len(rs_json.get("items") or []) >= 1,
+                  "向量检索真实从 Milvus 召回到已发布条目（retrievalMode=VECTOR 且 items 非空）",
+                  f"http={real_search.status_code} mode={rs_json.get('retrievalMode')} count={len(rs_json.get('items') or [])}")
+
     search_resp = httpx.post("http://127.0.0.1:8200/api/ai/talent-kb/search",
                              headers={"X-Internal-Token": internal_token},
                              json={"companyId": company_id, "packageId": int(base_pkg["id"]),
