@@ -85,10 +85,17 @@ def main() -> int:
     }, expect_code=None)
     counter.check(r_bad_scope.get("code") == 43103, "BIZ_MANAGER 不指定部门返回 43103", r_bad_scope)
 
-    created_role = hr.data("POST", "/talent/members/roles", body={
-        "userId": temp_uid, "roleCode": "INTERVIEWER", "scopeOrgId": None, "extraPermissions": [],
-    })
-    counter.check(created_role is not None, "指派 INTERVIEWER 成功")
+    pre_members = hr.data("GET", "/talent/members", params={"page": 1, "pageSize": 100})
+    existing_itv = next((x for x in pre_members["items"] if int(x["userId"]) == temp_uid and x["roleCode"] == "INTERVIEWER" and x.get("scopeOrgId") is None), None)
+    if existing_itv:
+        created_role = hr.data("PUT", f"/talent/members/roles/{existing_itv['id']}", body={
+            "scopeOrgId": None, "extraPermissions": [], "enabled": True, "expectedVersion": existing_itv["version"],
+        })
+    else:
+        created_role = hr.data("POST", "/talent/members/roles", body={
+            "userId": temp_uid, "roleCode": "INTERVIEWER", "scopeOrgId": None, "extraPermissions": [],
+        })
+    counter.check(created_role is not None, "指派（或重新启用）INTERVIEWER 成功")
     r_after_grant = temp_client.data("GET", "/talent/coach/scenarios")
     counter.check(isinstance(r_after_grant, list), "授予角色后立即可访问对练场景（无需重新登录）")
 
