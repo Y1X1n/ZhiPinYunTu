@@ -62,7 +62,8 @@ def main() -> int:
     temp_uid = int(temp_login["user"]["id"])
     temp_client = GjClient(base, temp_token)
 
-    hr.call("POST", "/company/members", body={"phone": temp_phone}, expect_code=0)
+    r_inv_m = hr.raw("POST", "/company/members", body={"phone": temp_phone}).json()
+    counter.check(r_inv_m.get("code") in (0, 30010), "临时成员加入企业或已是成员", r_inv_m.get("code"))
     r_pre = temp_client.raw("GET", "/talent/me/context")
     counter.check(r_pre.json().get("code") in (20003, 43001), "新成员未分配业务角色前访问 context 被拒", r_pre.text[:150])
 

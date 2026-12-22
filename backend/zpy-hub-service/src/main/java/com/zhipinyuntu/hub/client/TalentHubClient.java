@@ -146,7 +146,7 @@ public class TalentHubClient {
             HttpRequest request = baseBuilder(talentBaseUrl + path, traceId, INPUT_TIMEOUT)
                     .GET()
                     .build();
-            HttpResponse<String> response = httpClient.send(request,
+            HttpResponse<String> response = freshClient().send(request,
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             int status = response.statusCode();
             String raw = response.body();
@@ -180,6 +180,7 @@ public class TalentHubClient {
         } catch (HttpTimeoutException ex) {
             throw new TalentHubException(label + "超时: " + ex.getMessage(), true, null, ex);
         } catch (IOException ex) {
+            log.warn("{} IO 调用失败 type={} msg={}", label, ex.getClass().getName(), ex.getMessage(), ex);
             throw new TalentHubException(label + "网络异常: " + ex.getMessage(), true, null, ex);
         } catch (Exception ex) {
             throw new TalentHubException(label + "调用异常: " + ex.getMessage(), false, null, ex);
@@ -201,7 +202,7 @@ public class TalentHubClient {
                     .POST(HttpRequest.BodyPublishers.ofString(
                             objectMapper.writeValueAsString(body), StandardCharsets.UTF_8))
                     .build();
-            HttpResponse<String> response = httpClient.send(request,
+            HttpResponse<String> response = freshClient().send(request,
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             int status = response.statusCode();
             String raw = response.body();
@@ -219,6 +220,7 @@ public class TalentHubClient {
         } catch (HttpTimeoutException ex) {
             throw new TalentHubException(label + "超时: " + ex.getMessage(), true, null, ex);
         } catch (IOException ex) {
+            log.warn("{} IO 调用失败 type={} msg={}", label, ex.getClass().getName(), ex.getMessage(), ex);
             throw new TalentHubException(label + "网络异常: " + ex.getMessage(), true, null, ex);
         } catch (Exception ex) {
             throw new TalentHubException(label + "调用异常: " + ex.getMessage(), false, null, ex);
@@ -231,7 +233,7 @@ public class TalentHubClient {
                     .POST(HttpRequest.BodyPublishers.ofString(
                             objectMapper.writeValueAsString(body), StandardCharsets.UTF_8))
                     .build();
-            HttpResponse<String> response = httpClient.send(request,
+            HttpResponse<String> response = freshClient().send(request,
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             int status = response.statusCode();
             String raw = response.body();
@@ -266,6 +268,14 @@ public class TalentHubClient {
             log.warn("{} 调用异常，回写未确认成功: path={} error={}", label, path, ex.getMessage());
             throw new TalentHubException(label + "调用失败: " + ex.getMessage(), false, null, ex);
         }
+    }
+
+    /** 每次请求独立 HttpClient（不跨请求池化连接），彻底避免对端服务重启后复用陈旧 keep-alive 死连接。 */
+    private HttpClient freshClient() {
+        return HttpClient.newBuilder()
+                .connectTimeout(CONNECT_TIMEOUT)
+                .version(HttpClient.Version.HTTP_1_1)
+                .build();
     }
 
     private HttpRequest.Builder baseBuilder(String url, String traceId, Duration timeout) {
