@@ -1239,6 +1239,9 @@ public class CoachService {
         if (session.interviewerUserId() != null && session.interviewerUserId() == ctx.userId()) {
             return;
         }
+        if (!CoachConstants.ST_COMPLETED.equals(session.status())) {
+            throw new BizException(CommonErrorCode.FORBIDDEN, "对练未完成前仅本人可查看，管理者仅可查看已完成报告");
+        }
         TalentContext reviewCtx;
         try {
             reviewCtx = accessGuard.requireAny(TalentPermissionCatalog.COACH_REVIEW_ORG,

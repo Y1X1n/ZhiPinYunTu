@@ -120,8 +120,11 @@ def main() -> int:
             other_get = hr.raw("GET", f"/talent/coach/sessions/{sid}")
             counter.check(other_get.json().get("code") == 20003, "他人读取进行中的对练会话被拒绝（20003）", other_get.json().get("code"))
             other_au = hr.raw("GET", f"/talent/coach/sessions/{sid}/audio", params={"key": audio_key})
-            counter.check(other_au.status_code == 403 or other_au.json().get("code") == 20003,
-                          "他人下载本人对练录音被拒绝", other_au.status_code)
+            other_code = None
+            if other_au.headers.get("content-type", "").startswith("application/json"):
+                other_code = other_au.json().get("code")
+            counter.check(other_au.status_code == 403 or other_code == 20003,
+                          "他人下载本人对练录音被拒绝", (other_au.status_code, other_code))
 
     counter.section("C04 结束生成异步报告（Hub+LangGraph）与逐字证据/算分校验")
     v_end = itv.data("GET", f"/talent/coach/sessions/{sid}")["version"]
