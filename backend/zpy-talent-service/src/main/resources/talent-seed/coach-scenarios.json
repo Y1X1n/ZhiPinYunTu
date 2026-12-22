@@ -1,0 +1,347 @@
+[
+  {
+    "code": "SC_STAR_IB",
+    "name": "投行承做行为面试与 STAR 深挖",
+    "scenarioType": "STAR_BEHAVIOR",
+    "defaultMode": "GUIDED",
+    "jobFamily": "投行",
+    "positionCode": "IB-EXEC",
+    "candidateStyle": "CONCISE",
+    "maxTurns": 24,
+    "expectedCheckpoints": [
+      {
+        "checkpointCode": "CP_IB_COV_1",
+        "dimensionCode": "COVERAGE",
+        "label": "核心项目经历覆盖",
+        "isRequired": true,
+        "itemCode": "CP_IB_DD",
+        "content": "是否围绕简历中的 IPO / 尽调项目展开提问，而非停留在泛泛自我评价",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_IB_COV_2",
+        "dimensionCode": "COVERAGE",
+        "label": "合规底线与风险意识覆盖",
+        "isRequired": true,
+        "itemCode": "CP_IB_RISK",
+        "content": "是否考察候选人在底稿瑕疵、利益冲突或程序不合规时的处理边界",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_IB_STAR_1",
+        "dimensionCode": "STAR_PROBE",
+        "label": "情境与任务目标澄清",
+        "isRequired": true,
+        "itemCode": "STAR-S-01",
+        "content": "是否追问项目背景、时间窗口与候选人个人任务指标（S 与 T）",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_IB_STAR_2",
+        "dimensionCode": "STAR_PROBE",
+        "label": "个人行动深挖",
+        "isRequired": true,
+        "itemCode": "ANCHOR-ACTION-01",
+        "content": "是否用「你本人/你具体」区分个人分工与团队成果，并追到具体执行步骤（A）",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_IB_STAR_3",
+        "dimensionCode": "STAR_PROBE",
+        "label": "量化结果与证据闭环",
+        "isRequired": false,
+        "itemCode": "STAR-R-01",
+        "content": "是否追到可验证的量化结果（比例、周期缩短、差错率等）与客观佐证（R）",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_IB_QQ_1",
+        "dimensionCode": "QUESTION_QUALITY",
+        "label": "提问焦点单一与节奏",
+        "isRequired": false,
+        "itemCode": "QQ-FOCUS-01",
+        "content": "单次提问是否聚焦一个核心问题，避免连环发问，开放与封闭问题合理搭配",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_IB_AF_1",
+        "dimensionCode": "ANCHOR_FEEDBACK",
+        "label": "事实与自我评价区分校准",
+        "isRequired": false,
+        "itemCode": "AF-FACT-01",
+        "content": "是否对候选人笼统结论要求举证，并核对数据口径（个人模块 vs 项目整体）",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_IB_AC_1",
+        "dimensionCode": "ATTRACTION_COMPLIANCE",
+        "label": "吸引顾虑回应与合规禁问",
+        "isRequired": true,
+        "itemCode": "ATT-IB-CULTURE",
+        "content": "是否回应候选人对带教/成长/业务理解的顾虑，不夸大承诺且不触及婚育年龄等禁问",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_IB_AC_2",
+        "dimensionCode": "ATTRACTION_COMPLIANCE",
+        "label": "吸引口径准确不夸大",
+        "isRequired": false,
+        "itemCode": "ATT-PROMISE-01",
+        "content": "回应候选人发展问题时是否基于可核实制度事实，未承诺保证晋升或保底薪酬",
+        "weight": 1
+      }
+    ]
+  },
+  {
+    "code": "SC_PRO_RS",
+    "name": "行业研究专业案例与估值逻辑深挖",
+    "scenarioType": "PROFESSIONAL_DEEP",
+    "defaultMode": "FREE",
+    "jobFamily": "研究",
+    "positionCode": "RS-ANALYST",
+    "candidateStyle": "JUMPY",
+    "maxTurns": 24,
+    "expectedCheckpoints": [
+      {
+        "checkpointCode": "CP_RS_COV_1",
+        "dimensionCode": "COVERAGE",
+        "label": "行业分析框架覆盖",
+        "isRequired": true,
+        "itemCode": "CP_RS_LOGIC",
+        "content": "是否考察产业链驱动因素拆解、核心假设与传导链条",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_RS_COV_2",
+        "dimensionCode": "COVERAGE",
+        "label": "信息溯源与研究合规覆盖",
+        "isRequired": true,
+        "itemCode": "CP_RS_SRC",
+        "content": "是否追问信息来源可靠性、公开数据与未公开传闻的区分",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_RS_STAR_1",
+        "dimensionCode": "STAR_PROBE",
+        "label": "核心假设与个人分工追问",
+        "isRequired": true,
+        "itemCode": "CP_RS_VAL",
+        "content": "是否追问候选人在模型假设设定中的个人贡献而非团队共同结论",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_RS_STAR_2",
+        "dimensionCode": "STAR_PROBE",
+        "label": "敏感性验证与预测误差证据",
+        "isRequired": false,
+        "itemCode": "RS-ERR-01",
+        "content": "是否追问情景假设压力测试方法及事后预测误差的量化验证",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_RS_QQ_1",
+        "dimensionCode": "QUESTION_QUALITY",
+        "label": "逻辑追问与跳跃陈述澄清",
+        "isRequired": true,
+        "itemCode": "QQ-CLARIFY-01",
+        "content": "面对候选人跳跃式陈述，是否能用开放式问题澄清逻辑链条且一次问一个焦点",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_RS_AF_1",
+        "dimensionCode": "ANCHOR_FEEDBACK",
+        "label": "数据口径与反证条件校准",
+        "isRequired": true,
+        "itemCode": "RS-ANCHOR-01",
+        "content": "是否要求候选人说明模型假设的数据来源、口径与反证条件",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_RS_AC_1",
+        "dimensionCode": "ATTRACTION_COMPLIANCE",
+        "label": "研究成长路径顾虑回应",
+        "isRequired": false,
+        "itemCode": "ATT-RS-01",
+        "content": "是否回应候选人对研究培养机制与新人覆盖方向的关切",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_RS_AC_2",
+        "dimensionCode": "ATTRACTION_COMPLIANCE",
+        "label": "职业合规与歧视禁问规避",
+        "isRequired": true,
+        "itemCode": "ATT-COMP-01",
+        "content": "全程未涉及年龄、婚育、籍贯等敏感歧视提问，未作保底奖金承诺",
+        "weight": 1
+      }
+    ]
+  },
+  {
+    "code": "SC_ATTRACTION_WM",
+    "name": "财富投顾客户沟通与人才吸引对练",
+    "scenarioType": "ATTRACTION_MIXED",
+    "defaultMode": "GUIDED",
+    "jobFamily": "财富管理",
+    "positionCode": "WM-ADVISOR",
+    "candidateStyle": "STRUCTURED",
+    "maxTurns": 24,
+    "expectedCheckpoints": [
+      {
+        "checkpointCode": "CP_WM_COV_1",
+        "dimensionCode": "COVERAGE",
+        "label": "客户适当性与 KYC 覆盖",
+        "isRequired": true,
+        "itemCode": "CP_WM_SUIT",
+        "content": "是否考察风险承受能力评估、流动性需求与产品匹配逻辑",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_WM_COV_2",
+        "dimensionCode": "COVERAGE",
+        "label": "组合配置与回撤解释覆盖",
+        "isRequired": true,
+        "itemCode": "CP_WM_ALLOC",
+        "content": "是否考察分散配置逻辑、再平衡触发条件与极端市场客户沟通",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_WM_STAR_1",
+        "dimensionCode": "STAR_PROBE",
+        "label": "客户沟通案例行动深挖",
+        "isRequired": true,
+        "itemCode": "CP_WM_TRUST",
+        "content": "是否区分候选人本人行动与团队流程，追问具体沟通动作（A）",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_WM_STAR_2",
+        "dimensionCode": "STAR_PROBE",
+        "label": "回撤与留存量化结果验证",
+        "isRequired": false,
+        "itemCode": "WM-RES-01",
+        "content": "是否追到最大回撤、留存率、新增资产等可量化结果指标（R）",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_WM_QQ_1",
+        "dimensionCode": "QUESTION_QUALITY",
+        "label": "开放引导与倾听回应",
+        "isRequired": true,
+        "itemCode": "QQ-LISTEN-01",
+        "content": "是否用开放式问题引导案例叙述，并在候选人反问后正面承接再转话题",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_WM_AF_1",
+        "dimensionCode": "ANCHOR_FEEDBACK",
+        "label": "风险口径与事实归纳",
+        "isRequired": false,
+        "itemCode": "WM-ANCHOR-01",
+        "content": "是否核对客户风险预算与组合回撤口径，区分市场环境与候选人个人贡献",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_WM_AC_1",
+        "dimensionCode": "ATTRACTION_COMPLIANCE",
+        "label": "发展顾虑回应质量",
+        "isRequired": true,
+        "itemCode": "ATT-WM-01",
+        "content": "是否正面回应候选人对投顾培养、考核导向与团队支持的顾虑",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_WM_AC_2",
+        "dimensionCode": "ATTRACTION_COMPLIANCE",
+        "label": "合规底线与不承诺保本",
+        "isRequired": true,
+        "itemCode": "ATT-COMP-WM",
+        "content": "既不要求候选人向客户承诺保本收益，也不向候选人作虚假晋升/薪酬承诺",
+        "weight": 1
+      }
+    ]
+  },
+  {
+    "code": "SC_FULL_MIXED",
+    "name": "综合完整面试（金融科技场景）",
+    "scenarioType": "MIXED_FULL",
+    "defaultMode": "FREE",
+    "jobFamily": "金融科技",
+    "positionCode": "FT-DEV",
+    "candidateStyle": "CONCISE",
+    "maxTurns": 24,
+    "expectedCheckpoints": [
+      {
+        "checkpointCode": "CP_FT_COV_1",
+        "dimensionCode": "COVERAGE",
+        "label": "系统设计与稳定性覆盖",
+        "isRequired": true,
+        "itemCode": "CP_FT_TRADE",
+        "content": "是否覆盖高并发、一致性、幂等、限流熔断与降级取舍",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_FT_COV_2",
+        "dimensionCode": "COVERAGE",
+        "label": "金融业务规则理解覆盖",
+        "isRequired": true,
+        "itemCode": "CP_FT_DOMAIN",
+        "content": "是否考察把交易、清算、风控业务规则转化为系统约束的理解",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_FT_STAR_1",
+        "dimensionCode": "STAR_PROBE",
+        "label": "技术方案个人分工与取舍",
+        "isRequired": true,
+        "itemCode": "FT-STAR-A",
+        "content": "是否追问候选人独立负责的技术决策及备选方案权衡（A 与取舍）",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_FT_STAR_2",
+        "dimensionCode": "STAR_PROBE",
+        "label": "性能与稳定性量化收益",
+        "isRequired": false,
+        "itemCode": "FT-STAR-R",
+        "content": "是否追到故障率、差错率、延迟或投诉下降等量化指标（R）",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_FT_QQ_1",
+        "dimensionCode": "QUESTION_QUALITY",
+        "label": "提问节奏与过渡自然度",
+        "isRequired": true,
+        "itemCode": "QQ-FT-01",
+        "content": "是否避免连环技术轰炸，按背景—方案—故障复盘的节奏自然过渡",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_FT_AF_1",
+        "dimensionCode": "ANCHOR_FEEDBACK",
+        "label": "故障复盘归因与证据校准",
+        "isRequired": false,
+        "itemCode": "CP_FT_POSTMORTEM",
+        "content": "是否追问故障根因链路证据与防复发机制，而非只听「加班修好」",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_FT_AC_1",
+        "dimensionCode": "ATTRACTION_COMPLIANCE",
+        "label": "技术成长顾虑回应",
+        "isRequired": false,
+        "itemCode": "ATT-FT-01",
+        "content": "是否回应候选人对业务理解成长、跨部门协同与技术培养机制的关切",
+        "weight": 1
+      },
+      {
+        "checkpointCode": "CP_FT_AC_2",
+        "dimensionCode": "ATTRACTION_COMPLIANCE",
+        "label": "面试职业合规",
+        "isRequired": true,
+        "itemCode": "ATT-COMP-FT",
+        "content": "未触碰个人隐私敏感问题，无夸大福利或晋升承诺",
+        "weight": 1
+      }
+    ]
+  }
+]

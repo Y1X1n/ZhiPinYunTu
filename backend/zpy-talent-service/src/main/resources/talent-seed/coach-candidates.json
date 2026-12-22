@@ -1,0 +1,500 @@
+[
+  {
+    "code": "CAND_IB_01",
+    "label": "候选人 C-01",
+    "jobFamily": "投行",
+    "positionCode": "IB-EXEC",
+    "resumeSnapshot": {
+      "candidateCode": "C-01",
+      "candidateLabel": "候选人 C-01",
+      "educations": [
+        {
+          "school": "华东某财经大学（虚构）",
+          "major": "金融学",
+          "degree": "硕士",
+          "startDate": "2022-09",
+          "endDate": "2025-06"
+        }
+      ],
+      "experiences": [
+        {
+          "company": "某大型券商投资银行部（虚构实习）",
+          "title": "投行承做实习生",
+          "startDate": "2024-10",
+          "endDate": "2025-07",
+          "description": "参与股权融资项目的尽职调查资料整理、底稿归档与行业数据核对，熟悉发行上市审核问询流程与底稿质量要求。"
+        }
+      ],
+      "projects": [
+        {
+          "name": "制造企业 IPO 供应商核查支持（脱敏）",
+          "role": "项目组成员",
+          "startDate": "2025-03",
+          "endDate": "2025-06",
+          "description": "协助开展主要供应商尽职调查与交易真实性核查，负责部分访谈安排、资料收集与交叉比对底稿编制。"
+        }
+      ],
+      "skills": ["财务核查基础", "Excel 数据比对", "尽职调查底稿规范", "访谈纪要撰写"],
+      "summary": "具备投行承做实习经历，做事细致严谨，熟悉 IPO 核查基本流程，希望在股权融资一线持续积累项目经验。"
+    },
+    "publicFacts": [
+      {
+        "factKey": "PUB_IB01_1",
+        "text": "硕士毕业于金融学相关专业，曾在券商投资银行部实习，从事承做支持工作。"
+      },
+      {
+        "factKey": "PUB_IB01_2",
+        "text": "实习期间参与过制造企业 IPO 项目的供应商核查辅助工作，负责资料收集、访谈安排与底稿编制。"
+      },
+      {
+        "factKey": "PUB_IB01_3",
+        "text": "熟悉尽职调查基本流程与底稿规范，能使用 Excel 进行数据比对。"
+      }
+    ],
+    "hiddenLayers": [
+      {
+        "factKey": "F_IB01_S",
+        "triggerTags": ["S_BACKGROUND"],
+        "layerText": "当时情况是这样的：2025 年我作为项目组成员参与某高端装备制造企业科创板 IPO 项目，该企业报告期营收约 6 亿元，我在项目第三个月开始独立接手供应商核查模块。"
+      },
+      {
+        "factKey": "F_IB01_T",
+        "triggerTags": ["T_GOAL"],
+        "layerText": "当时给我的硬性任务是在两周内核完 42 家主要供应商的关联关系与交易真实性，交付标准是一次性满足质控复核要求，不能延误下一轮问询回复节点。"
+      },
+      {
+        "factKey": "F_IB01_A",
+        "triggerTags": ["A_PERSONAL_ACTION"],
+        "layerText": "我本人设计了供应商异常特征筛查清单和访谈提纲，从资料里筛出 7 家共用联系方式或注册地址的异常主体，独立带队完成 5 场补充访谈，并把银行流水、物流单据与工商股权信息逐项交叉比对，撰写了 18 页专项核查备忘录。"
+      },
+      {
+        "factKey": "F_IB01_R",
+        "triggerTags": ["R_QUANTIFIED_RESULT"],
+        "layerText": "最终结果是我们整个模块提前 3 天完成核查，推动剔除 2 家存在股权代持嫌疑的供应商，涉及采购交易占比合计约 4.6%，专项底稿一次性通过质控复核，未发生任何退回补正。"
+      }
+    ],
+    "attractionConcerns": [
+      {
+        "concernCode": "C1",
+        "questionHint": "如果加入团队，前两年主要是机械整理底稿，还是有机会真正理解发行人的业务逻辑？"
+      },
+      {
+        "concernCode": "C2",
+        "questionHint": "申报期项目强度高，团队对新人有没有导师带教和阶段性的反馈辅导？"
+      }
+    ]
+  },
+  {
+    "code": "CAND_IB_02",
+    "label": "候选人 C-02",
+    "jobFamily": "投行",
+    "positionCode": "IB-EXEC",
+    "resumeSnapshot": {
+      "candidateCode": "C-02",
+      "candidateLabel": "候选人 C-02",
+      "educations": [
+        {
+          "school": "北方某综合大学（虚构）",
+          "major": "会计学",
+          "degree": "本科",
+          "startDate": "2019-09",
+          "endDate": "2023-06"
+        }
+      ],
+      "experiences": [
+        {
+          "company": "某会计师事务所审计部（虚构经历）",
+          "title": "审计助理",
+          "startDate": "2023-07",
+          "endDate": "2025-09",
+          "description": "参与制造业企业年报审计与并购重组审计支持，负责货币资金、收入循环的实质性程序执行与底稿整理。"
+        }
+      ],
+      "projects": [
+        {
+          "name": "装备企业并购标的财务尽调（脱敏）",
+          "role": "现场执行成员",
+          "startDate": "2025-08",
+          "endDate": "2025-10",
+          "description": "协助对标的公司收入确认政策、期末大额交易与关联方往来执行核查程序，整理穿行测试底稿。"
+        }
+      ],
+      "skills": ["收入穿行测试", "CPA 会计与审计基础", "关联方核查", "财务数据分析"],
+      "summary": "审计与并购尽调背景，熟悉收入确认准则和底稿逻辑，正在转向投行并购重组业务方向。"
+    },
+    "publicFacts": [
+      {
+        "factKey": "PUB_IB02_1",
+        "text": "会计学本科背景，有会计师事务所审计助理工作经历，熟悉收入循环审计程序。"
+      },
+      {
+        "factKey": "PUB_IB02_2",
+        "text": "参与过装备制造企业并购标的财务尽调，协助执行收入确认核查与穿行测试底稿编制。"
+      },
+      {
+        "factKey": "PUB_IB02_3",
+        "text": "具备 CPA 会计与审计基础知识，熟悉关联方核查与财务数据分析方法。"
+      }
+    ],
+    "hiddenLayers": [
+      {
+        "factKey": "F_IB02_S",
+        "triggerTags": ["S_BACKGROUND"],
+        "layerText": "背景是某券商并购团队承接的一单高端装备企业收购项目，标的公司年营收约 3 亿元，我作为财务核查现场执行成员加入尽调小组。"
+      },
+      {
+        "factKey": "F_IB02_T",
+        "triggerTags": ["T_GOAL"],
+        "layerText": "我的任务是在 12 个工作日内完成标的近三个会计年度的收入截止性测试与关联交易穿透核查，给并购估值调整提供依据。"
+      },
+      {
+        "factKey": "F_IB02_A",
+        "triggerTags": ["A_PERSONAL_ACTION"],
+        "layerText": "我独立搭建了收入穿行测试抽样底稿，从年末与年初凭证中抽取 63 笔大额及异常样本，按合同、发票、回款、物流四流设计比对表，发现 3 笔期末突击确认收入线索后主动向现场负责人汇报并写进风险提示页。"
+      },
+      {
+        "factKey": "F_IB02_R",
+        "triggerTags": ["R_QUANTIFIED_RESULT"],
+        "layerText": "最终项目根据我们的核查结果调减提前确认收入约860万元，标的收入截止性测试差错率由 3.2% 降至 0.4%，核查报告提前 2 天提交且未收到补正问询。"
+      }
+    ],
+    "attractionConcerns": [
+      {
+        "concernCode": "C1",
+        "questionHint": "从审计转投行并购，团队对跨背景新人有没有业务培训或项目轮岗机会？"
+      }
+    ]
+  },
+  {
+    "code": "CAND_RS_01",
+    "label": "候选人 C-03",
+    "jobFamily": "研究",
+    "positionCode": "RS-ANALYST",
+    "resumeSnapshot": {
+      "candidateCode": "C-03",
+      "candidateLabel": "候选人 C-03",
+      "educations": [
+        {
+          "school": "南方某理工大学（虚构）",
+          "major": "材料科学与工程（辅修金融）",
+          "degree": "硕士",
+          "startDate": "2022-09",
+          "endDate": "2025-06"
+        }
+      ],
+      "experiences": [
+        {
+          "company": "某证券研究所新能源研究组（虚构实习）",
+          "title": "行业研究实习生",
+          "startDate": "2024-11",
+          "endDate": "2025-09",
+          "description": "协助跟踪锂电材料与动力电池产业链景气度，维护行业数据库、整理公司财报点评与定期报告数据更新。"
+        }
+      ],
+      "projects": [
+        {
+          "name": "锂电正极环节盈利预测模型维护（脱敏）",
+          "role": "核心参与成员",
+          "startDate": "2025-04",
+          "endDate": "2025-08",
+          "description": "参与正极材料公司盈利预测模型更新与估值敏感性测算，负责部分公开财报与行业价格数据整理。"
+        }
+      ],
+      "skills": ["财务建模", "Wind/公开数据库整理", "产业链分析", "估值敏感性分析"],
+      "summary": "材料与金融复合背景，对新能源产业链有实习跟踪经验，希望继续做行业基本面研究与深度报告撰写。"
+    },
+    "publicFacts": [
+      {
+        "factKey": "PUB_RS01_1",
+        "text": "材料专业硕士并辅修金融，曾在证券研究所新能源组实习跟踪锂电材料产业链。"
+      },
+      {
+        "factKey": "PUB_RS01_2",
+        "text": "实习中参与正极材料公司盈利预测模型维护与财报数据整理。"
+      },
+      {
+        "factKey": "PUB_RS01_3",
+        "text": "掌握财务建模、公开数据库整理与估值敏感性分析的基本方法。"
+      }
+    ],
+    "hiddenLayers": [
+      {
+        "factKey": "F_RS01_S",
+        "triggerTags": ["S_BACKGROUND"],
+        "layerText": "项目背景是在季报密集披露期，新能源组同时跟踪的标的中有多家正极材料公司盈利受碳酸锂价格波动剧烈影响，我负责其中重点公司的模型更新。"
+      },
+      {
+        "factKey": "F_RS01_T",
+        "triggerTags": ["T_GOAL"],
+        "layerText": "任务是在两周内完成 14 家核心标的盈利预测模型更新与估值敏感性测算，并支撑一篇产业链专题深度报告按期过会发布。"
+      },
+      {
+        "factKey": "F_RS01_A",
+        "triggerTags": ["A_PERSONAL_ACTION"],
+        "layerText": "我个人重新拆解了正极材料单吨净利传导模型，逐一跟踪这 14 家公司的季度排产与稼动率数据，设计了 3 组原材料价格情景假设，并通过多位产业渠道专家访谈交叉验证价格拐点，把假设调整依据写成模型附注。"
+      },
+      {
+        "factKey": "F_RS01_R",
+        "triggerTags": ["R_QUANTIFIED_RESULT"],
+        "layerText": "更新后这批标的的单季度盈利预测平均绝对误差从原来的 12.5% 收窄至 3.8%，专题报告比原定排期提前 2 天通过内部合规审核，成为组内季度策略会的核心引用框架。"
+      }
+    ],
+    "attractionConcerns": [
+      {
+        "concernCode": "C1",
+        "questionHint": "新人进研究部后一般多久能独立覆盖一家公司，前期有没有资深分析师一对一带模型？"
+      },
+      {
+        "concernCode": "C2",
+        "questionHint": "研究员的考核主要看报告数量还是深度研究质量与派点反馈？"
+      }
+    ]
+  },
+  {
+    "code": "CAND_WM_01",
+    "label": "候选人 C-04",
+    "jobFamily": "财富管理",
+    "positionCode": "WM-ADVISOR",
+    "resumeSnapshot": {
+      "candidateCode": "C-04",
+      "candidateLabel": "候选人 C-04",
+      "educations": [
+        {
+          "school": "华东某商学院（虚构）",
+          "major": "金融学（财富管理方向）",
+          "degree": "本科",
+          "startDate": "2020-09",
+          "endDate": "2024-06"
+        }
+      ],
+      "experiences": [
+        {
+          "company": "某股份制银行私人银行中心（虚构经历）",
+          "title": "财富顾问助理",
+          "startDate": "2024-07",
+          "endDate": "2026-01",
+          "description": "协助财富顾问开展客户持仓检视、产品净值跟踪与日常投教沟通，熟悉投资者适当性管理流程与合规双录要求。"
+        }
+      ],
+      "projects": [
+        {
+          "name": "市场波动期客户组合再平衡专项（脱敏）",
+          "role": "执行顾问助理",
+          "startDate": "2025-07",
+          "endDate": "2025-10",
+          "description": "参与重点客户资产配置再检视，协助制作组合风险收益归因材料与一对一沟通材料。"
+        }
+      ],
+      "skills": ["KYC 适当性管理", "资产配置基础", "基金组合归因", "客户沟通"],
+      "summary": "财富管理一线服务经验扎实，注重合规销售与长期客户陪伴，认同买方投顾理念。"
+    },
+    "publicFacts": [
+      {
+        "factKey": "PUB_WM01_1",
+        "text": "金融学财富管理方向本科，在银行私人银行中心担任财富顾问助理。"
+      },
+      {
+        "factKey": "PUB_WM01_2",
+        "text": "参与过市场波动期客户组合再平衡检视与沟通材料制作，熟悉适当性管理流程。"
+      },
+      {
+        "factKey": "PUB_WM01_3",
+        "text": "具备基金组合归因与 KYC 适当性管理基础，注重合规销售流程。"
+      }
+    ],
+    "hiddenLayers": [
+      {
+        "factKey": "F_WM01_S",
+        "triggerTags": ["S_BACKGROUND"],
+        "layerText": "当时正是一轮权益市场明显回调期，客户赎回焦虑情绪比较集中，我协助负责稳健与平衡型客户的持仓沟通工作。"
+      },
+      {
+        "factKey": "F_WM01_T",
+        "triggerTags": ["T_GOAL"],
+        "layerText": "给我的任务是在一个季度内完成名下 30 余位重点客户的持仓检视与再平衡沟通，守住风险承受能力匹配底线并控制组合回撤。"
+      },
+      {
+        "factKey": "F_WM01_A",
+        "triggerTags": ["A_PERSONAL_ACTION"],
+        "layerText": "我独立重做客户风险测评与流动性需求分层，为每户设计 3 档回撤情景下的股债与现金管理工具再平衡方案，逐户开展一对一回撤解释沟通，并整理了 22 份标准化资产检视报告供客户签字确认。"
+      },
+      {
+        "factKey": "F_WM01_R",
+        "triggerTags": ["R_QUANTIFIED_RESULT"],
+        "layerText": "调整后客户组合在同期市场回调中的最大回撤控制在 4.2%，重点客户季度留存率达到 96%，并带动客户新增转入可投资资产约1200万元。"
+      }
+    ],
+    "attractionConcerns": [
+      {
+        "concernCode": "C1",
+        "questionHint": "财富管理条线对新人投顾的专业培训体系是怎样的，会不会只看重短期产品销售指标？"
+      },
+      {
+        "concernCode": "C2",
+        "questionHint": "如果客户坚持要求保本保收益，团队合规上给一线顾问什么支持和话术指引？"
+      }
+    ]
+  },
+  {
+    "code": "CAND_FT_01",
+    "label": "候选人 C-05",
+    "jobFamily": "金融科技",
+    "positionCode": "FT-DEV",
+    "resumeSnapshot": {
+      "candidateCode": "C-05",
+      "candidateLabel": "候选人 C-05",
+      "educations": [
+        {
+          "school": "西南某电子科技大学（虚构）",
+          "major": "软件工程",
+          "degree": "本科",
+          "startDate": "2019-09",
+          "endDate": "2023-06"
+        }
+      ],
+      "experiences": [
+        {
+          "company": "某金融信息服务公司交易系统部（虚构经历）",
+          "title": "Java 研发工程师",
+          "startDate": "2023-07",
+          "endDate": "2026-02",
+          "description": "参与证券交易下单外围系统后端研发，负责订单接入接口、消息队列消费与日常线上问题排查。"
+        }
+      ],
+      "projects": [
+        {
+          "name": "核心下单链路高可用改造（脱敏）",
+          "role": "后端核心开发",
+          "startDate": "2025-05",
+          "endDate": "2025-08",
+          "description": "参与交易下单系统幂等与稳定性改造，负责订单接口开发与部分压测脚本编写。"
+        }
+      ],
+      "skills": ["Java 并发编程", "Redis", "消息队列", "分布式幂等设计", "线上故障排查"],
+      "summary": "有金融交易外围系统研发经验，关注系统稳定性与资金安全边界，希望进入券商核心金融科技团队。"
+    },
+    "publicFacts": [
+      {
+        "factKey": "PUB_FT01_1",
+        "text": "软件工程本科，做过金融交易外围系统 Java 后端研发，熟悉订单接入与消息队列。"
+      },
+      {
+        "factKey": "PUB_FT01_2",
+        "text": "参与过核心下单链路高可用改造项目，负责部分订单接口开发和压测脚本编写。"
+      },
+      {
+        "factKey": "PUB_FT01_3",
+        "text": "熟悉 Java 并发编程、Redis 与分布式幂等设计的基础原理。"
+      }
+    ],
+    "hiddenLayers": [
+      {
+        "factKey": "F_FT01_S",
+        "triggerTags": ["S_BACKGROUND"],
+        "layerText": "背景是当时大促与行情高峰时段集中申购，核心下单链路出现瞬时流量洪峰，部分节点出现重复消费与超时告警。"
+      },
+      {
+        "factKey": "F_FT01_T",
+        "triggerTags": ["T_GOAL"],
+        "layerText": "项目组给我的硬性任务是在 6 周封网窗口前完成下单链路幂等与熔断降级改造，要求压测峰值吞吐翻倍且不允许发生资金错账。"
+      },
+      {
+        "factKey": "F_FT01_A",
+        "triggerTags": ["A_PERSONAL_ACTION"],
+        "layerText": "我独立负责设计订单幂等键与状态机防重方案，落地基于 Redis 分布式锁与本地消息表的事务补偿机制，并编写了 26 个并发压测用例模拟部分节点宕机与消息重复投递场景，推动上下游统一幂等校验口径。"
+      },
+      {
+        "factKey": "F_FT01_R",
+        "triggerTags": ["R_QUANTIFIED_RESULT"],
+        "layerText": "改造上线后的行情高峰时段，订单接口超时率从 1.8% 降至 0.05%，重复扣款与超卖类客户投诉量下降 92%，此后全年未再发生重大交易一致性故障。"
+      }
+    ],
+    "attractionConcerns": [
+      {
+        "concernCode": "C1",
+        "questionHint": "金融科技研发岗平时更偏纯技术研发，还是有机会深入理解交易与风控业务规则？"
+      }
+    ]
+  },
+  {
+    "code": "CAND_FT_02",
+    "label": "候选人 C-06",
+    "jobFamily": "金融科技",
+    "positionCode": "FT-DEV",
+    "resumeSnapshot": {
+      "candidateCode": "C-06",
+      "candidateLabel": "候选人 C-06",
+      "educations": [
+        {
+          "school": "华中某综合大学（虚构）",
+          "major": "数据科学与大数据技术",
+          "degree": "本科",
+          "startDate": "2020-09",
+          "endDate": "2024-06"
+        }
+      ],
+      "experiences": [
+        {
+          "company": "某券商信息技术部外包驻场团队（虚构经历）",
+          "title": "数据开发工程师",
+          "startDate": "2024-07",
+          "endDate": "2026-01",
+          "description": "参与风控与合规数据集市数据清洗、调度任务维护及指标口径核对，使用 SQL 与 Python 开发数据处理脚本。"
+        }
+      ],
+      "projects": [
+        {
+          "name": "合规风控数据集市口径统一建设（脱敏）",
+          "role": "数据开发骨干",
+          "startDate": "2025-03",
+          "endDate": "2025-07",
+          "description": "负责多业务系统交易流水数据接入与核对规则配置，协助梳理部分风险指标计算逻辑。"
+        }
+      ],
+      "skills": ["SQL 调优", "Python 数据处理", "数据质量校验", "指标血缘梳理"],
+      "summary": "数据开发与风控数据集市经验，擅长跨系统数据口径核对与自动化校验，沟通协作意识好。"
+    },
+    "publicFacts": [
+      {
+        "factKey": "PUB_FT02_1",
+        "text": "数据科学专业本科，从事券商风控与合规数据集市的数据开发工作。"
+      },
+      {
+        "factKey": "PUB_FT02_2",
+        "text": "参与过多业务系统交易流水数据接入核对与风险指标计算逻辑梳理。"
+      },
+      {
+        "factKey": "PUB_FT02_3",
+        "text": "熟练使用 SQL 与 Python 编写数据处理与质量校验脚本。"
+      }
+    ],
+    "hiddenLayers": [
+      {
+        "factKey": "F_FT02_S",
+        "triggerTags": ["S_BACKGROUND"],
+        "layerText": "项目背景是风控合规部门反映多个业务系统上报的头寸和交易流水数据口径不一致，每日人工对账耗时很长且容易出错。"
+      },
+      {
+        "factKey": "F_FT02_T",
+        "triggerTags": ["T_GOAL"],
+        "layerText": "我领到的任务是两个月内打通 4 个业务系统的头寸与交易流水口径，实现每日开盘前准时自动生成风险日报并降低数据差异。"
+      },
+      {
+        "factKey": "F_FT02_A",
+        "triggerTags": ["A_PERSONAL_ACTION"],
+        "layerText": "我独立梳理并编写了 38 张核心源表的血缘与口径映射文档，设计了统一的数据质量校验规则配置与异常自动重跑脚本，并组织 6 场跨部门业务口径评审会逐条确认指标定义，推动业务部门签字固化口径。"
+      },
+      {
+        "factKey": "F_FT02_R",
+        "triggerTags": ["R_QUANTIFIED_RESULT"],
+        "layerText": "上线后跨系统数据核对差异率由 2.4% 降至 0.1%，每日风险报表产出时间较原手工流程缩短 45%，连续两个季度实现监管报送零迟报、零重报。"
+      }
+    ],
+    "attractionConcerns": [
+      {
+        "concernCode": "C1",
+        "questionHint": "数据开发岗在券商里是做支持后台，还是有机会参与核心风控平台建设与业务规则设计？"
+      }
+    ]
+  }
+]
