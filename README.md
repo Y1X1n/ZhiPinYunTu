@@ -2,6 +2,12 @@
 
 AI 驱动的智能招聘平台：招聘端 Web（PC）/ 应聘端 Web（H5）/ 管理端 Web（PC）+ Java 微服务 + Python AI 服务。
 
+> **国金证券「识人 · 盘点 · 发展」命题改造**：在原招聘底座上新增独立 `zpy-talent-service`（8110 / `talent_svc`）与 AI 模拟候选人对练、人才盘点规则引擎、证据门禁发展建议，以及 4 张真实 LangGraph 编排图。专项文档：
+> - [国金改造 PRD（范围/边界/25 表/页面/排期）](docs/PRD_GUOJIN_ADAPTATION.md) · [跨模块契约](docs/TALENT_CONTRACTS.md) · [项目实施方案](docs/guojin/实施方案.md)
+> - [规则与数据字典手册](docs/guojin/规则与数据字典手册.md) · [语音/情绪/非语言表达边界说明](docs/guojin/语音情绪与非语言表达边界说明.md) · [演示逐字稿与评委问答](docs/guojin/演示逐字稿与评委问答QA.md)
+>
+> **一键运行**：容器全栈模式用 `scripts/guojin/start-docker-demo.ps1`（自动构建并执行演示引导 `bootstrap_guojin_demo.py`，入口 `http://localhost:5173`）；本地进程联调用 `scripts/guojin/start-local.ps1`。演示 5 账号（密码 `Zpy@123456`）：王人力 `13988000001`、李投行 `13988000002`、张面试 `13988000003`、赵复核 `13988000004`、陈研究 `13988000005`。全部自带组织、岗位标准、简历、评价与发展数据均为虚构演示数据，AI 仅作训练与分析参考，人事决策由人作出。
+
 仓库：https://github.com/Y1X1n/ZhiPinYunTu （阶段性完成即 commit + push 到 `main`）
 
 - 产品需求文档：[docs/PRD.md](docs/PRD.md)（v1.8，决策 D1–D22 已全部确认）
