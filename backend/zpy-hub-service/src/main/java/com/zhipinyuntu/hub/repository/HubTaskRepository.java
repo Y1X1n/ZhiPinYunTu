@@ -24,6 +24,12 @@ public class HubTaskRepository {
     public static final String TASK_TYPE_INTERVIEW_QUESTIONS = "INTERVIEW_QUESTIONS";
     /** 任务类型：AI 面试评估（M2；zpy.interview.completed）。 */
     public static final String TASK_TYPE_INTERVIEW_EVALUATE = "INTERVIEW_EVALUATE";
+    /** 任务类型：国金对练报告评估（TALENT_CONTRACTS §5；zpy.talent.coach.completed）。 */
+    public static final String TASK_TYPE_TALENT_COACH_EVALUATE = "TALENT_COACH_EVALUATE";
+    /** 任务类型：国金盘点洞察（TALENT_CONTRACTS §5；zpy.talent.insight.requested）。 */
+    public static final String TASK_TYPE_TALENT_INVENTORY_INSIGHT = "TALENT_INVENTORY_INSIGHT";
+    /** 任务类型：国金发展建议（TALENT_CONTRACTS §5；zpy.talent.devplan.requested）。 */
+    public static final String TASK_TYPE_TALENT_DEV_PLAN = "TALENT_DEV_PLAN";
 
     private static final String COLUMNS =
             "id, task_type, biz_id, status, retry_count, error_msg, trace_id, output, created_at, updated_at";

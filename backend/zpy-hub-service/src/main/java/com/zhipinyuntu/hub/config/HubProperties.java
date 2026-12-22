@@ -13,6 +13,9 @@ public class HubProperties {
     /** application-service 地址（内部接口 match-status / match-result）。 */
     private String applicationServiceUrl = "http://127.0.0.1:8105";
 
+    /** talent-service 地址（国金人才域内部拉输入与结果回写接口）。 */
+    private String talentServiceUrl = "http://127.0.0.1:8110";
+
     /** AI 服务地址（匹配评估 POST /api/ai/matching/evaluate）。 */
     private String aiServiceUrl = "http://127.0.0.1:8200";
 
@@ -34,6 +37,14 @@ public class HubProperties {
 
     public void setApplicationServiceUrl(String applicationServiceUrl) {
         this.applicationServiceUrl = applicationServiceUrl;
+    }
+
+    public String getTalentServiceUrl() {
+        return talentServiceUrl;
+    }
+
+    public void setTalentServiceUrl(String talentServiceUrl) {
+        this.talentServiceUrl = talentServiceUrl;
     }
 
     public String getAiServiceUrl() {

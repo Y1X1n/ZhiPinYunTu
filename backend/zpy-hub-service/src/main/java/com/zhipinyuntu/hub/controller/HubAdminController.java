@@ -35,7 +35,8 @@ public class HubAdminController {
     /**
      * 中枢任务观测分页列表（created_at DESC；HUB-05）：
      * status（PENDING/RUNNING/DONE/FAILED，空=全部，非法 10002）、
-     * taskType（MATCH_EVALUATE / INTERVIEW_QUESTIONS / INTERVIEW_EVALUATE，空=全部，非法 10002）、
+     * taskType（MATCH_EVALUATE / INTERVIEW_QUESTIONS / INTERVIEW_EVALUATE / TALENT_COACH_EVALUATE /
+     * TALENT_INVENTORY_INSIGHT / TALENT_DEV_PLAN，空=全部，非法 10002）、
      * keyword 对 biz_id ILIKE；page 默认 1，pageSize 默认 10 最大 100。
      */
     @GetMapping("/tasks")

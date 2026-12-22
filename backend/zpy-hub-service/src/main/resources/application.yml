@@ -48,8 +48,9 @@ zpy:
   jwt:
     secret: ${JWT_SECRET:zpy-dev-jwt-secret-change-me-0123456789}
     expire-hours: ${JWT_EXPIRE_HOURS:168}
-  # 下游服务地址（M1_CONTRACTS §0 / §7）
+  # 下游服务地址（M1_CONTRACTS §0 / §7；国金人才域 TALENT_CONTRACTS §5）
   application-service-url: ${ZPY_APPLICATION_SERVICE_URL:http://127.0.0.1:8105}
+  talent-service-url: ${ZPY_TALENT_SERVICE_URL:http://127.0.0.1:8110}
   ai-service-url: ${AI_SERVICE_URL:http://127.0.0.1:8200}
   # 服务间内部接口 Token（@InternalApi 的 X-Internal-Token）
   internal-token: ${INTERNAL_TOKEN:zpy-internal-dev-token}
