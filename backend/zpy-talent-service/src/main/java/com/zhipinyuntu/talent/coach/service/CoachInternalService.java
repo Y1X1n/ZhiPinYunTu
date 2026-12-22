@@ -1,0 +1,462 @@
+package com.zhipinyuntu.talent.coach.service;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zhipinyuntu.common.error.BizException;
+import com.zhipinyuntu.common.error.CommonErrorCode;
+import com.zhipinyuntu.common.trace.TraceContext;
+import com.zhipinyuntu.talent.audit.TalentAuditService;
+import com.zhipinyuntu.talent.coach.CoachConstants;
+import com.zhipinyuntu.talent.coach.JsonSupport;
+import com.zhipinyuntu.talent.coach.domain.CoachSessionRow;
+import com.zhipinyuntu.talent.coach.repository.CoachJdbcRepository;
+import com.zhipinyuntu.talent.coach.repository.CoachSessionDocRepository;
+import com.zhipinyuntu.talent.error.TalentErrorCode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * COACH 内部接口业务（供 Hub 拉取评估输入、回写报告；控制器以 @InternalApi + X-Internal-Token 鉴权，不走用户守卫）。
+ */
+@Service
+public class CoachInternalService {
+
+    private static final Logger log = LoggerFactory.getLogger(CoachInternalService.class);
+    private static final BigDecimal SCORE_TOLERANCE = new BigDecimal("0.1");
+
+    private final CoachJdbcRepository repo;
+    private final CoachSessionDocRepository docRepo;
+    private final CoachRuleEngine ruleEngine;
+    private final CoachOfflineReportGenerator offlineReportGenerator;
+    private final TalentAuditService auditService;
+    private final ObjectMapper objectMapper;
+    private final TransactionTemplate transactionTemplate;
+
+    public CoachInternalService(CoachJdbcRepository repo,
+                                CoachSessionDocRepository docRepo,
+                                CoachRuleEngine ruleEngine,
+                                CoachOfflineReportGenerator offlineReportGenerator,
+                                TalentAuditService auditService,
+                                ObjectMapper objectMapper,
+                                PlatformTransactionManager transactionManager) {
+        this.repo = repo;
+        this.docRepo = docRepo;
+        this.ruleEngine = ruleEngine;
+        this.offlineReportGenerator = offlineReportGenerator;
+        this.auditService = auditService;
+        this.objectMapper = objectMapper;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+    }
+
+    // ------------------------------------------------------------------
+    // GET /{id}/eval-input
+    // ------------------------------------------------------------------
+
+    public Map<String, Object> buildEvalInput(long sessionId) {
+        CoachSessionRow session = repo.findSessionGlobal(sessionId);
+        if (session == null) {
+            throw new BizException(TalentErrorCode.COACH_SESSION_NOT_FOUND);
+        }
+        Map<String, Object> data = buildEvalInputForSession(session);
+        repo.updateRuleMetrics(sessionId, JsonSupport.toJson(data.get("ruleMetrics")));
+        return data;
+    }
+
+    /**
+     * 组装 AI `/api/ai/coach/evaluate` 完整请求体（同时把 ruleMetrics 放在 data.ruleMetrics 便于审计展示）。
+     */
+    public Map<String, Object> buildEvalInputForSession(CoachSessionRow session) {
+        Map<String, Object> doc = docRepo.findOrInitDoc(session.id(), session.companyId(), session.interviewerUserId());
+        List<Map<String, Object>> mongoTurns = new ArrayList<>(CoachSessionDocRepository.turnsOf(doc));
+        mongoTurns.sort(Comparator.comparingInt(t -> {
+            Integer n = JsonSupport.intOrNull(t.get("turnNo"));
+            return n == null ? Integer.MAX_VALUE : n;
+        }));
+
+        List<Map<String, Object>> turnsForAi = new ArrayList<>();
+        for (Map<String, Object> t : mongoTurns) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("turnNo", t.get("turnNo"));
+            item.put("interviewerText", JsonSupport.textOrDefault(t.get("text"), ""));
+            item.put("candidateText", JsonSupport.textOrDefault(t.get("candidateText"), ""));
+            item.put("candidateQuestion", t.get("candidateQuestion"));
+            item.put("ruleTags", JsonSupport.toStringList(t.get("ruleTags")));
+            turnsForAi.add(item);
+        }
+
+        Map<String, Object> scenarioSnapshot = JsonSupport.parseMap(session.scenarioSnapshotJson());
+        scenarioSnapshot.remove("clientRequestKey");
+        if (!scenarioSnapshot.containsKey("scenarioName")) {
+            scenarioSnapshot.put("scenarioName", scenarioSnapshot.getOrDefault("name", "对练场景"));
+        }
+
+        Map<String, Object> ruleConfigJsonMap = loadRawRuleConfig(session);
+        int perSensitive = 10;
+        int perPromise = 10;
+        if (ruleConfigJsonMap.get("sensitiveDeductionPerHit") instanceof Number n) {
+            perSensitive = Math.max(0, Math.min(100, n.intValue()));
+        }
+        if (ruleConfigJsonMap.get("promiseDeductionPerHit") instanceof Number n) {
+            perPromise = Math.max(0, Math.min(100, n.intValue()));
+        }
+        Map<String, Object> ruleMetrics = ruleEngine.computeRuleMetrics(mongoTurns, perSensitive, perPromise);
+        ruleMetrics.put("sensitiveLexiconNote", "Java 确定性本地禁问正则 + 锁定 ATTRACTION 禁承诺正则统计");
+
+        List<Map<String, Object>> expectedCheckpoints = JsonSupport.asListOfMaps(scenarioSnapshot.get("expectedCheckpoints"));
+        List<Map<String, Object>> anchorItems = repo.findKbItems(session.companyId(), session.kbPackageId(),
+                List.of("ANCHOR"), true);
+        Map<String, Map<String, String>> anchorLevelsByDim = ruleEngine.buildAnchorLevelsByDimension(anchorItems);
+
+        Set<String> itemCodes = new LinkedHashSet<>();
+        for (Map<String, Object> cp : expectedCheckpoints) {
+            String code = JsonSupport.textOrNull(cp.get("itemCode"));
+            if (code != null && !code.isBlank()) {
+                itemCodes.add(code);
+            }
+        }
+        Map<String, Map<String, Object>> kbItemsByCode = new LinkedHashMap<>();
+        for (Map<String, Object> kbItem : repo.findKbItemsByCode(session.companyId(), session.kbPackageId(),
+                new ArrayList<>(itemCodes))) {
+            kbItemsByCode.put(String.valueOf(kbItem.get("itemCode")), kbItem);
+        }
+
+        List<Map<String, Object>> rubricItems = ruleEngine.buildRubricItems(expectedCheckpoints, kbItemsByCode, anchorLevelsByDim);
+
+        Map<String, Object> deductions = JsonSupport.asMap(ruleMetrics.get("dimensionDeductions"));
+        int attractionDeduction = deductions.get(CoachConstants.DIM_ATTRACTION_COMPLIANCE) instanceof Number n
+                ? n.intValue() : 0;
+        String rawConfigJson = ruleConfigJsonMap.isEmpty() ? null : JsonSupport.toJson(ruleConfigJsonMap);
+        Map<String, Object> ruleConfigSnapshot = ruleEngine.buildRuleConfigSnapshot(rawConfigJson, ruleMetrics, attractionDeduction);
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("traceId", session.traceId() != null && !session.traceId().isBlank()
+                ? session.traceId() : TraceContext.currentOrCreate());
+        data.put("sessionId", session.id());
+        data.put("kbPackageId", session.kbPackageId());
+        data.put("turns", turnsForAi);
+        data.put("scenarioSnapshot", scenarioSnapshot);
+        data.put("rubricItems", rubricItems);
+        data.put("ruleConfigSnapshot", ruleConfigSnapshot);
+        data.put("ruleMetrics", ruleMetrics);
+        return data;
+    }
+
+    private Map<String, Object> loadRawRuleConfig(CoachSessionRow session) {
+        if (session.ruleConfigId() == null) {
+            return new LinkedHashMap<>();
+        }
+        String raw = repo.findRuleConfigJson(session.companyId(), session.ruleConfigId());
+        return raw == null ? new LinkedHashMap<>() : JsonSupport.parseMap(raw);
+    }
+
+    // ------------------------------------------------------------------
+    // POST /{id}/report-result
+    // ------------------------------------------------------------------
+
+    public Map<String, Object> applyReportResult(long sessionId, JsonNode body) {
+        JsonNode safeBody = body != null && body.isObject() ? body : objectMapper.createObjectNode();
+        String taskToken = safeBody.path("taskToken").asText("").trim();
+        if (taskToken.isEmpty()) {
+            return notApplied("TOKEN_MISSING");
+        }
+        CoachSessionRow session = repo.findSessionGlobal(sessionId);
+        if (session == null) {
+            return notApplied("SESSION_NOT_FOUND");
+        }
+
+        String statusParam = safeBody.path("status").asText("").trim().toUpperCase();
+        if (!"DONE".equals(statusParam) && !"FAILED".equals(statusParam)) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "status 须为 DONE 或 FAILED");
+        }
+
+        // 迟到/旧 token 或状态不匹配：幂等忽略，HTTP 200 code=0
+        if (!CoachConstants.ST_GENERATING_REPORT.equals(session.status())
+                || session.activeReportToken() == null
+                || !session.activeReportToken().equals(taskToken)) {
+            log.info("忽略迟到或状态不匹配的 COACH 报告回写 sessionId={} status={}", sessionId, session.status());
+            return notApplied("STALE_OR_STATUS_MISMATCH");
+        }
+
+        if ("FAILED".equals(statusParam)) {
+            String errorMessage = sanitizeErrorMessage(safeBody.path("errorMessage").asText("报告生成失败，请稍后重试"));
+            Map<String, Object> result = transactionTemplate.execute(st -> {
+                int updated = repo.updateReportResultFailed(sessionId, taskToken, errorMessage);
+                if (updated != 1) {
+                    return notApplied("STALE_OR_STATUS_MISMATCH");
+                }
+                auditService.record(session.companyId(), null, "SYSTEM", "COACH_REPORT_FAILED",
+                        "COACH_SESSION", String.valueOf(sessionId),
+                        "对练报告生成失败回写 sessionId=" + sessionId, null);
+                Map<String, Object> ok = new LinkedHashMap<>();
+                ok.put("applied", true);
+                ok.put("id", sessionId);
+                ok.put("status", CoachConstants.ST_REPORT_FAILED);
+                ok.put("reportStatus", "FAILED");
+                return ok;
+            });
+            return result != null ? result : notApplied("STALE_OR_STATUS_MISMATCH");
+        }
+
+        // status == DONE
+        Map<String, Object> reportObj = extractReportObject(safeBody);
+        List<Map<String, Object>> dimensionScores = extractDimensionScores(safeBody, reportObj, session);
+        BigDecimal recomputed = ruleEngine.computeOverallScore(dimensionScores);
+
+        BigDecimal reported = null;
+        JsonNode overallNode = safeBody.get("overallScore");
+        if (overallNode != null && overallNode.isNumber()) {
+            reported = overallNode.decimalValue();
+        } else if (reportObj.get("overallScore") instanceof Number || reportObj.get("overallScore") instanceof String) {
+            reported = ruleEngine.toBigDecimal(reportObj.get("overallScore"));
+        }
+
+        Map<String, Object> guardReport = new LinkedHashMap<>();
+        JsonNode grNode = safeBody.get("guardReport");
+        if (grNode != null && grNode.isObject()) {
+            guardReport.putAll(objectMapper.convertValue(grNode, new TypeReference<Map<String, Object>>() {
+            }));
+        } else if (reportObj.get("guardReport") instanceof Map<?, ?> m) {
+            guardReport.putAll(JsonSupport.asMap(m));
+        }
+        List<Object> warnings = new ArrayList<>();
+        Object wObj = guardReport.get("warnings");
+        if (wObj instanceof List<?> list) {
+            warnings.addAll(list);
+        }
+        if (reported == null || reported.subtract(recomputed).abs().compareTo(SCORE_TOLERANCE) > 0) {
+            String warning = "overallScore 已由 Java 按 Σ(adjustedScore*weight)/Σ(weight) 重算覆盖：传入值 "
+                    + (reported == null ? "缺失" : reported.toPlainString()) + "，重算值 " + recomputed.toPlainString();
+            warnings.add(warning);
+            guardReport.put("overallScoreRecalculated", true);
+            guardReport.put("reportedOverallScore", reported);
+            guardReport.put("recomputedOverallScore", recomputed);
+        }
+        guardReport.put("warnings", warnings);
+
+        // 确保 report_json 平铺包含核心字段与固定边界文案
+        putDefaultList(reportObj, "checkpoints");
+        putDefaultList(reportObj, "missedCheckpoints");
+        putDefaultList(reportObj, "strengths");
+        putDefaultList(reportObj, "improvementSuggestions");
+        if (!(reportObj.get("attractionFeedback") instanceof Map<?, ?>)) {
+            reportObj.put("attractionFeedback", new LinkedHashMap<String, Object>());
+        }
+        reportObj.putIfAbsent("summary", "");
+        reportObj.put("overallScore", recomputed);
+        reportObj.put("dimensionScores", dimensionScores);
+        reportObj.put("boundaryNotice", CoachConstants.BOUNDARY_NOTICE);
+
+        Map<String, Object> inputMeta = buildEvalInputForSession(session);
+        Map<String, Object> ruleMetrics = JsonSupport.asMap(inputMeta.get("ruleMetrics"));
+        if (reported != null) {
+            ruleMetrics.put("reportedOverallScore", reported);
+        }
+        ruleMetrics.put("recomputedOverallScore", recomputed);
+
+        String aiModel = truncate(firstNonBlank(textOrNull(safeBody.get("model")),
+                textOrNull(reportObj.get("model")), CoachConstants.OFFLINE_MODEL), 64);
+        String promptVersion = truncate(firstNonBlank(textOrNull(safeBody.get("promptVersion")),
+                textOrNull(reportObj.get("promptVersion")), "AI-CCH-02:v1"), 64);
+        String traceId = truncate(firstNonBlank(textOrNull(safeBody.get("traceId")), session.traceId(),
+                TraceContext.currentOrCreate()), 64);
+
+        String dsJson = JsonSupport.toJson(dimensionScores);
+        String rmJson = JsonSupport.toJson(ruleMetrics);
+        String rjJson = JsonSupport.toJson(reportObj);
+        String grJson = JsonSupport.toJson(guardReport);
+
+        Map<String, Object> result = transactionTemplate.execute(st -> {
+            int updated = repo.updateReportResultDone(sessionId, taskToken, recomputed, dsJson, rmJson,
+                    rjJson, grJson, aiModel, promptVersion, traceId);
+            if (updated != 1) {
+                return notApplied("STALE_OR_STATUS_MISMATCH");
+            }
+            auditService.record(session.companyId(), null, "SYSTEM", "COACH_REPORT_COMPLETED",
+                    "COACH_SESSION", String.valueOf(sessionId),
+                    "对练报告生成完成 sessionId=" + sessionId + " overallScore=" + recomputed.toPlainString(), null);
+            Map<String, Object> ok = new LinkedHashMap<>();
+            ok.put("applied", true);
+            ok.put("id", sessionId);
+            ok.put("status", CoachConstants.ST_COMPLETED);
+            ok.put("reportStatus", "DONE");
+            ok.put("overallScore", recomputed);
+            return ok;
+        });
+        return result != null ? result : notApplied("STALE_OR_STATUS_MISMATCH");
+    }
+
+    /**
+     * 离线规则模式同步生成报告（status 已为 GENERATING_REPORT 且 token 匹配时落 COMPLETED/DONE）。
+     */
+    public boolean completeWithOfflineReport(long sessionId, String reportToken) {
+        CoachSessionRow session = repo.findSessionGlobal(sessionId);
+        if (session == null || !CoachConstants.ST_GENERATING_REPORT.equals(session.status())
+                || session.activeReportToken() == null || !session.activeReportToken().equals(reportToken)) {
+            return false;
+        }
+        Map<String, Object> doc = docRepo.findOrInitDoc(sessionId, session.companyId(), session.interviewerUserId());
+        List<Map<String, Object>> turns = CoachSessionDocRepository.turnsOf(doc);
+        Map<String, Object> input = buildEvalInputForSession(session);
+        Map<String, Object> report = offlineReportGenerator.generate(turns,
+                JsonSupport.asListOfMaps(input.get("rubricItems")),
+                JsonSupport.asMap(input.get("ruleConfigSnapshot")),
+                attractionConcernsOf(session));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> dimensionScores = (List<Map<String, Object>>) report.get("dimensionScores");
+        BigDecimal overall = ruleEngine.computeOverallScore(dimensionScores);
+        Map<String, Object> ruleMetrics = JsonSupport.asMap(input.get("ruleMetrics"));
+
+        Map<String, Object> guard = new LinkedHashMap<>();
+        if (report.get("guardReport") instanceof Map<?, ?> m) {
+            guard.putAll(JsonSupport.asMap(m));
+        }
+
+        Boolean ok = transactionTemplate.execute(st -> {
+            int updated = repo.updateReportResultDone(sessionId, reportToken, overall,
+                    JsonSupport.toJson(dimensionScores), JsonSupport.toJson(ruleMetrics),
+                    JsonSupport.toJson(report), JsonSupport.toJson(guard),
+                    CoachConstants.OFFLINE_MODEL, CoachConstants.OFFLINE_PROMPT_VERSION,
+                    session.traceId() != null ? session.traceId() : TraceContext.currentOrCreate());
+            if (updated != 1) {
+                return false;
+            }
+            auditService.record(session.companyId(), session.interviewerUserId(), "USER", "COACH_REPORT_COMPLETED",
+                    "COACH_SESSION", String.valueOf(sessionId),
+                    "离线规则模式生成对练报告 sessionId=" + sessionId + " overallScore=" + overall.toPlainString(), null);
+            return true;
+        });
+        return Boolean.TRUE.equals(ok);
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> attractionConcernsOf(CoachSessionRow session) {
+        Map<String, Object> persona = JsonSupport.parseMap(session.candidatePersonaSnapshotJson());
+        return JsonSupport.asListOfMaps(persona.get("attractionConcerns"));
+    }
+
+    private Map<String, Object> extractReportObject(JsonNode body) {
+        JsonNode r = body.get("report");
+        if (r != null && r.isObject() && r.size() > 0) {
+            return objectMapper.convertValue(r, new TypeReference<LinkedHashMap<String, Object>>() {
+            });
+        }
+        if (body.has("checkpoints") || body.has("summary")) {
+            Map<String, Object> m = objectMapper.convertValue(body, new TypeReference<LinkedHashMap<String, Object>>() {
+            });
+            m.remove("taskToken");
+            m.remove("status");
+            m.remove("errorMessage");
+            return m;
+        }
+        throw new BizException(CommonErrorCode.PARAM_INVALID, "status=DONE 时 report 对象不能为空");
+    }
+
+    private List<Map<String, Object>> extractDimensionScores(JsonNode body, Map<String, Object> reportObj,
+                                                             CoachSessionRow session) {
+        List<Map<String, Object>> raw = new ArrayList<>();
+        JsonNode dsNode = body.get("dimensionScores");
+        if (dsNode != null && dsNode.isArray() && dsNode.size() > 0) {
+            raw = objectMapper.convertValue(dsNode, new TypeReference<List<Map<String, Object>>>() {
+            });
+        } else if (reportObj.get("dimensionScores") instanceof List<?> list) {
+            raw = JsonSupport.asListOfMaps(list);
+        }
+        if (raw.isEmpty()) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "status=DONE 时 dimensionScores 数组不能为空");
+        }
+        Map<String, Object> weights = JsonSupport.asMap(ruleEngine.buildRuleConfigSnapshot(
+                session.ruleConfigId() == null ? null
+                        : repo.findRuleConfigJson(session.companyId(), session.ruleConfigId()),
+                null, 0).get("weights"));
+
+        List<Map<String, Object>> normalized = new ArrayList<>();
+        for (Map<String, Object> d : raw) {
+            String dim = JsonSupport.textOrNull(d.get("dimensionCode"));
+            if (dim == null || dim.isBlank()) {
+                continue;
+            }
+            BigDecimal weight = d.get("weight") instanceof Number || d.get("weight") instanceof String
+                    ? ruleEngine.toBigDecimal(d.get("weight"))
+                    : ruleEngine.toBigDecimal(weights.get(dim));
+            BigDecimal rawScore = d.get("rawScore") != null ? ruleEngine.toBigDecimal(d.get("rawScore")) : null;
+            BigDecimal adjusted = d.get("adjustedScore") != null ? ruleEngine.toBigDecimal(d.get("adjustedScore")) : rawScore;
+            if (adjusted == null) {
+                adjusted = BigDecimal.ZERO;
+            }
+            if (rawScore == null) {
+                rawScore = adjusted;
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("dimensionCode", dim);
+            item.put("dimensionName", JsonSupport.textOrDefault(d.get("dimensionName"),
+                    CoachConstants.DIMENSION_NAMES.getOrDefault(dim, dim)));
+            item.put("weight", weight);
+            item.put("rawScore", rawScore);
+            item.put("adjustedScore", adjusted);
+            normalized.add(item);
+        }
+        if (normalized.isEmpty()) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "dimensionScores 缺少有效 dimensionCode");
+        }
+        return normalized;
+    }
+
+    private Map<String, Object> notApplied(String reason) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("applied", false);
+        m.put("reason", reason);
+        return m;
+    }
+
+    private static String sanitizeErrorMessage(String raw) {
+        String s = (raw == null || raw.isBlank() ? "AI 报告生成失败，请点击重新生成或返回继续对练" : raw)
+                .replaceAll("[\\r\\n\\t]+", " ").trim();
+        return truncate(s, 480);
+    }
+
+    private static String truncate(String s, int max) {
+        if (s == null || s.length() <= max) {
+            return s;
+        }
+        return s.substring(0, max);
+    }
+
+    private static String firstNonBlank(String... vals) {
+        for (String s : vals) {
+            if (s != null && !s.isBlank()) {
+                return s.trim();
+            }
+        }
+        return null;
+    }
+
+    private static String textOrNull(Object o) {
+        if (o == null) {
+            return null;
+        }
+        if (o instanceof JsonNode n) {
+            return n.isNull() ? null : (n.isTextual() ? n.asText() : n.toString());
+        }
+        return String.valueOf(o);
+    }
+
+    private static void putDefaultList(Map<String, Object> map, String key) {
+        if (!(map.get(key) instanceof List<?>)) {
+            map.put(key, new ArrayList<>());
+        }
+    }
+}
