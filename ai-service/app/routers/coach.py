@@ -18,7 +18,7 @@ from fastapi import APIRouter, Body, Header
 from pydantic import BaseModel, ValidationError
 
 from app.core.errors import AIError
-from app.core.internal_auth import INTERNAL_TOKEN_HEADER, verify_internal_token
+from app.core.internal_auth import INTERNAL_TOKEN_HEADER, internal_guard, verify_internal_token
 from app.schemas.common import DEFAULT_ERROR_RESPONSES
 from app.schemas.coach_talent import CoachEvalRequest, CoachTurnRequest
 from app.services.coach_talent import run_coach_eval, run_coach_turn
@@ -54,6 +54,7 @@ def _parse_request(raw: Any, schema: type[BaseModel], requirement: str, trace_id
     "/turn",
     responses=DEFAULT_ERROR_RESPONSES,
     summary="AI 候选人单轮动态应答（AI-CCH-01）",
+    dependencies=[internal_guard("AI-CCH-01")],
 )
 async def create_coach_turn(
     raw: Any = Body(default=None),
@@ -69,6 +70,7 @@ async def create_coach_turn(
     "/evaluate",
     responses=DEFAULT_ERROR_RESPONSES,
     summary="对练报告评估（AI-CCH-02）",
+    dependencies=[internal_guard("AI-CCH-02")],
 )
 async def evaluate_coach_session(
     raw: Any = Body(default=None),

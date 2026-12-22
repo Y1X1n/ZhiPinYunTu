@@ -8,12 +8,21 @@ from __future__ import annotations
 
 import hmac
 
-from fastapi import Header
+from fastapi import Depends, Header
 
 from app.core.config import get_settings
 from app.core.errors import AIError
 
 INTERNAL_TOKEN_HEADER = "X-Internal-Token"
+
+
+def internal_guard(requirement: str):
+    """路由装饰器 dependencies 用鉴权依赖：FastAPI 保证依赖先于请求体 Pydantic 校验执行。"""
+
+    async def _dep(x_internal_token: str | None = Header(default=None, alias=INTERNAL_TOKEN_HEADER)) -> None:
+        verify_internal_token(x_internal_token, requirement)
+
+    return Depends(_dep)
 
 
 def verify_internal_token(token: str | None, requirement: str) -> None:

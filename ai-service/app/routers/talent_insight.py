@@ -11,7 +11,7 @@ from typing import Any
 
 from fastapi import APIRouter, Header
 
-from app.core.internal_auth import INTERNAL_TOKEN_HEADER, verify_internal_token
+from app.core.internal_auth import INTERNAL_TOKEN_HEADER, internal_guard, verify_internal_token
 from app.schemas.common import DEFAULT_ERROR_RESPONSES
 from app.schemas.talent_insight import DevelopmentInsightRequest, InventoryInsightRequest
 from app.services import talent_insight as talent_insight_service
@@ -19,7 +19,7 @@ from app.services import talent_insight as talent_insight_service
 router = APIRouter(prefix="/api/ai/talent-insight", tags=["人才洞察与发展 AI-INV/AI-DVP"])
 
 
-@router.post("/inventory", responses=DEFAULT_ERROR_RESPONSES, summary="盘点三分类洞察（AI-INV-01）")
+@router.post("/inventory", responses=DEFAULT_ERROR_RESPONSES, summary="盘点三分类洞察（AI-INV-01）", dependencies=[internal_guard("AI-INV-01")])
 async def inventory_insight(
     payload: InventoryInsightRequest,
     x_internal_token: str | None = Header(default=None, alias=INTERNAL_TOKEN_HEADER),
@@ -28,7 +28,7 @@ async def inventory_insight(
     return await talent_insight_service.generate_inventory_insight(payload)
 
 
-@router.post("/development", responses=DEFAULT_ERROR_RESPONSES, summary="员工发展建议草稿（AI-DVP-01）")
+@router.post("/development", responses=DEFAULT_ERROR_RESPONSES, summary="员工发展建议草稿（AI-DVP-01）", dependencies=[internal_guard("AI-DVP-01")])
 async def development_insight(
     payload: DevelopmentInsightRequest,
     x_internal_token: str | None = Header(default=None, alias=INTERNAL_TOKEN_HEADER),

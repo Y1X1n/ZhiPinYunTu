@@ -12,7 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, Header
 
-from app.core.internal_auth import INTERNAL_TOKEN_HEADER, verify_internal_token
+from app.core.internal_auth import INTERNAL_TOKEN_HEADER, internal_guard, verify_internal_token
 from app.schemas.common import DEFAULT_ERROR_RESPONSES
 from app.schemas.talent_kb import TalentKbEmbedRequest, TalentKbRemoveRequest, TalentKbSearchRequest
 from app.services import talent_kb as talent_kb_service
@@ -20,7 +20,7 @@ from app.services import talent_kb as talent_kb_service
 router = APIRouter(prefix="/api/ai/talent-kb", tags=["人才知识向量 AI-KNB"])
 
 
-@router.post("/embed", responses=DEFAULT_ERROR_RESPONSES, summary="人才知识向量写入（AI-KNB-01）")
+@router.post("/embed", responses=DEFAULT_ERROR_RESPONSES, summary="人才知识向量写入（AI-KNB-01）", dependencies=[internal_guard("AI-KNB-01")])
 async def embed_talent_kb(
     payload: TalentKbEmbedRequest,
     x_internal_token: str | None = Header(default=None, alias=INTERNAL_TOKEN_HEADER),
@@ -29,7 +29,7 @@ async def embed_talent_kb(
     return await talent_kb_service.embed_kb_items(payload)
 
 
-@router.post("/remove", responses=DEFAULT_ERROR_RESPONSES, summary="人才知识向量删除（AI-KNB-02）")
+@router.post("/remove", responses=DEFAULT_ERROR_RESPONSES, summary="人才知识向量删除（AI-KNB-02）", dependencies=[internal_guard("AI-KNB-02")])
 async def remove_talent_kb(
     payload: TalentKbRemoveRequest,
     x_internal_token: str | None = Header(default=None, alias=INTERNAL_TOKEN_HEADER),
@@ -38,7 +38,7 @@ async def remove_talent_kb(
     return await talent_kb_service.remove_kb_items(payload)
 
 
-@router.post("/search", responses=DEFAULT_ERROR_RESPONSES, summary="人才知识向量检索（AI-KNB-03）")
+@router.post("/search", responses=DEFAULT_ERROR_RESPONSES, summary="人才知识向量检索（AI-KNB-03）", dependencies=[internal_guard("AI-KNB-03")])
 async def search_talent_kb(
     payload: TalentKbSearchRequest,
     x_internal_token: str | None = Header(default=None, alias=INTERNAL_TOKEN_HEADER),
