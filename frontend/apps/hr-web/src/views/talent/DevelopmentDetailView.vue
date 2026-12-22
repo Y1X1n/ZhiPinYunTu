@@ -367,12 +367,14 @@ const guardWarnings = computed<string[]>(() =>
 const modelLabel = computed(() => {
   if (!plan.value) return '—';
   return (
-    asStr(plan.value.raw.model) ||
+    asStr(plan.value.guardReport?.model) ||
     asStr(asRecord(plan.value.raw.aiDraft)?.model) ||
+    asStr(plan.value.raw.model) ||
     asStr(plan.value.evidenceSnapshot.model) ||
     '—'
   );
 });
+const isOfflineRulePlan = computed(() => modelLabel.value === 'OFFLINE_RULE_ENGINE');
 
 function guardMetricText(key: string): string {
   if (!plan.value?.guardReport) return '—';
@@ -1181,6 +1183,9 @@ onBeforeUnmount(() => {
               {{ detail.employee.positionName || '—' }} · {{ detail.employee.jobLevel || '—' }}
             </el-tag>
           </template>
+          <el-tag v-if="isOfflineRulePlan" type="warning" effect="dark" data-testid="offline-plan-source-tag">
+            离线规则引擎生成（非大模型）
+          </el-tag>
         </div>
         <p class="page-head-desc">
           仅基于已审批正式评价、已核实项目与有效发展意愿生成建议；所有 AI 内容均为草稿，需管理者修订确认后方可共享沟通。
