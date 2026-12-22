@@ -70,8 +70,14 @@ def main() -> int:
     counter.section("D02 未审批校准不进入发展证据（正式表 SQL 对账）")
     db_official_cnt = sql_scalar(f"SELECT count(*) FROM talent_svc.talent_official_evaluations WHERE employee_id={own_emp_id};")
     counter.check(db_official_cnt.isdigit(), "SQL 可读取正式评价表计数")
-    counter.check(len(emp_detail_hr.get("officialEvaluations") or []) == int(db_official_cnt or "0"),
-                  "发展详情中的历史评价条数严格等于表 19 正式评价条数（不混入草稿校准）")
+    official_list = emp_detail_hr.get("officialEvaluations") or []
+    counter.check(len(official_list) == min(int(db_official_cnt or "0"), 3),
+                  "发展详情历史评价条数 = min(表19正式评价总数, 近3期上限)（不混入未审批草稿）", (len(official_list), db_official_cnt))
+    official_ids_sql = sql_scalar(f"SELECT string_agg(id::text, ',') FROM talent_svc.talent_official_evaluations WHERE employee_id={own_emp_id};")
+    allowed_ids = {int(x) for x in official_ids_sql.split(",") if x.strip().isdigit()} if official_ids_sql else set()
+    api_ids = {int(o.get("id") or o.get("evalId")) for o in official_list if (o.get("id") or o.get("evalId")) is not None}
+    counter.check(len(api_ids) == len(official_list) and api_ids.issubset(allowed_ids),
+                  "每条历史评价 ID 都来自表 19 正式快照（来源白名单核验）", (api_ids, len(allowed_ids)))
 
     counter.section("D03 证据不足分支（缺本人有效意愿时 0 LLM 输出补充清单）")
     target_no_wish = next((e for e in emps["items"] if not e.get("hasValidWish")), None)

@@ -58,6 +58,7 @@ public class InventoryImportRepository {
                    b.kb_package_id AS "kbPackageId",
                    b.active_rule_config_id AS "activeRuleConfigId",
                    b.data_hash AS "dataHash",
+                   b.submit_snapshot_hash AS "submitSnapshotHash",
                    b.submitted_by AS "submittedBy",
                    b.created_at::text AS "createdAt",
                    b.updated_at::text AS "updatedAt",
@@ -405,6 +406,7 @@ public class InventoryImportRepository {
             }
             params.put("b", batchId);
             params.put("rev", revision);
+            sql.append(" RETURNING id");
             ids.addAll(jdbc.sql(sql.toString()).params(params).query(Long.class).list());
         }
         return ids;

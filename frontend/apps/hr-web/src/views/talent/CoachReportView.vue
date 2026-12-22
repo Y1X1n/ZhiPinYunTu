@@ -1269,7 +1269,7 @@ onMounted(() => {
                   <p class="replay-main-text">{{ turn.text }}</p>
                   <div class="replay-asr-box">
                     <div class="replay-asr-head">
-                      <span>原始 ASR（rawAsrText）</span>
+                      <span>原始语音识别文本</span>
                       <el-tag v-if="turn.rawAsrText !== null" size="small" :type="turn.asrCorrected ? 'warning' : 'success'" effect="plain">
                         {{ turn.asrCorrected ? '已人工修订' : '未修订' }}
                       </el-tag>
@@ -1289,8 +1289,8 @@ onMounted(() => {
                     >
                       播放面试官原声
                     </el-button>
-                    <span v-else class="muted-small">本轮无原声 audioKey</span>
-                    <el-tag v-if="turn.audioKey" size="small" type="success" effect="plain">audioOrigin：{{ turn.audioOrigin || 'RECORDED' }}</el-tag>
+                    <span v-else class="muted-small">本轮无原声录音</span>
+                    <el-tag v-if="turn.audioKey" size="small" type="success" effect="plain">{{ turn.audioOrigin === 'TTS_SYNTHESIZED' ? '合成朗读' : '真人原声' }}</el-tag>
                   </div>
                   <div v-if="activeRecordedPlayer && activeRecordedPlayer.turnNo === turn.turnNo" class="audio-player-box">
                     <span class="audio-player-caption">面试官原声（RECORDED，真人录音回放）</span>
@@ -1308,8 +1308,8 @@ onMounted(() => {
                 <div class="replay-side candidate-side">
                   <h4 class="replay-side-title">AI 候选人应答（文本 + AI 合成朗读 TTS）</h4>
                   <div class="candidate-audio-tags">
-                    <el-tag size="small" type="primary" effect="plain">候选人文本 candidateText</el-tag>
-                    <el-tag size="small" type="warning" effect="plain">AI 合成朗读 TTS · TTS_SYNTHESIZED</el-tag>
+                    <el-tag size="small" type="primary" effect="plain">候选人回答</el-tag>
+                    <el-tag size="small" type="warning" effect="plain">AI 合成朗读（TTS）</el-tag>
                   </div>
                   <p class="replay-main-text">{{ turn.candidateText }}</p>
 
@@ -1333,7 +1333,7 @@ onMounted(() => {
                   </div>
 
                   <div v-if="activeTtsPlayer && activeTtsPlayer.turnNo === turn.turnNo" class="audio-player-box tts-player-box">
-                    <span class="audio-player-caption">AI 合成朗读（TTS_SYNTHESIZED · 非真人语气表现）</span>
+                    <span class="audio-player-caption">AI 合成朗读（非真人语气表现）</span>
                     <audio
                       :key="activeTtsPlayer.url"
                       :ref="setTtsEl"

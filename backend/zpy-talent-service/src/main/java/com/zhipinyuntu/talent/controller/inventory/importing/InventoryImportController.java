@@ -51,6 +51,11 @@ public class InventoryImportController {
         return Result.ok(service.createBatch(body));
     }
 
+    @GetMapping("/batches/{id}")
+    public Result<Map<String, Object>> getBatch(@PathVariable("id") long id) {
+        return Result.ok(service.getBatchDetail(id));
+    }
+
     @GetMapping("/samples")
     public Result<List<Map<String, Object>>> listSamples() {
         return Result.ok(service.listSamples());

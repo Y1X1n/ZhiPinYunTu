@@ -168,11 +168,13 @@ try {
     await setAuth(acc.itv.token, acc.itv.user);
     await checkPage('对练报告与回放页', `${HR_BASE}/talent/coach/${completedSess.id}/report`, ['回放', '边界']);
     await shot('ui_04_coach_report_top.png');
-    await evalJs('window.scrollTo(0, Math.floor(document.body.scrollHeight * 0.45)); true');
-    await sleep(500);
+    await evalJs(`(()=>{const els=[...document.querySelectorAll('h1,h2,h3,p,div,span')].filter(e=>e.offsetParent!==null && e.children.length<=3 && (e.innerText||'').trim().startsWith('逐轮问答与原声')); if(els.length){els[0].scrollIntoView({block:'start'}); return true;} return false;})()`);
+    await sleep(600);
+    const st1 = await evalJs("(()=>{const m=document.querySelector('.el-main')||document.scrollingElement; return m?m.scrollTop:0;})()");
     await shot('ui_04_replay_evidence.png');
-    await evalJs('window.scrollTo(0, document.body.scrollHeight); true');
-    await sleep(500);
+    rec('报告回放区真实滚动定位并截图', st1 > 100, `scrollTop=${st1}`);
+    await evalJs(`(()=>{const els=[...document.querySelectorAll('h1,h2,h3,p,div,span')].filter(e=>e.offsetParent!==null && e.children.length<=3 && ((e.innerText||'').includes('揭示复盘') || (e.innerText||'').includes('隐藏信息复盘') || (e.innerText||'').includes('候选人隐藏'))); if(els.length){els[els.length-1].scrollIntoView({block:'start'}); return true;} return false;})()`);
+    await sleep(600);
     await shot('ui_04_revealed_playbook.png');
   } else {
     rec('存在已完成对练报告用于截图', false, '无 COMPLETED 会话，请先跑 e2e_talent_g2_coach.py');
@@ -190,7 +192,22 @@ try {
     await checkPage('盘点导入与异常检查页', `${HR_BASE}/talent/inventory/${pickForImport.id}/import`, ['对账', '规则']);
     await shot('ui_05_headcount_reconcile.png');
 
+    try {
+      await fetch(GW + `/api/talent/inventory/batches/${pickForImport.id}/insights`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + acc.hr.token },
+        body: JSON.stringify({ force: false }),
+      });
+      for (let k = 0; k < 40; k++) {
+        await sleep(2500);
+        const ins = await apiGet(acc.hr.token, `/talent/inventory/batches/${pickForImport.id}/insights`);
+        const st = ins?.data?.insightStatus;
+        if (st === 'DONE' || st === 'FAILED') break;
+      }
+    } catch (e) { console.log('[info] trigger insight for screenshot skipped:', String(e).slice(0, 80)); }
     await checkPage('人才分布九宫格与三栏洞察页', `${HR_BASE}/talent/inventory/${pickForImport.id}/analysis`, ['数据事实', '分析线索', '待核实']);
+    await shot('ui_06_ninebox.png');
+    await evalJs(`(()=>{const els=[...document.querySelectorAll('h1,h2,h3,p,div,span')].filter(e=>e.offsetParent!==null && e.children.length<=3 && /^([①1][、. ]?)?数据事实$/.test((e.innerText||'').trim())); if(els.length){els[0].scrollIntoView({block:'center'}); return true;} const alt=[...document.querySelectorAll('*')].filter(e=>e.offsetParent!==null && e.children.length===0 && (e.innerText||'').includes('数据事实')); if(alt.length){alt[0].scrollIntoView({block:'center'}); return true;} return false;})()`);
+    await sleep(600);
     await shot('ui_06_ai_three_columns.png');
 
     await checkPage('盘点校准与审批工作台页', `${HR_BASE}/talent/inventory/${pickForImport.id}/calibration`, ['校准', '审批']);

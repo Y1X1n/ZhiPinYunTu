@@ -589,7 +589,7 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="dist-sub-block">
-              <div class="dist-sub-title">绩效五档分布（perfDist）</div>
+              <div class="dist-sub-title">绩效五档分布</div>
               <template v-if="stats.perfDist.length > 0">
                 <div v-for="item in stats.perfDist" :key="item.key" class="dist-bar-row">
                   <div class="dist-bar-meta">
@@ -608,7 +608,7 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="dist-sub-block">
-              <div class="dist-sub-title">潜力三档分布（potentialDist）</div>
+              <div class="dist-sub-title">潜力三档分布</div>
               <template v-if="stats.potentialDist.length > 0">
                 <div v-for="item in stats.potentialDist" :key="item.key" class="dist-bar-row">
                   <div class="dist-bar-meta">
@@ -905,7 +905,7 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="fact-stats-box">
-              <div class="box-caption">直接取自 getInventoryStats 的确定性数字</div>
+              <div class="box-caption">直接取自规则引擎计算的确定性统计结果</div>
               <template v-if="stats">
                 <div class="fact-kv-grid">
                   <div class="fact-kv">

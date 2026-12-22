@@ -257,6 +257,18 @@ public class InventoryImportService {
     // 3-5. 样包与模板下载
     // ==================================================================
 
+    public Map<String, Object> getBatchDetail(long batchId) {
+        TalentContext ctx = guard.require(TalentPermissionCatalog.INV_VIEW);
+        Map<String, Object> batch = requireBatch(ctx.companyId(), batchId);
+        if (!ctx.allCompanyScope()) {
+            Long scopeOrgId = toLong(batch.get("scopeOrgId"));
+            if (scopeOrgId == null || !ctx.canAccessOrg(scopeOrgId)) {
+                throw new BizException(CommonErrorCode.FORBIDDEN, "超出您可查看的部门范围");
+            }
+        }
+        return batch;
+    }
+
     public List<Map<String, Object>> listSamples() {
         guard.require(TalentPermissionCatalog.INV_IMPORT);
         List<Map<String, Object>> out = new ArrayList<>();
