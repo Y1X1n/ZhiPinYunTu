@@ -927,12 +927,32 @@ class DevPlanServiceTest {
 
     @Test
     void confirmRechecksEarlierPartialDraftWithoutModifyingOriginal() {
+        checkConfirmationLevel("PARTIAL", "PARTIAL");
+    }
+
+    @Test
+    void confirmHonorsTheLowerOfPlanAndFrozenLevel() {
+        checkConfirmationLevel("SUFFICIENT", "PARTIAL");
+    }
+
+    @Test
+    void legacyDraftWithInsufficientSnapshotCannotBeConfirmed() {
+        var plan = DevTestFixtures.plan(300L, 3L, "DRAFT", "DONE", "fixture", "SUFFICIENT",
+                DevJson.toJson(buildRichSnapshot("INSUFFICIENT", "LOCAL_ONLY")), "{}", 4, false);
+        when(repository.findPlan(DevTestFixtures.COMPANY_ID, 300L)).thenReturn(plan);
+        when(guard.require("dev:confirm")).thenReturn(DevTestFixtures.context(1L, true, List.of(), null, "dev:confirm"));
+        assertBizCode(() -> service.confirmPlan(300L, Map.of("expectedVersion", 4L, "managerSummary", "仅补充访谈")), 46004);
+        verify(repository, never()).casConfirmPlan(any(Long.class), any(Long.class), anyString(),
+                any(), any(Long.class), org.mockito.ArgumentMatchers.anyBoolean());
+    }
+
+    private void checkConfirmationLevel(String planLevel, String frozenLevel) {
         String draft = """
                 {"stages":[{"stage":"SHORT_TERM","actions":[{"actionKey":"a1","actionType":"TRAINING",
                     "measureId":"M-TRN-1","title":"模拟培训","evidenceLevel":"HIGH"}]}]}
                 """;
-        var plan = DevTestFixtures.plan(300L, 3L, "DRAFT", "DONE", "fixture", "PARTIAL",
-                DevJson.toJson(buildRichSnapshot("PARTIAL", "LOCAL_ONLY")), draft, 4, false);
+        var plan = DevTestFixtures.plan(300L, 3L, "DRAFT", "DONE", "fixture", planLevel,
+                DevJson.toJson(buildRichSnapshot(frozenLevel, "LOCAL_ONLY")), draft, 4, false);
         when(repository.findPlan(DevTestFixtures.COMPANY_ID, 300L)).thenReturn(plan);
         when(guard.require("dev:confirm")).thenReturn(DevTestFixtures.context(1L, true, List.of(), null, "dev:confirm"));
         when(repository.casConfirmPlan(eq(300L), eq(4L), anyString(), any(), eq(1L), eq(false))).thenReturn(true);
@@ -941,6 +961,6 @@ class DevPlanServiceTest {
         var cap = ArgumentCaptor.forClass(String.class);
         verify(repository).casConfirmPlan(eq(300L), eq(4L), cap.capture(), any(), eq(1L), eq(false));
         assertThat(cap.getValue()).contains("MEDIUM").doesNotContain("HIGH");
-        assertThat(draft).contains("HIGH");
+        assertThat(plan.aiDraftJson()).contains("HIGH");
     }
 }

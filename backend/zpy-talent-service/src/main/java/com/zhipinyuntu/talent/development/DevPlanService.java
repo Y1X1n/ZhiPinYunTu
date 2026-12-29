@@ -763,13 +763,8 @@ public class DevPlanService {
                 ? DevJson.str(planResult.get("promptVersion")) : DevJson.str(body.get("promptVersion"));
         Map<String, Object> snapshot = DevJson.mapFromJsonOrEmpty(plan.evidenceSnapshotJson());
 
-        Map<String, Object> assessment = DevJson.asMap(snapshot.get("evidenceAssessment"));
-        String frozen = assessment == null ? null : DevJson.str(assessment.get("level"));
-        String overallLevel = frozen == null ? plan.evidenceLevel() : frozen;
-        // 计划和证据快照不一致时以更保守的门禁为准，模型无权升级。
-        if ("INSUFFICIENT".equals(plan.evidenceLevel())) overallLevel = "INSUFFICIENT";
-        if ("PARTIAL".equals(plan.evidenceLevel()) && "SUFFICIENT".equals(overallLevel)) overallLevel = "PARTIAL";
-        boolean requiresGuide = !"SUFFICIENT".equals(overallLevel) && !"PARTIAL".equals(overallLevel);
+        String overallLevel = effectiveEvidence(plan, snapshot);
+        boolean requiresGuide = "INSUFFICIENT".equals(overallLevel);
         boolean replaceDraft = requiresGuide && !"NEED_MORE_EVIDENCE".equals(outcomeType);
         if (requiresGuide || "NEED_MORE_EVIDENCE".equals(outcomeType)) {
             List<Object> missingEvidence = DevJson.asList(planResult.get("missingEvidence"));
@@ -1157,6 +1152,26 @@ public class DevPlanService {
 
     // ================================================================== 5. 草稿编辑
 
+    /** 生成和人工操作使用相同的上限。旧版快照没有等级时沿用计划等级。 */
+    private static String effectiveEvidence(PlanInfo plan, Map<String, Object> snapshot) {
+        Map<String, Object> assessment = DevJson.asMap(snapshot.get("evidenceAssessment"));
+        String frozen = assessment == null ? null : DevJson.str(assessment.get("level"));
+        String level = plan.evidenceLevel();
+        if (frozen == null) frozen = level;
+        if ("SUFFICIENT".equals(level) && "SUFFICIENT".equals(frozen)) return "SUFFICIENT";
+        if (("SUFFICIENT".equals(level) || "PARTIAL".equals(level))
+                && ("SUFFICIENT".equals(frozen) || "PARTIAL".equals(frozen))) return "PARTIAL";
+        return "INSUFFICIENT";
+    }
+
+    private static String requireDraftEvidence(PlanInfo plan) {
+        String level = effectiveEvidence(plan, DevJson.mapFromJsonOrEmpty(plan.evidenceSnapshotJson()));
+        if ("INSUFFICIENT".equals(level)) {
+            throw new BizException(TalentErrorCode.DEV_PLAN_STATE_INVALID, "证据不足，请先补充证据并重新生成发展建议");
+        }
+        return level;
+    }
+
     public Map<String, Object> saveDraft(long planId, Map<String, Object> rawBody) {
         Map<String, Object> body = rawBody == null ? Map.of() : rawBody;
         TalentContext ctx = guard.require(TalentPermissionCatalog.DEV_DRAFT);
@@ -1189,10 +1204,11 @@ public class DevPlanService {
             throw new BizException(CommonErrorCode.PARAM_MISSING, "currentDraft 不能为空");
         }
 
+        String draftLevel = requireDraftEvidence(plan);
         String rotationScope = extractRotationScope(plan);
         List<String> phrases = loadForbiddenPhrases(plan);
         ManualDraftResult mr = actionGuard.normalizeManualDraft(
-                rawDraft, plan.id(), phrases, rotationScope, plan.evidenceLevel());
+                rawDraft, plan.id(), phrases, rotationScope, draftLevel);
 
         Map<String, Object> oldDraft = DevJson.mapFromJson(plan.currentDraftJson());
         if (oldDraft == null) {
@@ -1270,7 +1286,8 @@ public class DevPlanService {
         Map<String, Object> rawDraft = DevJson.asMap(body.get("currentDraft"));
         String draftJsonToStore;
         Map<String, Object> draftObjForCheck;
-        if (rawDraft == null && "PARTIAL".equals(plan.evidenceLevel())) {
+        String draftLevel = requireDraftEvidence(plan);
+        if (rawDraft == null && "PARTIAL".equals(draftLevel)) {
             // 旧版草稿确认时也执行强度约束，保留历史原稿，追加最终工作稿。
             rawDraft = DevJson.mapFromJson(plan.currentDraftJson() != null ? plan.currentDraftJson() : plan.aiDraftJson());
         }
@@ -1278,7 +1295,7 @@ public class DevPlanService {
         ManualDraftResult manualResult = null;
         if (hasNewDraft) {
             manualResult = actionGuard.normalizeManualDraft(
-                    rawDraft, plan.id(), loadForbiddenPhrases(plan), extractRotationScope(plan), plan.evidenceLevel());
+                    rawDraft, plan.id(), loadForbiddenPhrases(plan), extractRotationScope(plan), draftLevel);
             draftObjForCheck = manualResult.draftObj();
             draftJsonToStore = DevJson.toJson(draftObjForCheck);
         } else {
@@ -1414,9 +1431,10 @@ public class DevPlanService {
             draftObj = new LinkedHashMap<>();
             draftObj.put("stages", List.of());
         }
-        if ("PARTIAL".equals(plan.evidenceLevel())) {
+        String draftLevel = requireDraftEvidence(plan);
+        if ("PARTIAL".equals(draftLevel)) {
             draftObj = actionGuard.normalizeManualDraft(draftObj, plan.id(), loadForbiddenPhrases(plan),
-                    extractRotationScope(plan), plan.evidenceLevel()).draftObj();
+                    extractRotationScope(plan), draftLevel).draftObj();
         }
         String editNote = DevJson.str(body.get("editNote"));
         if (editNote == null) {
