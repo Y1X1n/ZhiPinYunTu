@@ -62,6 +62,7 @@ import {
   wishStatusMeta,
   type CommunicationItem,
   actionProgress,
+  newCommunicationId,
   type CompetencyItem,
   type DevActionItem,
   type DevDraft,
@@ -1086,7 +1087,7 @@ async function onSubmitCommunication(): Promise<void> {
         confirmedRevision: Math.max(0,...plan.value.revisions.map(r => r.revision ?? 0)),
         ownerRole: followOwner.value, actionStatus: followStatus.value, reviewResult: followResult.value.trim() || null });
       const signature = JSON.stringify(body);
-      if (pendingFollow?.body !== signature) pendingFollow = { body: signature, eventId: crypto.randomUUID() };
+      if (pendingFollow?.body !== signature) pendingFollow = { body: signature, eventId: newCommunicationId() };
       body.clientEventId = pendingFollow.eventId;
     }
     await addDevPlanCommunication(planId, body);

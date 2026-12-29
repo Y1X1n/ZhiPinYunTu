@@ -712,6 +712,11 @@ export function parseGuide(v: unknown): GuideItem[] {
   return out;
 }
 
+// Local event IDs also work when a development build is served over plain HTTP.
+export function newCommunicationId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export function actionProgress(stages: DevStageGroup[], entries: CommunicationItem[], today?: string) {
   const date = today ?? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
   const latest = new Map<string, CommunicationItem>();

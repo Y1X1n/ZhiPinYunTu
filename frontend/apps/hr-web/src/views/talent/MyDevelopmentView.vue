@@ -16,6 +16,7 @@ import DevActionReadonly from '../../components/talent/dev/DevActionReadonly.vue
 import {
   ACTION_TYPE_OPTIONS,
   actionProgress,
+  newCommunicationId,
   actionTypeLabel,
   asArray,
   asBool,
@@ -389,7 +390,7 @@ async function submitFeedback(card: SharedPlanCard): Promise<void> {
       const signature = JSON.stringify([actionKey,text]);
       let entry = pending.get(card.id);
       if (entry?.signature !== signature) {
-        entry = { signature, event: crypto.randomUUID() };
+        entry = { signature, event: newCommunicationId() };
         pending.set(card.id,entry);
       }
       Object.assign(body,{ actionKey, clientEventId: entry.event });
@@ -932,7 +933,7 @@ onMounted(() => {
                     :rows="3"
                     maxlength="1000"
                     show-word-limit
-                    placeholder="写下您对发展建议的想法、补充或疑问，提交后将通知管理者并保留历史记录"
+                    placeholder="写下想法、补充或疑问。提交后，管理者可在沟通记录中查看。"
                     class="feedback-input"
                   />
                 </el-form-item>
