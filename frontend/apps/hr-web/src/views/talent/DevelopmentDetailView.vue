@@ -1814,7 +1814,7 @@ onBeforeUnmount(() => {
               show-icon
               :closable="false"
               title="部分证据不足，以下建议存在待核实假设"
-              description="允许生成讨论草稿，但依赖缺失证据的推断请在沟通中重点核实（建议条目 evidenceLevel 已相应标注）。"
+              description="建议仅供讨论。单条证据强度最高为中，请在沟通时逐项核实缺失的依据。"
               class="compact-alert"
             />
 
@@ -2507,7 +2507,7 @@ onBeforeUnmount(() => {
     <AddActionDialog
       v-model="addActionDialogVisible"
       :default-stage="addActionDefaultStage"
-      :evidence-level="plan?.evidenceLevel === 'SUFFICIENT' ? 'HIGH' : plan?.evidenceLevel || 'MEDIUM'"
+      :evidence-level="plan?.evidenceLevel === 'SUFFICIENT' ? 'HIGH' : 'MEDIUM'"
       @confirm="onAddActionConfirm"
     />
   </div>

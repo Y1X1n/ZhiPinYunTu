@@ -317,4 +317,22 @@ class DevActionGuardTest {
     private static List<Map<String, Object>> extractStages(Map<String, Object> draft) {
         return (List<Map<String, Object>>) draft.get("stages");
     }
+
+    @Test
+    void partialDraftCapsAiAndHumanEvidenceButPreservesLow() {
+        var high = action("M-TRN-1", "TRAINING", "SHORT_TERM", "模拟课程", List.of(Map.of("id", "EVAL:10")));
+        high.put("evidenceLevel", "HIGH");
+        var low = new LinkedHashMap<>(high);
+        low.put("evidenceLevel", "LOW");
+        var stages = List.of(stage("SHORT_TERM", List.of(high, low)));
+        var ai = guard.guardAiStages(stages, candidates(), allowedRefs(), List.of(),
+                "NO_ROTATION", "PARTIAL", 1L, Map.of());
+        assertThat(collectActions(ai.validStages())).extracting(a -> a.get("evidenceLevel"))
+                .containsExactly("MEDIUM", "LOW");
+        assertThat(collectActions(ai.validStages())).allMatch(a -> a.get("rationale").toString().contains("待核实"));
+        var manual = guard.normalizeManualDraft(Map.of("stages", stages), 1L, List.of(), "NO_ROTATION", "PARTIAL");
+        assertThat(manual.warnings()).anyMatch(w -> w.contains("证据强度"));
+        assertThat(DevJson.toJson(manual.draftObj())).contains("MEDIUM", "LOW").doesNotContain("HIGH");
+        assertThat(high.get("evidenceLevel")).isEqualTo("HIGH");
+    }
 }

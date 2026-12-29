@@ -545,6 +545,7 @@ async def finalize_actions(state: DevPlanState) -> dict[str, Any]:
     plan_part = str(plan_id) if plan_id is not None else "0"
     evidence_level = state.get("evidence_level") or "PARTIAL"
 
+    warnings = list(state.get("warnings") or [])
     grouped: dict[str, list[dict[str, Any]]] = {key: [] for key in STAGE_ORDER}
     used_keys: set[str] = set()
     seq = 0
@@ -572,6 +573,14 @@ async def finalize_actions(state: DevPlanState) -> dict[str, Any]:
         if ev_level not in VALID_EVIDENCE_LEVELS:
             ev_level = "HIGH" if evidence_level == "SUFFICIENT" else "MEDIUM"
 
+        rationale = action.get("rationale") or ""
+        if evidence_level == "PARTIAL":
+            if ev_level == "HIGH":
+                ev_level = "MEDIUM"
+                _add_warning(warnings, "部分证据不足，单条措施的证据强度已从高调整为中")
+            if "待核实" not in rationale:
+                rationale = "部分依据待核实。" + rationale
+
         grouped[stage].append(
             {
                 "actionKey": action_key,
@@ -580,7 +589,7 @@ async def finalize_actions(state: DevPlanState) -> dict[str, Any]:
                 "measureId": mid,
                 "isCustom": False,
                 "title": title,
-                "rationale": action.get("rationale") or "",
+                "rationale": rationale,
                 "evidenceRefs": copy.deepcopy(action.get("evidenceRefs") or []),
                 "actionDetail": action_detail,
                 "expectedOutcome": action.get("expectedOutcome") or "",
@@ -599,6 +608,7 @@ async def finalize_actions(state: DevPlanState) -> dict[str, Any]:
         "outcome_type": "DRAFT",
         "stages": stages,
         "discussion_guide": list(state.get("llm_discussion_guide") or []),
+        "warnings": warnings,
         "visited_nodes": ["finalize_actions"],
     }
 

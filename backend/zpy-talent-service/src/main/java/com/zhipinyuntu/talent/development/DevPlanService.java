@@ -763,19 +763,28 @@ public class DevPlanService {
                 ? DevJson.str(planResult.get("promptVersion")) : DevJson.str(body.get("promptVersion"));
         Map<String, Object> snapshot = DevJson.mapFromJsonOrEmpty(plan.evidenceSnapshotJson());
 
-        if ("NEED_MORE_EVIDENCE".equals(outcomeType)) {
+        Map<String, Object> assessment = DevJson.asMap(snapshot.get("evidenceAssessment"));
+        String frozen = assessment == null ? null : DevJson.str(assessment.get("level"));
+        String overallLevel = frozen == null ? plan.evidenceLevel() : frozen;
+        // 计划和证据快照不一致时以更保守的门禁为准，模型无权升级。
+        if ("INSUFFICIENT".equals(plan.evidenceLevel())) overallLevel = "INSUFFICIENT";
+        if ("PARTIAL".equals(plan.evidenceLevel()) && "SUFFICIENT".equals(overallLevel)) overallLevel = "PARTIAL";
+        boolean requiresGuide = !"SUFFICIENT".equals(overallLevel) && !"PARTIAL".equals(overallLevel);
+        boolean replaceDraft = requiresGuide && !"NEED_MORE_EVIDENCE".equals(outcomeType);
+        if (requiresGuide || "NEED_MORE_EVIDENCE".equals(outcomeType)) {
             List<Object> missingEvidence = DevJson.asList(planResult.get("missingEvidence"));
-            if (missingEvidence == null || missingEvidence.isEmpty()) {
+            if (replaceDraft || missingEvidence == null || missingEvidence.isEmpty()) {
                 missingEvidence = fallbackMissingItems(snapshot, plan);
             }
 
             List<Object> discussionGuide = DevJson.asList(planResult.get("discussionGuide"));
-            List<?> guideToStore = discussionGuide != null
+            List<?> guideToStore = !replaceDraft && discussionGuide != null && !discussionGuide.isEmpty()
                     ? discussionGuide : DevOfflineGenerator.buildDiscussionGuide(missingEvidence);
             String guideJson = DevJson.toJson(guideToStore);
 
             Map<String, Object> guardOut = mergeBaseGuardReport(body, planResult);
             guardOut.put("javaGuardApplied", true);
+            if (replaceDraft) guardOut.put("evidenceGateOverride", true);
             if (model != null) {
                 guardOut.put("model", model);
             }
@@ -805,6 +814,9 @@ public class DevPlanService {
             return resp;
         }
 
+        if (!"DRAFT".equals(outcomeType)) {
+            return applyFailedInternal(plan, taskToken, body, "发展建议回调结果类型无效");
+        }
         // DRAFT 分支：Java 二次守卫过滤
         List<Map<String, Object>> candidateMeasures = mapList(snapshot.get("candidateMeasures"));
         List<String> allowedRefIds = DevJson.stringList(snapshot.get("allowedRefIds"));
@@ -822,10 +834,6 @@ public class DevPlanService {
 
         Map<String, Object> wishSnap = DevJson.asMap(snapshot.get("wish"));
         String rotationScope = wishSnap != null ? DevJson.str(wishSnap.get("rotationScope")) : null;
-        Map<String, Object> assessment = DevJson.asMap(snapshot.get("evidenceAssessment"));
-        String overallLevel = assessment != null && DevJson.str(assessment.get("level")) != null
-                ? DevJson.str(assessment.get("level")) : plan.evidenceLevel();
-
         GuardOutcome outcome = actionGuard.guardAiStages(
                 planResult.get("stages"), candidateMeasures, allowedRefIds, forbiddenPhrases,
                 rotationScope, overallLevel, plan.id(), refLabels);
@@ -865,7 +873,7 @@ public class DevPlanService {
         }
 
         List<Object> missingEvidence = DevJson.asList(planResult.get("missingEvidence"));
-        if (missingEvidence == null) {
+        if (missingEvidence == null || "PARTIAL".equals(overallLevel)) {
             missingEvidence = fallbackMissingItems(snapshot, plan);
         }
         String guideJson = DevJson.asList(planResult.get("discussionGuide")) != null
@@ -1184,7 +1192,7 @@ public class DevPlanService {
         String rotationScope = extractRotationScope(plan);
         List<String> phrases = loadForbiddenPhrases(plan);
         ManualDraftResult mr = actionGuard.normalizeManualDraft(
-                rawDraft, plan.id(), phrases, rotationScope);
+                rawDraft, plan.id(), phrases, rotationScope, plan.evidenceLevel());
 
         Map<String, Object> oldDraft = DevJson.mapFromJson(plan.currentDraftJson());
         if (oldDraft == null) {
@@ -1262,11 +1270,15 @@ public class DevPlanService {
         Map<String, Object> rawDraft = DevJson.asMap(body.get("currentDraft"));
         String draftJsonToStore;
         Map<String, Object> draftObjForCheck;
+        if (rawDraft == null && "PARTIAL".equals(plan.evidenceLevel())) {
+            // 旧版草稿确认时也执行强度约束，保留历史原稿，追加最终工作稿。
+            rawDraft = DevJson.mapFromJson(plan.currentDraftJson() != null ? plan.currentDraftJson() : plan.aiDraftJson());
+        }
         boolean hasNewDraft = rawDraft != null;
         ManualDraftResult manualResult = null;
         if (hasNewDraft) {
             manualResult = actionGuard.normalizeManualDraft(
-                    rawDraft, plan.id(), loadForbiddenPhrases(plan), extractRotationScope(plan));
+                    rawDraft, plan.id(), loadForbiddenPhrases(plan), extractRotationScope(plan), plan.evidenceLevel());
             draftObjForCheck = manualResult.draftObj();
             draftJsonToStore = DevJson.toJson(draftObjForCheck);
         } else {
@@ -1401,6 +1413,10 @@ public class DevPlanService {
         if (draftObj == null) {
             draftObj = new LinkedHashMap<>();
             draftObj.put("stages", List.of());
+        }
+        if ("PARTIAL".equals(plan.evidenceLevel())) {
+            draftObj = actionGuard.normalizeManualDraft(draftObj, plan.id(), loadForbiddenPhrases(plan),
+                    extractRotationScope(plan), plan.evidenceLevel()).draftObj();
         }
         String editNote = DevJson.str(body.get("editNote"));
         if (editNote == null) {

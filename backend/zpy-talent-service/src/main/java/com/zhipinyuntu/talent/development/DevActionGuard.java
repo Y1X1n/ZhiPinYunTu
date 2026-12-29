@@ -207,6 +207,13 @@ public class DevActionGuard {
                         evidenceLevel = "PARTIAL".equals(overallEvidenceLevel) ? "MEDIUM"
                                 : ("SUFFICIENT".equals(overallEvidenceLevel) ? "HIGH" : "MEDIUM");
                     }
+                    if ("PARTIAL".equals(overallEvidenceLevel)) {
+                        if ("HIGH".equals(evidenceLevel)) {
+                            evidenceLevel = "MEDIUM";
+                            warnings.add("部分证据不足，单条措施的证据强度已从高调整为中");
+                        }
+                        if (!rationale.contains("待核实")) rationale = "部分依据待核实。" + rationale;
+                    }
                     String expectedOutcome = DevJson.str(a.get("expectedOutcome"));
                     if (expectedOutcome == null) {
                         expectedOutcome = "形成可观察、可复盘的工作产出或学习成果";
@@ -323,6 +330,12 @@ public class DevActionGuard {
     public ManualDraftResult normalizeManualDraft(Map<String, Object> currentDraft, long planId,
                                                   List<String> forbiddenPhrases,
                                                   String rotationScope) {
+        return normalizeManualDraft(currentDraft, planId, forbiddenPhrases, rotationScope, null);
+    }
+
+    public ManualDraftResult normalizeManualDraft(Map<String, Object> currentDraft, long planId,
+                                                  List<String> forbiddenPhrases, String rotationScope,
+                                                  String overallLevel) {
         Map<String, List<Map<String, Object>>> byStage = newStageBuckets();
         Set<String> usedKeys = new HashSet<>();
         Set<String> warnings = new LinkedHashSet<>();
@@ -408,6 +421,10 @@ public class DevActionGuard {
             String evidenceLevel = DevJson.str(a.get("evidenceLevel"));
             if (evidenceLevel == null || !LEVELS.contains(evidenceLevel)) {
                 evidenceLevel = "MEDIUM";
+            }
+            if ("PARTIAL".equals(overallLevel) && "HIGH".equals(evidenceLevel)) {
+                evidenceLevel = "MEDIUM";
+                warnings.add("部分证据不足，单条措施的证据强度已从高调整为中");
             }
             String riskNote = DevJson.str(a.get("riskNote"));
 

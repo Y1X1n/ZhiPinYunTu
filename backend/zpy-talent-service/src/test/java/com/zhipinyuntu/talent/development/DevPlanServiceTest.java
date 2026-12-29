@@ -905,4 +905,42 @@ class DevPlanServiceTest {
                 .extracting(e -> ((BizException) e).getCode())
                 .isEqualTo(expectedCode);
     }
+
+    @Test
+    void frozenInsufficientEvidenceCannotBePromotedByDraftCallback() {
+        var snapshot = buildRichSnapshot("INSUFFICIENT", "LOCAL_ONLY");
+        var plan = DevTestFixtures.plan(300L, 3L, "GENERATING", "PENDING", "test-task",
+                "INSUFFICIENT", DevJson.toJson(snapshot), null, 0, false);
+        when(repository.findPlanById(300L)).thenReturn(plan);
+        when(repository.casCompletePlan(eq(300L), eq("test-task"), any())).thenReturn(true);
+        var resp = service.applyAiResult(300L, Map.of("taskToken", "test-task", "status", "DONE",
+                "planResult", Map.of("outcomeType", "DRAFT", "discussionGuide", List.of("不应保留"),
+                        "stages", List.of(Map.of("actions", List.of(Map.of("title", "不应保留")))))));
+        assertThat(resp.get("status")).isEqualTo("NEED_MORE_EVIDENCE");
+        var cap = ArgumentCaptor.forClass(PlanCompletionUpdate.class);
+        verify(repository).casCompletePlan(eq(300L), eq("test-task"), cap.capture());
+        assertThat(cap.getValue().guardReportJson()).contains("evidenceGateOverride");
+        assertThat(cap.getValue().currentDraftJson()).doesNotContain("不应保留");
+        assertThat(cap.getValue().discussionGuideJson()).doesNotContain("不应保留");
+        assertThat(cap.getValue().missingEvidenceJson()).contains("MISSING_PROJECT_EXP");
+    }
+
+    @Test
+    void confirmRechecksEarlierPartialDraftWithoutModifyingOriginal() {
+        String draft = """
+                {"stages":[{"stage":"SHORT_TERM","actions":[{"actionKey":"a1","actionType":"TRAINING",
+                    "measureId":"M-TRN-1","title":"模拟培训","evidenceLevel":"HIGH"}]}]}
+                """;
+        var plan = DevTestFixtures.plan(300L, 3L, "DRAFT", "DONE", "fixture", "PARTIAL",
+                DevJson.toJson(buildRichSnapshot("PARTIAL", "LOCAL_ONLY")), draft, 4, false);
+        when(repository.findPlan(DevTestFixtures.COMPANY_ID, 300L)).thenReturn(plan);
+        when(guard.require("dev:confirm")).thenReturn(DevTestFixtures.context(1L, true, List.of(), null, "dev:confirm"));
+        when(repository.casConfirmPlan(eq(300L), eq(4L), anyString(), any(), eq(1L), eq(false))).thenReturn(true);
+        var result = service.confirmPlan(300L, Map.of("expectedVersion", 4L, "shareWithEmployee", false));
+        assertThat(result.get("status")).isEqualTo("CONFIRMED");
+        var cap = ArgumentCaptor.forClass(String.class);
+        verify(repository).casConfirmPlan(eq(300L), eq(4L), cap.capture(), any(), eq(1L), eq(false));
+        assertThat(cap.getValue()).contains("MEDIUM").doesNotContain("HIGH");
+        assertThat(draft).contains("HIGH");
+    }
 }
