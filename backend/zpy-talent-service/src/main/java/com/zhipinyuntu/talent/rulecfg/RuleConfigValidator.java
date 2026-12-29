@@ -189,6 +189,16 @@ public final class RuleConfigValidator {
                     }
                 }
             }
+            if ("R07_RATIO_OUT_OF_RANGE".equals(code)) {
+                for (String prefix : List.of("highPotential", "perfAboveA")) {
+                    BigDecimal min = decimal(params.get(prefix + "MinPct"));
+                    BigDecimal max = params.containsKey(prefix + "MaxPct") ? decimal(params.get(prefix + "MaxPct"))
+                            : BigDecimal.valueOf("highPotential".equals(prefix) ? 20 : 30);
+                    if (min != null && max != null && min.compareTo(max) > 0) {
+                        errors.add(code + "." + prefix + "MinPct 不得高于 " + prefix + "MaxPct");
+                    }
+                }
+            }
             BigDecimal inversion = decimal(((Map<String, Object>) paramsRaw).get("inversionMaxRatio"));
             if (((Map<String, Object>) paramsRaw).containsKey("inversionMaxRatio")
                     && (inversion == null || inversion.compareTo(BigDecimal.ONE) < 0)) {

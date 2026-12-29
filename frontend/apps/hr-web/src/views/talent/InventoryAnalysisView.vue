@@ -690,7 +690,12 @@ onBeforeUnmount(() => {
         </section>
 
         <!-- 关键岗位后备 -->
-        <section id="analysis-succession-card" class="zpy-card viz-card succession-card">
+        <section v-if="mode === 'OFFICIAL'" id="analysis-succession-card" class="zpy-card viz-card succession-card">
+          <h3 class="card-title">关键岗位后备与继任覆盖</h3>
+          <el-alert type="info" show-icon :closable="false" data-testid="official-no-nominations"
+            title="正式评价仅保存个人结果，无法据此判断岗位后备缺口。请切换到原始材料分布查看提名记录。" />
+        </section>
+        <section v-else id="analysis-succession-card" class="zpy-card viz-card succession-card">
           <div class="card-header viz-header">
             <div>
               <h3 class="card-title">关键岗位后备与继任覆盖</h3>

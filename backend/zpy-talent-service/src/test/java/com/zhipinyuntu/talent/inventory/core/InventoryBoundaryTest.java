@@ -231,4 +231,67 @@ class InventoryBoundaryTest {
         var invalid = sample(w -> w.getSheet("岗位编制与人数上报表").getRow(1).getCell(2).setCellValue("未确定"));
         assertTrue(fieldsFor(issues(invalid), "R03").contains("is_key_position"));
     }
+
+    @Test
+    void departmentOutliersCannotCancelOrShareAcknowledgements() {
+        var csv = new StringBuilder("工号,部门编码,绩效,潜力,职级\n");
+        for (int n = 0; n < 10; n++) {
+            String org = n < 2 ? "IB" : n < 4 ? "RS" : "WM";
+            csv.append(n).append(",").append(org).append(n == 0 || n == 2 ? ",A,HIGH,P1\n" : ",B,LOW,P1\n");
+        }
+        var rows = parser.parse("员工底表.csv", csv.toString().getBytes(StandardCharsets.UTF_8)).rows();
+        var alerts = issues(rows).stream().filter(i -> i.ruleCode().startsWith("R07")).toList();
+        assertEquals(4, alerts.size());
+        assertTrue(alerts.stream().allMatch(i -> Set.of("IB", "RS").contains(i.orgCode())
+                && i.metricValue().doubleValue() == 50.0));
+        assertEquals(4, alerts.stream().map(IssueDraft::fingerprint).distinct().count());
+    }
+
+    @Test
+    void optionalThresholdsUseValidDenominatorsAndTheRightLimit() {
+        var rows = parser.parse("员工底表.csv", ("工号,部门编码,绩效,潜力,职级\nA,IB,C,LOW,P1\nB,IB,,,P1\nC,RS,,,\n")
+                .getBytes(StandardCharsets.UTF_8)).rows();
+        String code = "R07_RATIO_OUT_OF_RANGE";
+        var config = new RuleSettings(true, "WARNING", Map.of("lowPerfMaxPct", 60, "levelMaxPct", 90,
+                "highPotentialMinPct", 10, "perfAboveAMinPct", 5));
+        var results = new InventoryRuleEngine().evaluate(rows, ref, Map.of(code, config)).issues().stream()
+                .filter(i -> code.equals(i.ruleCode())).toList();
+        assertEquals(8, results.size());
+        assertTrue(results.stream().noneMatch(i -> "RS".equals(i.orgCode())));
+        var limits = Map.of("PERF_LOW", 60, "LEVEL:P1", 90, "HIGH_POTENTIAL", 10, "PERF_ABOVE_A", 5);
+        for (var item : results) assertEquals(limits.get(item.bizKey()), item.compareValue().intValue());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void standardSampleKeepsCompanyTotalsWhenDistributedAcrossDepartments() throws Exception {
+        var rows = sample(w -> {});
+        var result = new InventoryStatsCalculator().computeStats("RAW", rows, List.of(), ref);
+        var perf = (List<Map<String, Object>>) result.get("perfDist");
+        var pot = (List<Map<String, Object>>) result.get("potentialDist");
+        assertEquals(List.of(8,16,48,48,0), perf.stream().map(m -> m.get("count")).toList());
+        assertEquals(List.of(17,68,35), pot.stream().map(m -> m.get("count")).toList());
+        assertTrue(issues(rows).isEmpty());
+    }
+
+    @Test
+    void officialEvaluationsAloneCannotProveMissingSuccessors() throws Exception {
+        var rows = sample(w -> {}).stream().filter(r -> "EMPLOYEE".equals(r.entityType())).toList();
+        var stats = new InventoryStatsCalculator().computeStats("OFFICIAL", rows, List.of(), ref);
+        var succession = (Map<?, ?>) stats.get("succession");
+        assertEquals(120, stats.get("headcount"));
+        assertEquals(false, succession.get("available"));
+        assertFalse(succession.containsKey("summary"));
+        assertEquals(List.of(), succession.get("rows"));
+    }
+
+    @Test
+    void explicitRatioToleranceWinsOverLegacyAlias() {
+        String code = "R08_RATIO_SUM_OR_SELF_REPORT_MISMATCH";
+        var legacy = RuleSettings.fromConfigJson(Map.of(code, Map.of("params", Map.of("tolerancePct", 2))));
+        var current = RuleSettings.fromConfigJson(Map.of(code, Map.of("params",
+                Map.of("tolerancePct", 2, "ratioTolerancePct", 3))));
+        assertEquals(2.0, legacy.get(code).doubleParam("ratioTolerancePct", 0.1));
+        assertEquals(3.0, current.get(code).doubleParam("ratioTolerancePct", 0.1));
+    }
 }

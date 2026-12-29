@@ -184,45 +184,19 @@ public class InventoryRuleEngine {
             }
         }
 
-        // 同一张控制表可同时包含部门行和全公司行，分别核对，不能把二者相加。
-        if (!ctrl.isEmpty()) checkControls(emp, ctrl, cfg, out);
-
-        // R07 单项比例越界
-        if (enabled(cfg, "R07_RATIO_OUT_OF_RANGE")) {
-            RuleSettings s = cfg.get("R07_RATIO_OUT_OF_RANGE");
-            int potDenom = 0, high = 0, perfDenom = 0, aboveA = 0;
-            for (RawRowRecord r : emp) {
-                String pot = str(r.parsedMap().get("potential_level"));
-                if (pot != null && POT_VALUES.contains(pot)) {
-                    potDenom++;
-                    if ("HIGH".equals(pot)) high++;
-                }
-                String perf = str(r.parsedMap().get("performance_rating"));
-                if (perf != null && PERF_VALUES.contains(perf)) {
-                    perfDenom++;
-                    if ("S".equals(perf) || "A".equals(perf)) aboveA++;
-                }
-            }
-            if (potDenom > 0) {
-                double maxP = s.doubleParam("highPotentialMaxPct", 20.0);
-                double minP = s.doubleParam("highPotentialMinPct", 0.0);
-                double pct = high * 100.0 / potDenom;
-                if (pct > maxP + 1e-6 || (minP > 0 && pct < minP - 1e-6)) {
-                    out.add(issue(s, "R07_RATIO_OUT_OF_RANGE", "RATIO", null, null, "potential_level", "HIGH_POTENTIAL",
-                            null, pctText(pct, high, potDenom), BigDecimal.valueOf(pct).setScale(1, RoundingMode.HALF_UP),
-                            BigDecimal.valueOf(maxP), "高潜占比 " + pctText(pct, high, potDenom) + " 超出参考区间 ["
-                            + (minP > 0 ? minP : 0) + "%, " + maxP + "%]"));
-                }
-            }
-            if (perfDenom > 0) {
-                double maxP = s.doubleParam("perfAboveAMaxPct", 30.0);
-                double pct = aboveA * 100.0 / perfDenom;
-                if (pct > maxP + 1e-6) {
-                    out.add(issue(s, "R07_RATIO_OUT_OF_RANGE", "RATIO", null, null, "performance_rating", "PERF_ABOVE_A",
-                            null, pctText(pct, aboveA, perfDenom), BigDecimal.valueOf(pct).setScale(1, RoundingMode.HALF_UP),
-                            BigDecimal.valueOf(maxP), "S+A 高绩效占比 " + pctText(pct, aboveA, perfDenom) + " 超出参考上限 " + maxP + "%"));
-                }
-            }
+        // R06 / R07 / R08 共享全量与部门口径，空部门的行仍计入总数，另由 R01 报错。
+        Counts totals = new Counts();
+        Map<String, Counts> byOrg = new TreeMap<>();
+        for (RawRowRecord employee : emp) {
+            totals.add(employee);
+            String org = strOrBlank(employee.parsedMap().get("org_code"));
+            if (!org.isBlank()) byOrg.computeIfAbsent(org, ignored -> new Counts()).add(employee);
+        }
+        if (!ctrl.isEmpty()) checkControls(totals, byOrg, ctrl, cfg, out);
+        RuleSettings ratioRule = cfg.get("R07_RATIO_OUT_OF_RANGE");
+        if (ratioRule.enabled()) {
+            checkRatios(ratioRule, totals, null, out);
+            byOrg.forEach((org, counts) -> checkRatios(ratioRule, counts, org, out));
         }
 
         // R09 关键岗位后备缺口
@@ -464,24 +438,59 @@ public class InventoryRuleEngine {
         int rows;
         int valid;
         int high;
+        int perfValid;
+        int aboveA;
+        int low;
+        int levelValid;
+        final Map<String, Integer> levels = new TreeMap<>();
 
         void add(RawRowRecord row) {
             rows++;
             String pot = strOrBlank(row.parsedMap().get("potential_level"));
             if (POT_VALUES.contains(pot)) valid++;
             if ("HIGH".equals(pot)) high++;
+            String perf = strOrBlank(row.parsedMap().get("performance_rating"));
+            if (PERF_VALUES.contains(perf)) perfValid++;
+            if ("S".equals(perf) || "A".equals(perf)) aboveA++;
+            if ("C".equals(perf) || "D".equals(perf)) low++;
+            String level = strOrBlank(row.parsedMap().get("job_level"));
+            if (!level.isBlank()) {
+                levelValid++;
+                levels.merge(level, 1, Integer::sum);
+            }
         }
     }
 
-    private static void checkControls(List<RawRowRecord> employees, List<RawRowRecord> controls,
-                                      Map<String, RuleSettings> cfg, List<IssueDraft> out) {
-        var totals = new Counts();
-        Map<String, Counts> byOrg = new HashMap<>();
-        for (var employee : employees) {
-            totals.add(employee);
-            String org = strOrBlank(employee.parsedMap().get("org_code"));
-            byOrg.computeIfAbsent(org, ignored -> new Counts()).add(employee);
+    private static void checkRatios(RuleSettings rule, Counts c, String org, List<IssueDraft> out) {
+        checkRatio(rule, org, "potential_level", "HIGH_POTENTIAL", "高潜", c.high, c.valid,
+                rule.doubleParam("highPotentialMinPct", 0), rule.doubleParam("highPotentialMaxPct", 20), out);
+        checkRatio(rule, org, "performance_rating", "PERF_ABOVE_A", "S+A 高绩效", c.aboveA, c.perfValid,
+                rule.doubleParam("perfAboveAMinPct", 0), rule.doubleParam("perfAboveAMaxPct", 30), out);
+        checkRatio(rule, org, "performance_rating", "PERF_LOW", "C+D 低绩效", c.low, c.perfValid,
+                0, rule.doubleParam("lowPerfMaxPct", 100), out);
+        double max = rule.doubleParam("levelMaxPct", 100);
+        if (max < 100) {
+            c.levels.forEach((level, count) -> checkRatio(rule, org, "job_level", "LEVEL:" + level,
+                    "职级 " + level, count, c.levelValid, 0, max, out));
         }
+    }
+
+    private static void checkRatio(RuleSettings rule, String org, String field, String key, String label,
+                                   int count, int total, double min, double max, List<IssueDraft> out) {
+        if (total == 0) return;
+        BigDecimal numerator = BigDecimal.valueOf(count * 100L);
+        BigDecimal denominator = BigDecimal.valueOf(total);
+        boolean below = numerator.compareTo(BigDecimal.valueOf(min).multiply(denominator)) < 0;
+        if (!below && numerator.compareTo(BigDecimal.valueOf(max).multiply(denominator)) <= 0) return;
+        String scope = org == null ? "全批次" : "部门 " + org;
+        String value = pctText(count * 100.0 / total, count, total);
+        out.add(issue(rule, "R07_RATIO_OUT_OF_RANGE", "RATIO", null, null, field, key, org, value,
+                numerator.divide(denominator, 1, RoundingMode.HALF_UP), BigDecimal.valueOf(below ? min : max),
+                scope + " " + label + "占比 " + value + " 超出参考区间 [" + min + "%, " + max + "%]"));
+    }
+
+    private static void checkControls(Counts totals, Map<String, Counts> byOrg, List<RawRowRecord> controls,
+                                      Map<String, RuleSettings> cfg, List<IssueDraft> out) {
         String headRule = "R06_TOTAL_HEADCOUNT_MISMATCH";
         String rateRule = "R08_RATIO_SUM_OR_SELF_REPORT_MISMATCH";
         RuleSettings r6 = cfg.get(headRule);
@@ -522,7 +531,7 @@ public class InventoryRuleEngine {
                 // 先交叉相乘比较，避免先舍入导致临界值误报。
                 BigDecimal denominator = BigDecimal.valueOf(c.valid);
                 BigDecimal numerator = BigDecimal.valueOf(c.high * 100L);
-                BigDecimal tolerance = BigDecimal.valueOf(r8.doubleParam("ratioTolerancePct", 0.1));
+                BigDecimal tolerance = BigDecimal.valueOf(r8.doubleParam("ratioTolerancePct", r8.doubleParam("tolerancePct", 0.1)));
                 if (c.valid == 0 || pct.multiply(denominator).subtract(numerator).abs()
                         .compareTo(tolerance.multiply(denominator)) > 0) {
                     BigDecimal actual = c.valid == 0 ? null : numerator.divide(denominator, 1, RoundingMode.HALF_UP);

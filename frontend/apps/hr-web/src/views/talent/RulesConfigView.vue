@@ -101,7 +101,7 @@ const INVENTORY_RULES: InventoryRuleMeta[] = [
     code: 'R07_RATIO_OUT_OF_RANGE',
     name: '单项分布比例越界/异常',
     defaultSeverity: 'WARNING',
-    desc: '计算高潜占比、绩效 S+A 占比、低绩效占比与职级占比是否超出配置阈值；分母为 0 显示 N/A。',
+    desc: '按全批次和部门分别计算高潜占比、绩效 S+A 占比、低绩效占比与职级占比是否超出配置阈值；分母为 0 显示 N/A。',
     allowInfo: true,
     paramLabels: {
       highPotentialMaxPct: '高潜占比上限（%）',
@@ -109,6 +109,7 @@ const INVENTORY_RULES: InventoryRuleMeta[] = [
       perfAboveAMaxPct: '绩效 S+A 占比上限（%）',
       perfAboveAMinPct: '绩效 S+A 占比下限（%）',
       lowPerfMaxPct: '低绩效 C+D 占比上限（%）',
+      levelMaxPct: '任一职级占比上限（%）',
     },
   },
   {
@@ -117,7 +118,12 @@ const INVENTORY_RULES: InventoryRuleMeta[] = [
     defaultSeverity: 'WARNING',
     desc: '校验结构占比列或自报占比与底表实算分布的差异是否超过容差（百分点）。',
     allowInfo: true,
-    paramLabels: { sumTolerancePct: '合计容差（百分点）', tolerancePct: '比例差值容差（百分点）' },
+    paramLabels: {
+      sumTolerancePct: '合计容差（百分点）',
+      expectedSumPct: '结构占比合计目标（%）',
+      ratioTolerancePct: '高潜占比差值容差（百分点）',
+      tolerancePct: '比例差值容差（百分点）',
+    },
   },
   {
     code: 'R09_KEY_POSITION_SUCCESSOR_GAP',

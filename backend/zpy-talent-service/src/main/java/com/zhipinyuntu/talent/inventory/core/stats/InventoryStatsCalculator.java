@@ -135,7 +135,10 @@ public class InventoryStatsCalculator {
         }
         result.put("movedCount", moved);
         result.put("levelPyramid", buildPyramid(effRows, ref));
-        result.put("succession", buildSuccession(safe, effRows, ref));
+        // 正式评价快照只含个人评价，不含“被提名岗位→后备人”关系。缺少关系不能推断成零后备。
+        result.put("succession", "OFFICIAL".equals(m)
+                ? Map.of("available", false, "rows", List.of(), "reason", "NO_NOMINATION_SNAPSHOT")
+                : buildSuccession(safe, effRows, ref));
         result.put("dataHash", InventoryRuleEngine.computeDataHash(safe));
         String scope = switch (m) {
             case "CALIBRATION_DRAFT" -> "校准草案预览（未生效）";

@@ -89,7 +89,6 @@ public class SampleWorkbookFactory {
             default -> throw new IllegalArgumentException("未知的受控测试包编码: " + code);
         }
 
-        List<List<Object>> ctrl = List.of(List.of("ALL", 120, 0.0)); // 不用自报人数差异干扰（ALL 汇总核对见下）
         // 让 CONTROL_SUM 自报总人数与实际底表行数一致，避免 R06 在正常/比例包误报
         List<List<Object>> ctrlRows = new ArrayList<>();
         ctrlRows.add(new ArrayList<>(List.of("", roster.size(), "")));
@@ -165,13 +164,17 @@ public class SampleWorkbookFactory {
     private List<List<Object>> baseRoster() {
         List<List<Object>> rows = new ArrayList<>();
         int seq = 1;
+        int otherPerf = 0;
+        int otherPotential = 0;
         for (PosSpec p : POSITIONS) {
             for (int k = 0; k < p.count(); k++) {
                 String empNo = String.format("GJ%04d", seq);
                 String name = "模拟员工" + String.format("%03d", seq);
                 String level = k < Math.ceil(p.count() * 0.5) ? "P1" : (k < Math.floor(p.count() * 0.8) ? "P2" : "P3");
-                String perf = (seq - 1) < 24 ? ((seq % 3 == 0) ? "S" : "A") : ((seq % 2 == 0) ? "B" : "C");
-                String pot = (seq - 1) < 17 ? "HIGH" : ((seq % 3 == 0) ? "LOW" : "MEDIUM");
+                // 员工按部门排序。交错分配样例等级，避免将所有高潜/高绩效集中在第一个部门。
+                // 全批次仍为 S/A/B/C = 8/16/48/48，潜力高/中/低 = 17/68/35。
+                String perf = seq % 5 == 3 ? (seq % 3 == 0 ? "S" : "A") : (otherPerf++ % 2 == 0 ? "B" : "C");
+                String pot = seq % 7 == 3 ? "HIGH" : (otherPotential++ % 3 == 0 ? "LOW" : "MEDIUM");
                 int tenure = 24 + (seq % 12);
                 rows.add(new ArrayList<>(List.of(empNo, name, p.orgCode(), p.positionCode(), level, perf, pot, tenure)));
                 seq++;
