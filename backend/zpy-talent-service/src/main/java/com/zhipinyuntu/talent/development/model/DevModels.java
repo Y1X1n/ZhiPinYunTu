@@ -37,6 +37,7 @@ public final class DevModels {
     public record EvalInfo(
             long id,
             Long batchId,
+            Integer batchRevision,
             String periodLabel,
             String performanceRating,
             String potentialLevel,

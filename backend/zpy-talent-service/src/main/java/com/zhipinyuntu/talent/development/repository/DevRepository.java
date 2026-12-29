@@ -172,7 +172,7 @@ public class DevRepository {
     // ------------------------------------------------------------------ 正式评价（表 19 只读，唯一评价来源）
 
     private static final String EVAL_COLUMNS = """
-            id, batch_id, period_label, performance_rating, potential_level, successor_readiness, approved_at
+            id, batch_id, batch_revision, period_label, performance_rating, potential_level, successor_readiness, approved_at
             """;
 
     public List<EvalInfo> findRecentOfficialEvaluations(long companyId, long employeeId, int limit) {
@@ -221,14 +221,7 @@ public class DevRepository {
                 .param("companyId", companyId)
                 .query((rs, rowNum) -> Map.entry(
                         rs.getLong("employee_id"),
-                        new EvalInfo(
-                                rs.getLong("id"),
-                                (Long) rs.getObject("batch_id"),
-                                rs.getString("period_label"),
-                                rs.getString("performance_rating"),
-                                rs.getString("potential_level"),
-                                rs.getString("successor_readiness"),
-                                rs.getObject("approved_at", OffsetDateTime.class))))
+                        mapEval(rs, rowNum)))
                 .list();
         Map<Long, EvalInfo> out = new HashMap<>();
         for (Map.Entry<Long, EvalInfo> e : rows) {
@@ -241,6 +234,7 @@ public class DevRepository {
         return new EvalInfo(
                 rs.getLong("id"),
                 (Long) rs.getObject("batch_id"),
+                rs.getObject("batch_revision", Integer.class),
                 rs.getString("period_label"),
                 rs.getString("performance_rating"),
                 rs.getString("potential_level"),

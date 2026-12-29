@@ -26,11 +26,7 @@ def collect_issues(client, batch_id: int, severity: str | None = None) -> list[d
     return items
 
 
-def psql(sql: str, db: str = "zpy") -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["docker", "exec", "zpy-postgres", "psql", "-U", "zpy", "-d", db, "-t", "-A", "-c", sql],
-        capture_output=True, text=True, timeout=30,
-    )
+from gj_run import record_ids, psql, scalar
 
 
 def upload_one(client, title: str, file_bytes: bytes, filename: str, scope_mode: str = "COMPANY", scope_org_id=None) -> tuple[dict, dict]:
@@ -328,6 +324,7 @@ def main() -> int:
     b_done = hr.data("GET", f"/talent/inventory/batches/{rt_id}")
     counter.check(b_done["status"] == "APPROVED", "批准后批次为 APPROVED")
 
+    record_ids(batchId=rt_id, revision=int(b_done["currentRevision"]))
     st_off = hr.data("GET", f"/talent/inventory/batches/{rt_id}/stats", params={"mode": "OFFICIAL"})
     counter.check(int(st_off.get("headcount", 0)) >= 1, "正式生效分布 OFFICIAL 可查询且人数>0")
 
@@ -363,11 +360,19 @@ def main() -> int:
     cnt_distinct = psql(f"SELECT count(DISTINCT employee_id) FROM talent_svc.talent_official_evaluations WHERE batch_id = {con_id};")
     counter.check(cnt_con.stdout.strip() == cnt_distinct.stdout.strip(), "并发/重复审批不会产生重复正式评价记录", (cnt_con.stdout.strip(), cnt_distinct.stdout.strip()))
 
+    company_id = int(ctx["companyId"])
+    revision = int(b_con_p["currentRevision"])
+    employees = scalar(f"SELECT count(*) FROM talent_svc.talent_inventory_staging_rows WHERE batch_id={con_id} AND revision={revision} AND entity_type='EMPLOYEE'")
+    counter.check(cnt_con.returncode == cnt_distinct.returncode == 0 and employees.isdigit()
+                  and int(employees)>0 and employees==cnt_con.stdout.strip(), "所有员工均有且只有一个正式快照")
+    counter.check(scalar(f"SELECT count(*) FROM talent_svc.talent_inventory_approvals WHERE batch_id={con_id} AND revision={revision} AND action='APPROVE'")=="1", "同版只有一条批准记录")
+    counter.check(scalar(f"SELECT count(*) FROM talent_svc.talent_audit_events WHERE company_id={company_id} AND target_type='INVENTORY_BATCH' AND target_id='{con_id}' AND action='INV_APPROVED'")=="1", "本次并发审批只产生一条目标审计")
+
     # 触发器拒绝 UPDATE / DELETE（真实 PG 执行，预期非零退出）
-    upd_trig = psql(f"UPDATE talent_svc.talent_official_evaluations SET performance_rating='D' WHERE batch_id={con_id};")
+    upd_trig = psql(f"BEGIN; UPDATE talent_svc.talent_official_evaluations SET performance_rating='D' WHERE batch_id={con_id}; ROLLBACK;")
     counter.check(upd_trig.returncode != 0 and "append-only" in (upd_trig.stderr + upd_trig.stdout),
                   "触发器拦截对正式评价快照的 UPDATE", (upd_trig.returncode, upd_trig.stderr[:120]))
-    del_trig = psql("DELETE FROM talent_svc.talent_audit_events WHERE id IN (SELECT id FROM talent_svc.talent_audit_events LIMIT 1);")
+    del_trig = psql(f"BEGIN; DELETE FROM talent_svc.talent_audit_events WHERE company_id={company_id} AND target_id='{con_id}' AND action='INV_APPROVED'; ROLLBACK;")
     counter.check(del_trig.returncode != 0 and "append-only" in (del_trig.stderr + del_trig.stdout),
                   "触发器拦截对审计事件表的 DELETE", (del_trig.returncode, del_trig.stderr[:120]))
 
@@ -382,4 +387,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from gj_run import run_checked
+    sys.exit(run_checked(main))

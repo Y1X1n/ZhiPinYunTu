@@ -271,6 +271,7 @@ public class DevPlanService {
                 m.put("successorReadiness", e.successorReadiness());
                 m.put("approvedAt", DevJson.iso(e.approvedAt()));
                 m.put("batchId", e.batchId());
+                m.put("batchRevision", e.batchRevision());
                 evalSnapshots.add(m);
                 allowedRefIds.add(refId);
                 evidenceLabels.put(refId, (e.periodLabel() == null ? "" : e.periodLabel() + " ") + "正式评价");

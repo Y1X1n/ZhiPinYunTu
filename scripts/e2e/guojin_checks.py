@@ -2,7 +2,10 @@
 from decimal import Decimal, DecimalException, ROUND_HALF_UP
 
 
-def score_matches(report):
+DIMENSIONS = dict(COVERAGE=25,STAR_PROBE=30,QUESTION_QUALITY=15,ANCHOR_FEEDBACK=15,ATTRACTION_COMPLIANCE=15)
+
+
+def score_matches(report,weights):
     """按 Java 的十进制规则独立复算，拒绝重复维度和非法评分。"""
     seen = set()
     total = weighted = Decimal(0)
@@ -10,12 +13,12 @@ def score_matches(report):
         for row in report["dimensionScores"]:
             code = row["dimensionCode"]
             raw, adjusted, weight = (Decimal(str(row[k])) for k in ("rawScore", "adjustedScore", "weight"))
-            if not code or code in seen or not (0 <= adjusted <= raw <= 100 and 0 <= weight <= 100):
+            if code not in weights or weight != Decimal(str(weights[code])) or code in seen or not (0 <= adjusted <= raw <= 100 and 0 <= weight <= 100):
                 return False
             seen.add(code)
             total += weight
             weighted += weight * adjusted
-        return total > 0 and (weighted / total).quantize(
+        return seen == set(weights) and total > 0 and (weighted / total).quantize(
             Decimal("0.1"), rounding=ROUND_HALF_UP) == Decimal(str(report["overallScore"]))
     except (KeyError, TypeError, DecimalException):
         return False
@@ -35,55 +38,71 @@ def approval_pair_valid(batch, approvals):
             and bool(approve.get("operatorId")) and submit["operatorId"] != approve["operatorId"])
 
 
-def verify_development(hr, counter):
-    """按新生成计划的冻结评价找回员工与批次。仅验证可与近三期对账的演示数据。"""
-    plans = hr.data("GET", "/talent/dev/plans", params={"page": 1, "pageSize": 100})
-    chosen = next((p for p in plans["items"] if p.get("generationStatus") == "DONE"
-                   and p.get("status") in ("DRAFT", "CONFIRMED", "COMMUNICATED")), None)
-    counter.check(chosen is not None, "可找到已生成具体措施的发展计划（先完成 G4 或 OFF-3）")
-    if not chosen:
-        return
-    plan = hr.data("GET", f"/talent/dev/plans/{int(chosen['id'])}")
-    employee_id = int(chosen["employeeId"])
-    detail = hr.data("GET", f"/talent/dev/employees/{employee_id}")
-    snapshot = plan.get("evidenceSnapshot") or {}
-    counter.check(plan.get("id") == chosen["id"] and employee_id == plan.get("employeeId")
-                  == snapshot.get("employeeId") == (detail.get("employee") or {}).get("employeeId"),
-                  "计划、证据快照、员工档案属于同一人")
-    level = plan.get("evidenceLevel")
-    counter.check(level in ("PARTIAL", "SUFFICIENT")
-                  and (snapshot.get("evidenceAssessment") or {}).get("level") == level,
-                  "具体措施的证据等级与冻结评估一致")
-    allowed = set(snapshot.get("allowedRefIds") or [])
-    wish = snapshot.get("wish") or {}
-    counter.check(bool(wish.get("wishId")) and wish.get("refId") == f"WISH:{wish['wishId']}"
-                  and wish["refId"] in allowed, "有效意愿进入冻结引用清单")
-    evaluations = snapshot.get("officialEvaluations") or []
-    refs = {wish.get("refId")}
-    for field in ("officialEvaluations", "projects", "competencyRequirements"):
-        refs.update(row.get("refId") for row in snapshot.get(field) or [])
-    actions = [action for stage in (plan.get("aiDraft") or {}).get("stages") or []
-               for action in stage.get("actions") or []]
-    levels = {"LOW", "MEDIUM"} if level == "PARTIAL" else {"LOW", "MEDIUM", "HIGH"}
-    counter.check(bool(actions) and all(a.get("evidenceLevel") in levels for a in actions),
-                  "生成措施非空，部分充分时每条措施至多为 MEDIUM")
-    counter.check(bool(actions) and all(a.get("evidenceRefs") and all(
-        ref.get("id") and ref["id"] in allowed and ref["id"] in refs for ref in a["evidenceRefs"])
-        for a in actions), "每条生成措施均引用已冻结且在允许清单内的证据")
 
-    fields = ("evalId", "batchId", "performanceRating", "potentialLevel")
-    def signature(row):
-        return tuple(row.get(k) for k in fields)
-    official = {signature(row) for row in detail.get("officialEvaluations") or []}
-    matched = bool(evaluations) and all(
-        e.get("batchId") and e.get("evalId") and e.get("refId") == f"EVAL:{e['evalId']}"
-        and e["refId"] in allowed and signature(e) in official for e in evaluations)
-    counter.check(matched, "计划冻结评价的 ID、批次、绩效与潜力均能在员工近三期正式评价中核对")
-    if not matched:
-        return
-    for bid in sorted({int(e["batchId"]) for e in evaluations}):
+
+def action_refs(draft, allowed, levels, manual, counter):
+    actions = [a for s in (draft or {}).get("stages") or [] for a in s.get("actions") or []]
+    counter.check(bool(actions) and all(a.get("evidenceLevel") in levels for a in actions),
+                  "措施非空且 PARTIAL 上限 MEDIUM")
+    used = []
+    for action in actions:
+        refs = action.get("evidenceRefs") or []
+        if (not refs and manual and action.get("isCustom") is True
+                and (action.get("rationale") or "").strip() and (action.get("actionDetail") or "").strip()):
+            continue
+        counter.check(bool(refs) and all(r.get("id") in allowed and
+                      r.get("type",r["id"].split(":")[0]) == r["id"].split(":")[0] for r in refs),
+                      "原稿与生效稿中非人工补充的措施均引用冻结记录")
+        used.extend(r.get("id") for r in refs)
+    return used
+
+
+def verify_development(hr, counter, ids, lookup=None):
+    from gj_run import Blocked
+    pid, eid = ids["planId"], ids["employeeId"]
+    plan = hr.data("GET", f"/talent/dev/plans/{pid}")
+    counter.check(plan.get("id")==pid and plan.get("generationStatus")=="DONE"
+                  and plan.get("status") in ("CONFIRMED","COMMUNICATED"), "可找到本次已确认计划")
+    detail = hr.data("GET", f"/talent/dev/employees/{eid}")
+    snap = plan.get("evidenceSnapshot") or {}
+    counter.check(eid==snap.get("employeeId")==plan.get("employeeId")==detail["employee"].get("employeeId"),
+                  "计划和冻结材料属于同一人")
+    level = plan.get("evidenceLevel")
+    counter.check(level in ("PARTIAL","SUFFICIENT") and level==(snap.get("evidenceAssessment") or {}).get("level"),
+                  "冻结等级一致")
+    allowed = set(snap.get("allowedRefIds") or [])
+    wish = snap.get("wish") or {}
+    counter.check(ids["wishId"]==plan.get("wishId")==wish.get("wishId")
+                  and wish.get("refId")==f"WISH:{ids['wishId']}" and wish["refId"] in allowed,"有效意愿与本次一致")
+    frozen = {wish["refId"]} if wish.get("refId") else set()
+    for collection, kind, key in (("officialEvaluations","EVAL","evalId"),("projects","PROJECT","projectId"),
+                                  ("competencyRequirements","COMPETENCY","itemCode")):
+        for obj in snap.get(collection) or []:
+            if obj.get(key) and obj.get("refId")==f"{kind}:{obj[key]}":
+                frozen.add(obj["refId"])
+    levels = {"LOW","MEDIUM"} if level=="PARTIAL" else {"LOW","MEDIUM","HIGH"}
+    ai = action_refs(plan.get("aiDraft"), allowed & frozen, levels, False, counter)
+    current = action_refs(plan.get("currentDraft"), allowed & frozen, levels, True, counter)
+    main = None
+    for ev in snap.get("officialEvaluations") or []:
+        bid, evid = ev["batchId"],ev["evalId"]
+        actual = (lookup(evid) if lookup else
+                  next((e for e in detail["officialEvaluations"] if e["evalId"]==evid),None))
+        if not lookup and actual is None:
+            raise Blocked("历史待核")
+        fields = ("batchId","evalId","performanceRating","potentialLevel","periodLabel","successorReadiness")
+        match = (actual and all(actual.get(k)==ev.get(k) for k in fields)
+                 and actual.get("batchRevision") and actual["batchRevision"]==ev.get("batchRevision",actual["batchRevision"])
+                 and ev.get("refId")==f"EVAL:{evid}" and ev["refId"] in allowed)
+        counter.check(bool(match),"正式评价与批准版本一致")
+        if not match:
+            continue
         path = f"/talent/inventory/batches/{bid}"
-        batch = hr.data("GET", path)
-        approvals = hr.data("GET", path + "/approvals")
-        counter.check(batch.get("id") == bid and approval_pair_valid(batch, approvals),
-                      "证据来源批次已批准，当前版本由两人提交与批准")
+        batch = hr.data("GET",path)
+        approvals = hr.data("GET",path+"/approvals")
+        counter.check(bid==batch["id"] and actual["batchRevision"]==batch.get("currentRevision")
+                      and approval_pair_valid(batch,approvals),"来源批次已批准，当前版本由两人提交与批准")
+        if bid==ids["batchId"] and actual["batchRevision"]==ids["revision"]:
+            main=actual
+    counter.check(main is not None,"含本次批次正式评价")
+    return plan,main,dict(allowed=sorted(allowed),frozen=sorted(frozen),aiRefs=ai,currentRefs=current)

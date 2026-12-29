@@ -1,59 +1,129 @@
 #!/usr/bin/env python3
-"""三环节连贯与平台审计日志聚合验收（不额外消耗 LLM 调用，验证已跑通的数据闭环与跨服务聚合）。"""
-from __future__ import annotations
-
-import sys
-
+"""Reconcile the current run using GETs and read-only queries against the isolated PG."""
+import json
+import os
+from datetime import datetime
 from gj_common import AssertCounter, clients_from_context, load_demo_context
-from guojin_checks import approval_pair_valid, score_matches, verify_development
+from gj_run import ids, private, save, scalar, run_checked
+from guojin_checks import approval_pair_valid, score_matches, verify_development, DIMENSIONS
 
 
-def main() -> int:
-    ctx = load_demo_context()
-    c = clients_from_context(ctx)
+def rows(query):
+    return json.loads(scalar(f"SELECT coalesce(json_agg(row_to_json(q)), '[]'::json) FROM ({query}) q"))
+
+
+def one(query):
+    result = rows(query)
+    if len(result) != 1:
+        raise ValueError('missing or ambiguous object')
+    return result[0]
+
+
+def main():
+    c = clients_from_context(load_demo_context())
     hr, itv, admin = c["hr"], c["interviewer"], c["admin"]
-    counter = AssertCounter()
+    check = AssertCounter()
+    obj = ids()
+    if not all(type(i) is int and i>0 for i in obj.values()):
+        return 1
+    company, sid, bid, rev, eid, pid = (obj[k] for k in
+        ('companyId','sessionId','batchId','revision','employeeId','planId'))
+    start = datetime.fromisoformat(os.environ['GJ_STARTED']).isoformat()
+    proof = dict(objects=obj)
+    check.section("F01 本次面试官与会话规则")
+    rep = itv.data("GET",f"/talent/coach/sessions/{sid}/report")
+    session = one(f"""SELECT s.interviewer_user_id,s.rule_config_id,s.kb_package_id,s.scenario_id,r.config_json
+                      FROM talent_svc.talent_coach_sessions s JOIN talent_svc.talent_rule_configs r
+                      ON r.company_id=s.company_id AND r.id=s.rule_config_id
+                      WHERE s.company_id={company} AND s.id={sid} AND s.created_at>='{start}'
+                      AND s.status='COMPLETED' AND s.report_status='DONE' AND r.status IN ('PUBLISHED','ARCHIVED')""")
+    detail = itv.data("GET",f"/talent/coach/sessions/{sid}")
+    check.check(session['interviewer_user_id']==itv.data("GET","/talent/me/context")['userId']
+                and detail.get('ruleConfigId')==session['rule_config_id']
+                and detail.get('kbPackageId')==session['kb_package_id']
+                and detail.get('scenarioId')==session['scenario_id'], "同一面试官、场景与锁定版本")
+    config = session['config_json']
+    raw = config.get('weights',config.get('coachScore',{}).get('weights',{}))
+    weights = {k:raw.get(k,v) for k,v in DIMENSIONS.items()}
+    check.check(rep.get('sessionId')==sid and rep.get('reportStatus')=='DONE' and rep.get('boundaryNotice')
+                and bool(rep.get('model')) and (rep['model']=='OFFLINE_RULE_ENGINE')==(os.environ['GJ_PROFILE']=='offline'),
+                "同一会话、模式正确、边界可查")
+    check.check(score_matches(rep,weights),"按锁定规则核分")
+    proof['coach'] = dict(sessionId=sid,ruleConfigId=session['rule_config_id'],model=rep['model'],
+                          weights=weights,overallScore=rep['overallScore'],
+                          adjusted={r['dimensionCode']:r['adjustedScore'] for r in rep['dimensionScores']})
 
-    counter.section("F01 识人环节成果连贯可查（已生成报告含维度/回放/边界）")
-    sessions = itv.data("GET", "/talent/coach/sessions", params={"page": 1, "pageSize": 20})
-    counter.check(isinstance(sessions.get("items"), list), "面试官可查询本人历史对练会话")
-    completed = [s for s in sessions.get("items", []) if s.get("status") == "COMPLETED" or s.get("reportStatus") == "DONE"]
-    counter.check(len(completed) >= 1, "存在已完成的对练报告会话（供三环节演示连贯使用）")
-    if completed:
-        sid = int(completed[0]["id"])
-        rep = itv.data("GET", f"/talent/coach/sessions/{sid}/report")
-        counter.check(rep.get("overallScore") is not None and bool(rep.get("dimensionScores")), "已完成报告含总分与维度分")
-        counter.check(score_matches(rep), "报告各维度调整分按权重复算后与展示分一致")
-        counter.check(bool(rep.get("boundaryNotice")), "报告保留能力边界声明")
+    check.section("F02 批准版与提交版相同")
+    path=f"/talent/inventory/batches/{bid}"
+    batch=hr.data("GET",path)
+    log=hr.data("GET",path+"/approvals")
+    check.check(batch['id']==bid and batch['currentRevision']==rev and approval_pair_valid(batch,log),"本轮双人审批")
+    events=rows(f"""SELECT id,action,operator_id,snapshot_hash FROM talent_svc.talent_inventory_approvals
+                     WHERE company_id={company} AND batch_id={bid} AND revision={rev}
+                     AND created_at>='{start}' ORDER BY id""")
+    submit,approve=events[-2:]
+    count=sum(r['action']=='APPROVE' for r in events)
+    pairs=sorted((r['id'],r['operatorId']) for r in log if r['revision']==rev)
+    check.check(count==1 and (submit['action'],approve['action'])==('SUBMIT','APPROVE')
+                and pairs[-2:]==[(r['id'],r['operator_id']) for r in (submit,approve)]
+                and submit['snapshot_hash']==approve['snapshot_hash']==batch['submitSnapshotHash'],
+                "本次目标批准、操作人、摘要与库一致")
+    proof['approval']=dict(companyId=company,batchId=bid,revision=rev,status=batch['status'],
+        submittedBy=submit['operator_id'],approvedBy=approve['operator_id'],approveCount=count,
+        submitSnapshotHash=submit['snapshot_hash'],approvedSnapshotHash=approve['snapshot_hash'])
 
-    counter.section("F02 盘点当前版本的审批链完整")
-    batches = hr.data("GET", "/talent/inventory/batches", params={"status": "APPROVED", "page": 1, "pageSize": 20})
-    counter.check(batches.get("total", 0) >= 1, "存在已 APPROVED 的盘点批次（正式评价来源）")
-    if batches.get("items"):
-        bid = int(batches["items"][0]["id"])
-        approvals = hr.data("GET", f"/talent/inventory/batches/{bid}/approvals")
-        counter.check(approval_pair_valid(batches["items"][0], approvals), "当前版本最后一次提交与批准由不同人员完成")
+    check.section("F03 冻结证据与生效稿")
+    def lookup(evid):
+        result=rows(f"""SELECT id AS "evalId",batch_id AS "batchId",batch_revision AS "batchRevision",
+            period_label AS "periodLabel",performance_rating AS "performanceRating",
+            potential_level AS "potentialLevel",successor_readiness AS "successorReadiness"
+            FROM talent_svc.talent_official_evaluations WHERE id={int(evid)}
+            AND company_id={company} AND employee_id={eid}""")
+        return result[0] if len(result)==1 else None
+    plan, ev, refs = verify_development(hr,check,obj,lookup)
+    if not ev:
+        return 1
+    obj['evalId']=ev['evalId']
+    obj['confirmedRevision']=max(r['revision'] for r in plan['revisions'])
+    wish=obj['wishId']
+    stored=one(f"""SELECT p.current_draft_json,p.ai_draft_json,r.draft_snapshot
+                    FROM talent_svc.talent_dev_plans p JOIN talent_svc.talent_dev_wishes w
+                    ON w.id=p.wish_id AND w.company_id=p.company_id AND w.employee_id=p.employee_id
+                    JOIN talent_svc.talent_dev_plan_revisions r ON r.plan_id=p.id
+                    WHERE p.company_id={company} AND p.employee_id={eid} AND p.id={pid} AND w.id={wish}
+                    AND w.status='SUBMITTED' AND w.created_at<=p.created_at
+                    AND w.valid_until>=(p.created_at AT TIME ZONE 'Asia/Shanghai')::date
+                    AND p.confirmed_at>='{start}' AND r.revision={obj['confirmedRevision']}""")
+    check.check(stored['ai_draft_json']==plan['aiDraft'] and
+                stored['current_draft_json']==stored['draft_snapshot']==plan['currentDraft'],"原稿、生效稿与修订记录")
+    proof['evaluation']=dict(companyId=company,employeeId=eid,evalId=ev['evalId'],batchId=bid,batchRevision=rev)
+    proof['plan']=dict(planId=pid,employeeId=eid,wishId=wish,level=plan['evidenceLevel'],status=plan['status'],
+                       generationStatus=plan['generationStatus'],confirmedRevision=obj['confirmedRevision'],**refs)
+    second=hr.data("GET",f"/talent/dev/plans/{obj['insufficientPlanId']}")
+    n=sum(len(s.get("actions",[])) for draft in ['aiDraft','currentDraft']
+          for s in (second.get(draft) or {}).get('stages') or [])
+    check.check(second['employeeId']==obj['insufficientEmployeeId']!=eid and second['id']==obj['insufficientPlanId']
+                and second['status']=='NEED_MORE_EVIDENCE' and not n,"补证对照无措施")
+    proof['insufficient']=dict(planId=second['id'],employeeId=second['employeeId'],status=second['status'],actionCount=n)
 
-    counter.section("F03 发展建议引用同一员工的已批正式评价与有效意愿")
-    verify_development(hr, counter)
-
-    counter.section("F04 平台管理端聚合第 7 源 TALENT_AUDIT 审计日志")
-    logs = admin.call("GET", "/analytics/admin/audit-logs", params={"type": "TALENT_AUDIT", "page": 1, "pageSize": 20}, expect_code=None)
-    counter.check(logs.get("code") == 0, "平台管理员查询 TALENT_AUDIT 日志类型成功", logs.get("message"))
-    if logs.get("code") == 0:
-        ld = logs.get("data") or {}
-        counter.check(int(ld.get("total", 0)) >= 1 and len(ld.get("items", [])) >= 1, "人才域关键操作已写入审计并被平台端聚合查询到", ld.get("total"))
-        first = (ld.get("items") or [None])[0]
-        if isinstance(first, dict):
-            counter.check("detail" in first or "summary" in first or "action" in first, "审计日志项包含动作或摘要字段", list(first.keys()))
-
-    all_logs = admin.call("GET", "/analytics/admin/audit-logs", params={"page": 1, "pageSize": 10}, expect_code=None)
-    counter.check(all_logs.get("code") == 0, "不传 type 聚合全部来源（含第 7 源 UNION）SQL 类型对齐正常无报错", all_logs.get("message"))
-
+    check.section("F04 目标审计和平台聚合")
+    proof['audit']=[]
+    for action,kind,target,actor in [('INV_APPROVED','INVENTORY_BATCH',bid,approve['operator_id']),
+                                     ('DEV_PLAN_CONFIRM','DEV_PLAN',pid,plan['confirmedBy'])]:
+        row=one(f"""SELECT actor_user_id,created_at FROM talent_svc.talent_audit_events
+                    WHERE company_id={company} AND action='{action}' AND target_type='{kind}'
+                    AND target_id='{target}' AND created_at BETWEEN '{start}' AND now()""")
+        check.check(row['actor_user_id']==actor,"审计操作者和对象一致")
+        proof['audit'].append(dict(companyId=company,action=action,targetType=kind,targetId=target,
+                                   operatorId=row['actor_user_id'],timestamp=row['created_at']))
+    for params in (dict(type='TALENT_AUDIT'),{}):
+        logs=admin.data("GET","/analytics/admin/audit-logs",params=dict(page=1,pageSize=20,**params))
+        check.check(logs.get('items') and logs.get('total',0)>0,"平台聚合查询可用")
     for cli in c.values():
         cli.close()
-    return counter.summary("e2e_talent_flow")
+    save(private("proof.json"),proof)
+    return check.summary("flow")
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+if __name__=="__main__":
+    raise SystemExit(run_checked(main))

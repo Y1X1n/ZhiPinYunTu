@@ -15,12 +15,7 @@ from datetime import date, timedelta
 from gj_common import AssertCounter, clients_from_context, load_demo_context
 
 
-def sql_scalar(sql: str) -> str:
-    r = subprocess.run(
-        ["docker", "exec", "zpy-postgres", "psql", "-U", "zpy", "-d", "zpy", "-t", "-A", "-c", sql],
-        capture_output=True, text=True, timeout=30,
-    )
-    return r.stdout.strip() if r.returncode == 0 else ""
+from gj_run import record_ids, ids, scalar as sql_scalar
 
 
 def ensure_official_eval_for_emp(hr, reviewer, emp_no: str, emp_id: int, counter: AssertCounter) -> None:
@@ -58,7 +53,7 @@ def main() -> int:
         r_cross = biz.raw("GET", f"/talent/dev/employees/{out_of_scope_emp['employeeId']}")
         counter.check(r_cross.json().get("code") == 20003, "业务管理者读取管辖外部门员工发展详情返回 20003", r_cross.json().get("code"))
     else:
-        counter.check(True, "当前页均为本部门员工（跨页场景由列表过滤保障）")
+        counter.check(False, "缺少跨部门对照员工")
 
     interviewer_id_ctx = itv.data("GET", "/talent/me/context")
     own_emp_id = int(interviewer_id_ctx["employeeId"])
@@ -80,7 +75,7 @@ def main() -> int:
                   "每条历史评价 ID 都来自表 19 正式快照（来源白名单核验）", (api_ids, len(allowed_ids)))
 
     counter.section("D03 证据不足分支（缺本人有效意愿时 0 LLM 输出补充清单）")
-    target_no_wish = next((e for e in emps["items"] if not e.get("hasValidWish")), None)
+    target_no_wish = {"employeeId":ids()["insufficientEmployeeId"]}
     if target_no_wish:
         tid = int(target_no_wish["employeeId"])
         p_ins = biz.call("POST", "/talent/dev/plans", body={"employeeId": tid}, expect_code=None)
@@ -89,6 +84,7 @@ def main() -> int:
         counter.check(p_ins.get("code") == 0, "可对缺意愿员工触发生成（走证据不足分支）", p_ins.get("message"))
         if p_ins.get("code") == 0:
             pid_ins = int(p_ins["data"]["id"])
+            record_ids(insufficientPlanId=pid_ins)
             final_ins = None
             for _ in range(30):
                 time.sleep(1.5)
@@ -149,6 +145,7 @@ def main() -> int:
     gp = biz.call("POST", "/talent/dev/plans", body={"employeeId": own_emp_id, "targetPositionId": pos_id}, expect_code=None)
     counter.check(gp.get("code") == 0, "管理者触发生成员工发展建议草稿成功", gp.get("message"))
     plan_id = int((gp.get("data") or {}).get("id")) if gp.get("code") == 0 else 0
+    record_ids(planId=plan_id,employeeId=own_emp_id,wishId=int(w2.get("wishId") or w2["id"]))
     plan = None
     for _ in range(60):
         time.sleep(3)
@@ -242,4 +239,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from gj_run import run_checked
+    sys.exit(run_checked(main))

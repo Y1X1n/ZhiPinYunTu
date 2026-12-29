@@ -1,5 +1,6 @@
 """Offline only: no sockets, containers or process launches."""
 import json
+from types import SimpleNamespace
 from pathlib import Path
 import tempfile
 import unittest
@@ -73,3 +74,49 @@ class RunnerTests(unittest.TestCase):
             with patch('subprocess.run') as launch, redirect_stdout(StringIO()):
                 self.assertEqual(run.main(['--fixture',str(f),'--out',d]),3)
                 launch.assert_not_called()
+
+    def test_run_files(self):
+        import hashlib
+        def child(cmd,env,**kw):
+            stage=env['GJ_STAGE']
+            target=Path(env['GJ_PRIVATE'])
+            cases=[dict(id=i,assertions=1,status='PASS') for i in required('offline')[stage]]
+            if stage=='flow':
+                save(target/'proof.json',dict(objects={'planId':21}))
+            save(target/'cases.json',cases)
+            return SimpleNamespace(returncode=0)
+
+        with tempfile.TemporaryDirectory() as d:
+            out=Path(d)
+            env='gjtest-123456789abc'
+            fixture=dict(environment=env,buildCommit='a'*40,seed=42,fixtureVersion='v2',secondEmployeeNo='E002')
+            args=SimpleNamespace(out=out,profile='offline')
+            steps=list(required('offline'))
+            meter=json.dumps(dict(environment=env,commit='a'*40,calls=0))
+            with patch.object(run,'preflight',return_value='a'*40),patch('subprocess.run',side_effect=child), \
+                    patch('subprocess.check_output',return_value=meter), redirect_stdout(StringIO()):
+                self.assertEqual(run.execute(args,steps,fixture),0)
+                with self.assertRaises(FileExistsError):
+                    run.execute(args,steps,fixture)
+            root=out/env
+            data=json.loads((root/'run.json').read_text())
+            self.assertEqual(data['status'],'PASS')
+            self.assertEqual(data['objects']['planId'],21)
+            self.assertEqual(data['externalModelCalls'],0)
+            self.assertEqual(data['globalErrors'],[])
+            self.assertEqual(len(data['stages']),10)
+            for row in data['stages']:
+                self.assertEqual(hashlib.sha256((root/row['evidence']).read_bytes()).hexdigest(),row['sha256'])
+            self.assertEqual({p.name for p in root.iterdir()},{'evidence','run.json'})
+
+    def test_aborted_manifest(self):
+        with tempfile.TemporaryDirectory() as d:
+            out=Path(d)
+            args=SimpleNamespace(out=out,profile='offline')
+            f=dict(environment='gjtest-failure',fixtureVersion='v2',secondEmployeeNo='E002',seed=1,buildCommit='a'*40)
+            with patch.object(run,'preflight',return_value='a'*40), \
+                    patch('subprocess.run',return_value=SimpleNamespace(returncode=1)) as child,redirect_stdout(StringIO()):
+                self.assertEqual(run.execute(args,list(required('offline')),f),1)
+            self.assertEqual(child.call_count,1)
+            data=json.loads((out/f['environment']/'run.json').read_text())
+            self.assertEqual([x['status'] for x in data['stages']],['PASS','FAIL']+['NOT_RUN']*8)

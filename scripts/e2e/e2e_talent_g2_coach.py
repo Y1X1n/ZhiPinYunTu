@@ -51,6 +51,8 @@ def main() -> int:
         "scenarioId": scenario["id"], "candidateProfileId": cand["id"], "mode": "FREE",
     })
     sid = int(sess["id"])
+    from gj_run import record_ids
+    record_ids(sessionId=sid)
     counter.check(sid > 0 and sess.get("status") == "READY", "创建对练会话返回 READY")
 
     raw_before = itv.raw("GET", f"/talent/coach/sessions/{sid}").text

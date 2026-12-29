@@ -13,32 +13,7 @@ import httpx
 CONTEXT_FILE = Path(os.environ.get("TEMP") or os.environ.get("TMP") or "/tmp") / "zpy_guojin_demo.json"
 
 
-class AssertCounter:
-    def __init__(self) -> None:
-        self.passed = 0
-        self.failed: list[str] = []
-        self.current = ""
-
-    def section(self, name: str) -> None:
-        self.current = name
-        print(f"\n=== {name} ===", flush=True)
-
-    def check(self, cond: bool, msg: str, detail: Any = None) -> None:
-        if cond:
-            self.passed += 1
-            return
-        text = f"[{self.current}] {msg}" + (f" | detail={str(detail)[:300]}" if detail is not None else "")
-        self.failed.append(text)
-        print("FAIL:", text, flush=True)
-
-    def summary(self, script_name: str) -> int:
-        total = self.passed + len(self.failed)
-        print(f"\n[{script_name}] {self.passed}/{total} assertions passed, {len(self.failed)} failed")
-        if self.failed:
-            for f in self.failed:
-                print("  -", f)
-            return 1
-        return 0
+from gj_run import Counter as AssertCounter
 
 
 class GjClient:

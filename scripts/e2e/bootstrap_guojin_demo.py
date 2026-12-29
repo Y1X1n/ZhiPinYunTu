@@ -217,7 +217,14 @@ def bootstrap(base_url: str) -> dict[str, Any]:
         out = {"baseUrl": base_url.rstrip("/"), "companyId": company_id, "adminToken": admin_token, "accounts": result_accounts}
         temp_dir = Path(os.environ.get("TEMP") or os.environ.get("TMP") or "/tmp")
         target = temp_dir / "zpy_guojin_demo.json"
-        target.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+        from gj_run import save, record_ids, private
+        save(target, out)
+        if os.environ.get("GJ_STAGE") == "bootstrap":
+            record_ids(companyId=int(company_id))
+            if len(result_accounts) != len(DEMO_USERS) or any(
+                    int(a["context"]["companyId"]) != int(company_id) for a in result_accounts.values()):
+                raise RuntimeError("bootstrap role/company mismatch")
+            save(private("cases.json"), [dict(id="ISOLATED", assertions=len(result_accounts), status="PASS")])
         print(f"[done] context saved to {target}")
         return out
     finally:

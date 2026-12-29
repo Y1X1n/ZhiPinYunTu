@@ -17,10 +17,13 @@ class ReadOnlyChecks(unittest.TestCase):
                          "wish": {"refId": "WISH:8", "wishId": 8},
                          "allowedRefIds": ["EVAL:16", "WISH:8"], "evidenceAssessment": {"level": "PARTIAL"}}
         self.action = {"evidenceLevel": "MEDIUM", "evidenceRefs": [{"id": "EVAL:16", "type": "EVAL"}]}
-        row = {"id": 21, "employeeId": 3, "generationStatus": "DONE", "status": "DRAFT"}
+        self.evaluation["batchRevision"] = 2
+        self.ids = dict(employeeId=3,planId=21,batchId=6,revision=2,wishId=8)
+        row = {"id": 21, "employeeId": 3, "generationStatus": "DONE", "status": "CONFIRMED", "wishId":8}
         self.responses = {
-            "/talent/dev/plans": {"items": [row]},
+
             "/talent/dev/plans/21": dict(row, evidenceLevel="PARTIAL", evidenceSnapshot=self.snapshot,
+                                         currentDraft={"stages": [{"actions": [dict(self.action)]}]},
                                          aiDraft={"stages": [{"actions": [self.action]}]}),
             "/talent/dev/employees/3": {"employee": {"employeeId": 3}, "officialEvaluations": [dict(self.evaluation)]},
             "/talent/inventory/batches/6": self.batch,
@@ -39,18 +42,18 @@ class ReadOnlyChecks(unittest.TestCase):
     def test_score_decimal_and_bounds(self):
         row = {"dimensionCode": "COVERAGE", "weight": 1, "rawScore": 70, "adjustedScore": "62.25"}
         result = {"overallScore": 62.3, "dimensionScores": [row]}
-        self.assertTrue(score_matches(result))
+        self.assertTrue(score_matches(result, {"COVERAGE":1}))
         for invalid in [dict(result, overallScore=62.2), dict(result, dimensionScores=[row, row]),
                         dict(result, dimensionScores=[dict(row, weight=0)]),
                         dict(result, dimensionScores=[dict(row, rawScore=-1)]),
                         dict(result, dimensionScores=[dict(row, adjustedScore="NaN")])]:
             with self.subTest(invalid=invalid):
-                self.assertFalse(score_matches(invalid))
+                self.assertFalse(score_matches(invalid, {"COVERAGE":1}))
 
     def test_score_uses_adjusted_weights(self):
         rows = [{"dimensionCode": "A", "weight": 25, "rawScore": 50, "adjustedScore": 50},
                 {"dimensionCode": "B", "weight": 75, "rawScore": 80, "adjustedScore": 70}]
-        self.assertTrue(score_matches({"dimensionScores": rows, "overallScore": 65}))
+        self.assertTrue(score_matches({"dimensionScores": rows, "overallScore": 65}, {"A":25,"B":75}))
 
     def test_current_revision_and_latest_submit(self):
         self.assertTrue(approval_pair_valid(self.batch, self.log))
@@ -59,16 +62,16 @@ class ReadOnlyChecks(unittest.TestCase):
         self.assertFalse(approval_pair_valid(self.batch, self.log))
 
     def test_full_link(self):
-        verify_development(self, self)
+        verify_development(self, self, self.ids)
         self.assertEqual(self.failures, [])
         self.assertCountEqual(self.requested, self.responses)
 
     def assert_rejected(self, reason):
-        verify_development(self, self)
+        verify_development(self, self, self.ids)
         self.assertTrue(any(reason in msg for msg in self.failures), self.failures)
 
     def test_plan_absent(self):
-        self.responses["/talent/dev/plans"]["items"] = []
+        self.responses["/talent/dev/plans/21"]["generationStatus"] = "FAILED"
         self.assert_rejected("可找到")
 
     def test_self_approval(self):
@@ -107,3 +110,28 @@ class ReadOnlyChecks(unittest.TestCase):
     def test_missing_reference(self):
         self.action["evidenceRefs"] = []
         self.assert_rejected("措施均引用")
+
+    def test_final_draft(self):
+        self.responses["/talent/dev/plans/21"]["currentDraft"]["stages"][0]["actions"][0]["evidenceRefs"]=[{"id":"EVAL:88"}]
+        self.assert_rejected("措施均引用")
+
+    def test_no_older_fallback(self):
+        self.responses["/talent/dev/plans/22"]=dict(self.responses["/talent/dev/plans/21"],id=22,generationStatus="FAILED")
+        self.ids['planId']=22
+        self.assert_rejected("可找到")
+        self.assertNotIn('/talent/dev/plans/21',self.requested)
+
+    def test_history(self):
+        from gj_run import Blocked
+        self.responses["/talent/dev/employees/3"]["officialEvaluations"]=[]
+        with self.assertRaises(Blocked):
+            verify_development(self,self,self.ids)
+        verify_development(self,self,self.ids,lambda key: self.evaluation)
+        self.assertFalse(self.failures)
+        verify_development(self,self,self.ids,lambda key: dict(self.evaluation,batchRevision=9))
+        self.assertTrue(self.failures)
+
+    def test_locked_score(self):
+        from guojin_checks import DIMENSIONS
+        row=dict(dimensionCode="COVERAGE",weight=100,rawScore=90,adjustedScore=90)
+        self.assertFalse(score_matches(dict(dimensionScores=[row],overallScore=90),DIMENSIONS))

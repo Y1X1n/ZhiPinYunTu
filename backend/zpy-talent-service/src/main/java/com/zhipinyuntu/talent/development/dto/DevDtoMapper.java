@@ -78,6 +78,7 @@ public final class DevDtoMapper {
         m.put("successorReadiness", e.successorReadiness());
         m.put("approvedAt", DevJson.iso(e.approvedAt()));
         m.put("batchId", e.batchId());
+        m.put("batchRevision", e.batchRevision());
         return m;
     }
 
