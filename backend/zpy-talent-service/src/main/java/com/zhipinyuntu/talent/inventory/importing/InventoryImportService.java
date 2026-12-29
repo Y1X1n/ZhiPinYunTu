@@ -89,6 +89,9 @@ public class InventoryImportService {
             new Object[]{"HR-SPECIALIST", "人力资源专员岗", "HRD", "职能管理", false, 0}
     );
 
+    @org.springframework.beans.factory.annotation.Value("${zpy.talent.pause-duplicate-groups:false}")
+    private boolean pauseDuplicateGroups;
+
     private final InventoryImportRepository repo;
     private final InventoryParser parser;
     private final SampleWorkbookFactory sampleFactory;
@@ -665,6 +668,9 @@ public class InventoryImportService {
                         ignored -> new ArrayList<>()).add(id);
             }
         }
+        if (pauseDuplicateGroups && duplicateIds.values().stream().anyMatch(ids -> ids.size() > 50)) {
+            throw new BizException(TalentErrorCode.INV_SUBMIT_PRECONDITION_FAILED, "大重复组暂时只读，请修正重复行后重新导入");
+        }
         record Members(long first, int size, String inline) {}
         Map<Group, Members> groups = new HashMap<>();
         duplicateIds.forEach((group, ids) -> groups.put(group, new Members(java.util.Collections.min(ids),
@@ -693,7 +699,9 @@ public class InventoryImportService {
             out.add(new InventoryImportRepository.IssueInsert(
                     d.ruleCode(), d.severity(), d.category(), d.entityType(),
                     stagingRowId, members == null ? "[]" : members.inline(),
-                    members == null ? null : members.first(), members == null ? null : members.size(), d.sheetName(), d.rowIndex(), d.bizKey(),
+                    members == null || pauseDuplicateGroups ? null : members.first(),
+                    members == null || pauseDuplicateGroups ? null : members.size(),
+                    d.sheetName(), d.rowIndex(), d.bizKey(),
                     orgId, d.fieldName(), d.rawValue(), d.expectedDesc(),
                     d.metricValue(), d.compareValue(), d.detail() == null ? "" : d.detail(),
                     status, d.fingerprint(), handledBy, handleNote, handledAt));
@@ -974,6 +982,9 @@ public class InventoryImportService {
         }
         var result = repo.relatedRows(ctx.companyId(),batchId,issueId,revision,page,pageSize,
                 ctx.allCompanyScope(),ctx.orgIds());
+        if (revision != asInt(requireBatch(ctx.companyId(),batchId).get("currentRevision"),0)) {
+            throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT);
+        }
         if (result == null) throw new BizException(TalentErrorCode.INV_BATCH_NOT_FOUND);
         return result;
     }

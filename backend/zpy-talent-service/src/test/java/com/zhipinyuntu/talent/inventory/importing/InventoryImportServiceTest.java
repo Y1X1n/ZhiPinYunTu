@@ -929,6 +929,31 @@ class InventoryImportServiceTest {
                 assertEquals(count,issue.groupSize());
                 assertEquals(count>50, "[]".equals(issue.relatedRowIdsJson()));
             }
+            org.springframework.test.util.ReflectionTestUtils.setField(service,"pauseDuplicateGroups",true);
+            if (count > 50) {
+                assertEquals(45020,assertThrows(BizException.class,
+                        () -> service.buildIssueInserts(drafts,rows,Map.of("IB",1L),"OPEN",null)).getCode());
+            } else {
+                var old = service.buildIssueInserts(drafts,rows,Map.of("IB",1L),"OPEN",null).get(0);
+                org.junit.jupiter.api.Assertions.assertNull(old.groupStagingId());
+                assertEquals(old.relatedRowIdsJson(),out.get(0).relatedRowIdsJson());
+            }
+            org.springframework.test.util.ReflectionTestUtils.setField(service,"pauseDuplicateGroups",false);
         }
+    }
+
+    @Test
+    void duplicatePagesRespectOrganizationAndRevisionEvenDuringRefresh() {
+        when(guard.require(TalentPermissionCatalog.INV_VIEW)).thenReturn(deptCtx(List.of(1L)));
+        var current = batchRow("DATA_CHECKED",2,3L,1L);
+        var next = batchRow("DATA_CHECKED",3,4L,1L);
+        when(repo.findBatch(10L,42L)).thenReturn(batchRow("DATA_CHECKED",2,3L,2L),
+                current,current,current,current,next);
+        when(repo.relatedRows(10L,42L,5L,2,1,50,false,List.of(1L))).thenReturn(Map.of("total",3L));
+        assertEquals(10002,assertThrows(BizException.class,() -> service.relatedRows(42L,5L,2,1,101)).getCode());
+        assertEquals(20003,assertThrows(BizException.class,() -> service.relatedRows(42L,5L,2,1,50)).getCode());
+        assertEquals(40004,assertThrows(BizException.class,() -> service.relatedRows(42L,5L,1,1,50)).getCode());
+        assertEquals(3L,service.relatedRows(42L,5L,2,1,50).get("total"));
+        assertEquals(40004,assertThrows(BizException.class,() -> service.relatedRows(42L,5L,2,1,50)).getCode());
     }
 }
