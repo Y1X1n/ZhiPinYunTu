@@ -417,6 +417,28 @@ class CoachServiceTest {
     }
 
     @Test
+    void submitTurn_retryAfterFailureAppendsOnceThenUsesStoredResponse() throws Exception {
+        var row=session(SID,"IN_PROGRESS","NONE",0,1,null);
+        bindRow(row);
+        var first=baseDocFor(row);
+        var stored=turn(1,"retry","请介绍下项目背景","项目背景",List.of("F_S"),List.of("S_BACKGROUND"));
+        var replay=mongoDoc(SID,1,List.of(stored),List.of("F_S"),List.of("F_S"));
+        when(docRepo.findOrInitDoc(eq(SID),anyLong(),anyLong())).thenReturn(first).thenReturn(first).thenReturn(replay);
+        when(docRepo.appendTurnCas(eq(SID), eq(0), any(), anyList(), anyList())).thenReturn(true);
+        when(aiClient.coachTurn(any())).thenThrow(new CoachAiClient.AiUpstreamException("unavailable"))
+                .thenReturn(om.readTree("""
+                    {"answerText":"项目背景","usedFactKeys":["F_S"],"intentTags":[],"guardReport":{},"model":"mock"}
+                    """));
+        var request=map("clientTurnId","retry","text","请介绍下项目背景");
+        assertThatThrownBy(()->service.submitTurn(SID,request)).isInstanceOf(BizException.class);
+        verify(docRepo,never()).appendTurnCas(anyLong(),anyInt(),any(),any(),any());
+        assertThat(service.submitTurn(SID,request).get("turnCount")).isEqualTo(1);
+        assertThat(service.submitTurn(SID,request).get("idempotentReplay")).isEqualTo(true);
+        verify(aiClient,org.mockito.Mockito.times(2)).coachTurn(any());
+        verify(docRepo).appendTurnCas(eq(SID),eq(0),any(),anyList(),anyList());
+    }
+
+    @Test
     void submitTurn_aiTurnFailureThrows44005AndPersistsNothing() {
         CoachSessionRow row = session(SID, "IN_PROGRESS", "NONE", 0, 1, null);
         bindRow(row);

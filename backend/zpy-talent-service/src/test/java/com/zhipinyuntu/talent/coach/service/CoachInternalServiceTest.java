@@ -218,6 +218,35 @@ class CoachInternalServiceTest {
         verify(repo, never()).updateReportResultDone(anyLong(), anyString(), any(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"60.1","60.2","missing"})
+    void reportResult_lockedWeightsAndStrictWarningBoundary(String input) throws Exception {
+        when(repo.findSessionGlobal(SID)).thenReturn(session(SID,"GENERATING_REPORT","RUNNING",2,3,"tok-score"));
+        when(repo.updateReportResultDone(eq(SID),eq("tok-score"),any(),anyString(),anyString(),anyString(),
+                anyString(),anyString(),anyString(),anyString())).thenReturn(1);
+        var body = om.createObjectNode().put("taskToken","tok-score").put("status","DONE");
+        body.putObject("report").put("summary","演示");
+        body.putObject("guardReport").put("overallScoreRecalculated",true).put("recomputedOverallScore",99);
+        if (!"missing".equals(input)) body.put("overallScore",new BigDecimal(input));
+        var dimensions = body.putArray("dimensionScores");
+        for (String dim: CoachConstants.DIMENSION_CODES) {
+            dimensions.addObject().put("dimensionCode",dim).put("adjustedScore","COVERAGE".equals(dim)?90:50);
+        }
+        var first = (com.fasterxml.jackson.databind.node.ObjectNode)dimensions.get(0);
+        first.put("weight",99);
+        assertThatThrownBy(() -> service.applyReportResult(SID,body))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
+        first.remove("weight");
+        var result=service.applyReportResult(SID,body);
+        assertThat(result.get("overallScore")).isEqualTo(new BigDecimal("60.0"));
+        var saved=ArgumentCaptor.forClass(String.class);
+        verify(repo).updateReportResultDone(eq(SID),eq("tok-score"),any(),anyString(),anyString(),anyString(),
+                saved.capture(),anyString(),anyString(),anyString());
+        var guard=om.readTree(saved.getValue());
+        assertThat(guard.has("overallScoreRecalculated")).isEqualTo(!"60.1".equals(input));
+        assertThat(guard.path("recomputedOverallScore").asInt(60)).isEqualTo(60);
+    }
+
     @Test
     void reportResult_doneConsistentScorePersistsReportAndMarksCompleted() throws Exception {
         CoachSessionRow row = session(SID, "GENERATING_REPORT", "RUNNING", 2, 3, "tok-ok");

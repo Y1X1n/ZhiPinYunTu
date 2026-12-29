@@ -237,6 +237,10 @@ public class CoachInternalService {
         if (wObj instanceof List<?> list) {
             warnings.addAll(list);
         }
+        // These three fields are derived from this callback and the session's frozen rules only.
+        guardReport.remove("overallScoreRecalculated");
+        guardReport.remove("reportedOverallScore");
+        guardReport.remove("recomputedOverallScore");
         if (reported == null || reported.subtract(recomputed).abs().compareTo(SCORE_TOLERANCE) > 0) {
             String warning = "overallScore 已由 Java 按 Σ(adjustedScore*weight)/Σ(weight) 重算覆盖：传入值 "
                     + (reported == null ? "缺失" : reported.toPlainString()) + "，重算值 " + recomputed.toPlainString();
