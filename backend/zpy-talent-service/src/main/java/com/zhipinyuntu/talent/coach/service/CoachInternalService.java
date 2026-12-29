@@ -155,11 +155,12 @@ public class CoachInternalService {
     }
 
     private Map<String, Object> loadRawRuleConfig(CoachSessionRow session) {
-        if (session.ruleConfigId() == null) {
-            return new LinkedHashMap<>();
+        String raw = session.ruleConfigId() == null ? null
+                : repo.findRuleConfigJson(session.companyId(), session.ruleConfigId());
+        if (raw == null || raw.isBlank()) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "未找到会话锁定的评分方案");
         }
-        String raw = repo.findRuleConfigJson(session.companyId(), session.ruleConfigId());
-        return raw == null ? new LinkedHashMap<>() : JsonSupport.parseMap(raw);
+        return JsonSupport.parseMap(raw);
     }
 
     // ------------------------------------------------------------------
@@ -369,7 +370,12 @@ public class CoachInternalService {
                                                              CoachSessionRow session) {
         List<Map<String, Object>> raw = new ArrayList<>();
         JsonNode dsNode = body.get("dimensionScores");
-        if (dsNode != null && dsNode.isArray() && dsNode.size() > 0) {
+        if (dsNode != null && (!dsNode.isArray() || dsNode.isEmpty()
+                || (reportObj.containsKey("dimensionScores")
+                    && !objectMapper.valueToTree(reportObj.get("dimensionScores")).equals(dsNode)))) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "评分维度为空或两处评分不一致");
+        }
+        if (dsNode != null) {
             raw = objectMapper.convertValue(dsNode, new TypeReference<List<Map<String, Object>>>() {
             });
         } else if (reportObj.get("dimensionScores") instanceof List<?> list) {
@@ -379,9 +385,7 @@ public class CoachInternalService {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "status=DONE 时 dimensionScores 数组不能为空");
         }
         Map<String, Object> weights = JsonSupport.asMap(ruleEngine.buildRuleConfigSnapshot(
-                session.ruleConfigId() == null ? null
-                        : repo.findRuleConfigJson(session.companyId(), session.ruleConfigId()),
-                null, 0).get("weights"));
+                JsonSupport.toJson(loadRawRuleConfig(session)), null, 0).get("weights"));
 
         List<Map<String, Object>> normalized = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
@@ -391,7 +395,10 @@ public class CoachInternalService {
             if (dim == null || !weights.containsKey(dim) || !seen.add(dim)) {
                 throw new BizException(CommonErrorCode.PARAM_INVALID, "评分维度缺失、未知或重复");
             }
-            BigDecimal weight = scoreNumber(d.get("weight") == null ? weights.get(dim) : d.get("weight"), "权重");
+            BigDecimal weight = scoreNumber(weights.get(dim), "配置权重");
+            if (d.containsKey("weight") && weight.compareTo(scoreNumber(d.get("weight"), "权重")) != 0) {
+                throw new BizException(CommonErrorCode.PARAM_INVALID, "权重与会话锁定的评分方案不一致");
+            }
             totalWeight = totalWeight.add(weight);
             Object rawValue = d.get("rawScore");
             Object adjustedValue = d.get("adjustedScore");
@@ -408,6 +415,9 @@ public class CoachInternalService {
             item.put("rawScore", rawScore);
             item.put("adjustedScore", adjusted);
             normalized.add(item);
+        }
+        if (!seen.equals(weights.keySet())) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "未完整返回会话锁定的评分维度");
         }
         if (totalWeight.signum() <= 0) {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "评分维度权重之和必须大于零");

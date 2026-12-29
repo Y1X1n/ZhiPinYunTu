@@ -26,7 +26,45 @@ public class CoachRuleEngine {
     // 触发标签匹配与解锁
     // ------------------------------------------------------------------
 
+    public static final String MATCHER_VERSION = "star-clause-2";
+    private static final Pattern PAUSE = Pattern.compile(
+            "^(?:请|我们|咱们|这次|这里)*(?:先不|暂不|暂时不|不用|不必|别|不再)(?:聊|谈|说|提|问|讨论|介绍|展开|回答|考虑|看)"
+            + "|^(?:等会|待会|稍后|下一轮|以后|下次|一会儿).{0,8}(?:再|我来|我们来)"
+            + "|(?:还有|剩下?|需要)多少(?:分钟|时间|道题|个问题).{0,8}(?:面试|聊|休息|交流|提问)"
+            + "|^(?:我|我们|由我|让我)(?:先|来|想|会|再)*(?:介绍|说一下|讲)");
+    private static final Pattern CONTEXT = Pattern.compile(
+            "(?:最初|当初|当时).{0,8}(?:为何|缘何|为什么)|(?:处于|正值).{0,6}(?:阶段|时期|环境)");
+    private static final Pattern TARGET = Pattern.compile("验收标准|交付标准|预期|约定|计划达到|考核要求|初始目标");
+    private static final Pattern ACTION = Pattern.compile(
+            "你(?:是)?(?:如何|怎样|怎么|做了哪些)|你.{0,5}(?:亲手|亲自|独立|亲身)|哪些.{0,12}由你");
+    private static final Pattern OUTCOME = Pattern.compile(
+            "上线后|改造后|实际(?:达到|完成|值|效果)|前后|变化|(?:降|升|减|增)(?:到|至|了)|缩短|改善|提升|最终|结果|成效|效果");
+
     public List<String> matchTriggerTags(String text, Map<String, List<Pattern>> extraPatterns) {
+        if (text == null || text.isBlank()) return List.of();
+        Set<String> hits = new LinkedHashSet<>();
+        for (String part : text.split("[。！？；!?;，,\\n]+")) {
+            String clause = part.strip();
+            if (clause.isBlank() || PAUSE.matcher(clause).find()) continue;
+            List<String> tags = candidateTags(clause, extraPatterns);
+            boolean outcome = OUTCOME.matcher(clause).find();
+            boolean target = TARGET.matcher(clause).find();
+            if (CONTEXT.matcher(clause).find() && !tags.contains("TRADEOFF")) tags.add("S_BACKGROUND");
+            if (ACTION.matcher(clause).find()) tags.add("A_PERSONAL_ACTION");
+            if (target) tags.add("T_GOAL");
+            if (outcome) tags.add("R_QUANTIFIED_RESULT");
+            // A target KPI describes the assignment. It does not reveal the result.
+            if (!outcome && (target || tags.contains("T_GOAL") || clause.matches(".*(?:指标|验收).*"))) {
+                tags.remove("R_QUANTIFIED_RESULT");
+            }
+            if (outcome && clause.contains("指标") && !target && !clause.contains("目标")) tags.remove("T_GOAL");
+            if (clause.matches("(?:多少|指标|团队|介绍一下|多少呢|多少啊|指标呢)")) continue;
+            hits.addAll(tags);
+        }
+        return CoachConstants.TRIGGER_TAGS.stream().filter(hits::contains).toList();
+    }
+
+    private List<String> candidateTags(String text, Map<String, List<Pattern>> extraPatterns) {
         List<String> matched = new ArrayList<>();
         if (text == null || text.isBlank()) {
             return matched;

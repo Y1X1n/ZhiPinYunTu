@@ -861,6 +861,8 @@ onMounted(() => {
               <span class="score-out-of zpy-num">/ 100</span>
             </div>
             <p class="score-formula-note">未触及的考察点按零分计。各维度扣分后按权重汇总，四舍五入至一位小数。</p>
+            <el-alert v-if="dimensionRows.length !== 5" type="warning" :closable="false"
+                      title="历史口径缺少完整五维记录，仅供回顾，无法按现规则比较。" />
             <details v-if="scoreEquation" class="score-math" data-testid="score-calculation">
               <summary>查看本次得分算式</summary>
               <p class="score-formula-detail">各维度调整分乘以权重，求和后除以总权重。</p>

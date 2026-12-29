@@ -57,6 +57,7 @@ class CoachInternalServiceTest {
         ruleEngine = new CoachRuleEngine();
         service = new CoachInternalService(repo, docRepo, ruleEngine,
                 new CoachOfflineReportGenerator(ruleEngine), auditService, om, txManager);
+        lenient().when(repo.findRuleConfigJson(1L, 8L)).thenReturn("{}");
         lenient().when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         lenient().when(docRepo.findOrInitDoc(eq(SID), anyLong(), anyLong())).thenReturn(defaultDoc());
     }
@@ -210,7 +211,7 @@ class CoachInternalServiceTest {
         for (String st : List.of("COMPLETED", "IN_PROGRESS", "REPORT_FAILED", "ABORTED")) {
             CoachSessionRow row = session(SID, st, "NONE", 2, 3, "tok");
             when(repo.findSessionGlobal(SID)).thenReturn(row);
-            JsonNode body = om.readTree("{\"taskToken\":\"tok\",\"status\":\"DONE\",\"report\":{\"summary\":\"x\"},\"overallScore\":60,\"dimensionScores\":[{\"dimensionCode\":\"COVERAGE\",\"adjustedScore\":60,\"weight\":100}]}");
+            JsonNode body = om.readTree("{\"taskToken\":\"tok\",\"status\":\"DONE\",\"report\":{\"summary\":\"x\"},\"overallScore\":60,\"dimensionScores\":[{\"dimensionCode\":\"COVERAGE\",\"adjustedScore\":60},{\"dimensionCode\":\"STAR_PROBE\",\"adjustedScore\":60},{\"dimensionCode\":\"QUESTION_QUALITY\",\"adjustedScore\":60},{\"dimensionCode\":\"ANCHOR_FEEDBACK\",\"adjustedScore\":60},{\"dimensionCode\":\"ATTRACTION_COMPLIANCE\",\"adjustedScore\":60}]}");
             Map<String, Object> result = service.applyReportResult(SID, body);
             assertThat(result.get("applied")).as("status=%s", st).isEqualTo(false);
         }
@@ -269,7 +270,7 @@ class CoachInternalServiceTest {
 
         String json = """
                 {"taskToken":"tok-diff","status":"DONE","overallScore":99,
-                 "dimensionScores":[{"dimensionCode":"COVERAGE","adjustedScore":62.3,"weight":100}],
+                 "dimensionScores":[{"dimensionCode":"COVERAGE","adjustedScore":62.3},{"dimensionCode":"STAR_PROBE","adjustedScore":62.3},{"dimensionCode":"QUESTION_QUALITY","adjustedScore":62.3},{"dimensionCode":"ANCHOR_FEEDBACK","adjustedScore":62.3},{"dimensionCode":"ATTRACTION_COMPLIANCE","adjustedScore":62.3}],
                  "report":{"checkpoints":[],"summary":"s"},"guardReport":{"warnings":["原有提示"]},"model":"deepseek"}
                 """;
         Map<String, Object> result = service.applyReportResult(SID, om.readTree(json));
@@ -287,6 +288,7 @@ class CoachInternalServiceTest {
 
     @Test
     void reportResult_recomputeBigDecimalHalfUpOneDecimalPrecision() throws Exception {
+        when(repo.findRuleConfigJson(1L, 8L)).thenReturn("{\"weights\": {\"COVERAGE\": 10, \"STAR_PROBE\": 20, \"QUESTION_QUALITY\": 30, \"ANCHOR_FEEDBACK\": 40, \"ATTRACTION_COMPLIANCE\": 50}}");
         CoachSessionRow row = session(SID, "GENERATING_REPORT", "PENDING", 2, 3, "tok-prec");
         when(repo.findSessionGlobal(SID)).thenReturn(row);
         when(repo.updateReportResultDone(eq(SID), eq("tok-prec"), any(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
@@ -355,7 +357,7 @@ class CoachInternalServiceTest {
         when(repo.updateReportResultDone(eq(SID), eq("tok-race"), any(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(0); // 模拟并发被先一个回调改掉状态
 
-        String json = "{\"taskToken\":\"tok-race\",\"status\":\"DONE\",\"overallScore\":60,\"dimensionScores\":[{\"dimensionCode\":\"COVERAGE\",\"adjustedScore\":60,\"weight\":100}],\"report\":{\"summary\":\"x\"}}";
+        String json = "{\"taskToken\":\"tok-race\",\"status\":\"DONE\",\"overallScore\":60,\"dimensionScores\":[{\"dimensionCode\":\"COVERAGE\",\"adjustedScore\":60},{\"dimensionCode\":\"STAR_PROBE\",\"adjustedScore\":60},{\"dimensionCode\":\"QUESTION_QUALITY\",\"adjustedScore\":60},{\"dimensionCode\":\"ANCHOR_FEEDBACK\",\"adjustedScore\":60},{\"dimensionCode\":\"ATTRACTION_COMPLIANCE\",\"adjustedScore\":60}],\"report\":{\"summary\":\"x\"}}";
         Map<String, Object> result = service.applyReportResult(SID, om.readTree(json));
         assertThat(result.get("applied")).isEqualTo(false);
         assertThat(result.get("reason")).isEqualTo("STALE_OR_STATUS_MISMATCH");
@@ -412,6 +414,8 @@ class CoachInternalServiceTest {
         var good = Map.of("dimensionCode", "COVERAGE", "weight", 25, "adjustedScore", 50);
         for (var scores : List.of(
                 List.of(good, good),
+                List.of(good),
+                List.of(Map.of("dimensionCode", "COVERAGE", "weight", 100, "adjustedScore", 90)),
                 List.of(Map.of("dimensionCode", "X", "weight", 1, "adjustedScore", 30)),
                 List.of(Map.of("dimensionCode", "COVERAGE", "weight", 0, "adjustedScore", 30)),
                 List.of(Map.of("dimensionCode", "COVERAGE", "weight", 1, "adjustedScore", "invalid")),

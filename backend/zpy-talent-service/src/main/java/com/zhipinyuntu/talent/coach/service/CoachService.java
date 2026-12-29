@@ -468,6 +468,7 @@ public class CoachService {
             scenarioSnapshot.put("mode", mode);
             scenarioSnapshot.put("kbPackageId", kbPackageId);
             scenarioSnapshot.put("ruleConfigId", ruleConfigId);
+            scenarioSnapshot.put("matcherVersion", CoachRuleEngine.MATCHER_VERSION);
             if (requestKey != null) {
                 scenarioSnapshot.put("clientRequestKey", requestKey);
             }

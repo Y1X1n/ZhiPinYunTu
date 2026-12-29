@@ -482,7 +482,7 @@ public class CoachJdbcRepository {
     public String findRuleConfigJson(long companyId, long ruleConfigId) {
         return jdbcClient.sql("""
                         SELECT CAST(config_json AS text) FROM talent_svc.talent_rule_configs
-                        WHERE company_id = :companyId AND id = :id
+                        WHERE company_id = :companyId AND id = :id AND status IN ('PUBLISHED','ARCHIVED')
                         """)
                 .param("companyId", companyId)
                 .param("id", ruleConfigId)
