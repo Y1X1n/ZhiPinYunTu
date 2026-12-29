@@ -259,22 +259,21 @@ public class InventoryStatsCalculator {
                 if (rd == null || !Set.of("READY_NOW", "READY_1Y", "READY_2Y").contains(rd)) continue;
                 String cand = str(sr.parsedMap().get("candidate_employee_no"));
                 if (cand == null || cand.isBlank()) continue;
+                RawRowRecord er = empByNo.get(cand);
+                if (er == null) continue;
+                String curPosCode = str(er.parsedMap().get("position_code"));
+                if (pc.equals(curPosCode)) continue;
                 Map<String, Object> nm = nomineesMap.computeIfAbsent(cand, k -> new LinkedHashMap<>());
                 nm.put("employeeNo", cand);
-                RawRowRecord er = empByNo.get(cand);
-                if (er != null) {
-                    nm.put("displayName", str(er.parsedMap().get("display_name")));
-                    nm.put("jobLevel", str(er.parsedMap().get("job_level")));
-                    nm.put("levelTenureMonths", er.parsedMap().get("level_tenure_months"));
-                    String curPosCode = str(er.parsedMap().get("position_code"));
-                    nm.put("currentPositionName", refPos.get(curPosCode) != null ? refPos.get(curPosCode).positionName() : curPosCode);
-                } else {
-                    nm.put("displayName", null);
-                    nm.put("jobLevel", null);
-                    nm.put("levelTenureMonths", null);
-                    nm.put("currentPositionName", null);
+                nm.put("displayName", str(er.parsedMap().get("display_name")));
+                nm.put("jobLevel", str(er.parsedMap().get("job_level")));
+                nm.put("levelTenureMonths", er.parsedMap().get("level_tenure_months"));
+                nm.put("currentPositionName", refPos.get(curPosCode) != null ? refPos.get(curPosCode).positionName() : curPosCode);
+                // 同一人多次提名只计一次，与 R09 的即战优先口径一致。
+                String previous = str(nm.get("readiness"));
+                if (previous == null || "READY_NOW".equals(rd) || "READY_2Y".equals(previous)) {
+                    nm.put("readiness", rd);
                 }
-                nm.put("readiness", rd);
             }
             List<Map<String, Object>> nominees = new ArrayList<>(nomineesMap.values());
             int nomineeCount = nominees.size();

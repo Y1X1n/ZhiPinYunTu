@@ -27,7 +27,7 @@ public record RuleSettings(boolean enabled, String severity, Map<String, Object>
         m.put("R06_TOTAL_HEADCOUNT_MISMATCH", new RuleSettings(true, "WARNING", Map.of()));
         m.put("R07_RATIO_OUT_OF_RANGE", new RuleSettings(true, "WARNING",
                 Map.of("highPotentialMaxPct", 20.0, "perfAboveAMaxPct", 30.0, "highPotentialMinPct", 0.0)));
-        m.put("R08_RATIO_SUM_OR_SELF_REPORT_MISMATCH", new RuleSettings(true, "WARNING", Map.of("ratioTolerancePct", 0.5)));
+        m.put("R08_RATIO_SUM_OR_SELF_REPORT_MISMATCH", new RuleSettings(true, "WARNING", Map.of("ratioTolerancePct", 0.1, "sumTolerancePct", 0.1)));
         m.put("R09_KEY_POSITION_SUCCESSOR_GAP", new RuleSettings(true, "WARNING",
                 Map.of("minSuccessorsPerKeyPosition", 2, "minReadyNowPerKeyPosition", 0)));
         m.put("R10_PIPELINE_STRUCTURE_GAP", new RuleSettings(true, "WARNING",

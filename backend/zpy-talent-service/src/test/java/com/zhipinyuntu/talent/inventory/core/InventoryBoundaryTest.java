@@ -140,4 +140,60 @@ class InventoryBoundaryTest {
         assertEquals(List.of(0,1,0,1,0), perf.stream().map(it -> it.get("count")).toList());
         assertEquals(raw, calc.computeStats("RAW", rows, List.of(), ref));
     }
+
+    private List<IssueDraft> controlIssues(String csv) {
+        var rows = new ArrayList<>(parser.parse("员工底表.csv",
+                ("工号,部门编码,潜力\nA,IB,HIGH\nB,IB,LOW\nC,RS,LOW\nD,RS,LOW\n").getBytes(StandardCharsets.UTF_8)).rows());
+        rows.addAll(parser.parse("汇总控制表.csv",
+                ("部门编码,自报总人数,自报高潜占比,自报结构占比\n" + csv).getBytes(StandardCharsets.UTF_8)).rows());
+        return issues(rows).stream().filter(i -> i.ruleCode().startsWith("R06") || i.ruleCode().startsWith("R08")).toList();
+    }
+
+    @Test
+    void controlsSeparateGrandTotalFromDepartmentsAndRatesFromShares() {
+        assertTrue(controlIssues(",4,25%,\nIB,2,50%,50%\nRS,2,0%,50%\n").isEmpty());
+        assertTrue(controlIssues("IB,2,50.1%,50%\nRS,2,0%,49.9%\n").isEmpty());
+        var wrong = controlIssues("IB,3,50.2%,55%\nRS,1,0%,53%\n");
+        assertEquals(2, wrong.stream().filter(i -> i.ruleCode().startsWith("R06")).count());
+        assertEquals(1, wrong.stream().filter(i -> "reported_high_potential_pct".equals(i.fieldName())).count());
+        assertEquals(1, wrong.stream().filter(i -> "reported_share_pct".equals(i.fieldName())).count());
+        assertTrue(controlIssues("ZZ,0,20%,\n").get(0).detail().contains("无法核对"));
+        assertEquals(2, controlIssues("IB,2,101%,oops\n").size());
+    }
+
+    @Test
+    void requiredColumnsAndCalendarDatesGetSpecificIssues() throws Exception {
+        var rows = sample(w -> {
+            w.getSheet("项目经历与历练表").getRow(1).getCell(4).setCellValue("2026-02-29");
+            w.getSheet("项目经历与历练表").getRow(2).getCell(1).setBlank();
+            w.getSheet("岗位编制与人数上报表").getRow(2).getCell(4).setBlank();
+            w.getSheet("关键岗位后备推荐表").getRow(1).getCell(2).setBlank();
+            w.getSheet("关键岗位后备推荐表").getRow(2).getCell(2).setCellValue("INVALID");
+        });
+        var found = issues(rows);
+        assertEquals(Set.of("project_code", "reported_headcount", "readiness"), fieldsFor(found, "R01"));
+        assertEquals(Set.of("start_date", "readiness"), fieldsFor(found, "R03"));
+        assertDoesNotThrow(() -> new InventoryStatsCalculator().computeStats("RAW", rows, List.of(), ref));
+    }
+
+    private static Set<String> fieldsFor(List<IssueDraft> issues, String prefix) {
+        return issues.stream().filter(i -> i.ruleCode().startsWith(prefix))
+                .map(IssueDraft::fieldName).collect(java.util.stream.Collectors.toSet());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void ruleAndMatrixBothExcludeOrphansAndIncumbents() throws Exception {
+        var rows = sample(w -> {
+            var sheet = w.getSheet("关键岗位后备推荐表");
+            sheet.getRow(1).getCell(1).setCellValue("UNKNOWN");
+            sheet.getRow(2).getCell(1).setCellValue("GJ0001");
+        });
+        assertTrue(issues(rows).stream().anyMatch(i -> i.ruleCode().startsWith("R09") && "IB-EXEC".equals(i.bizKey())));
+        var result = new InventoryStatsCalculator().computeStats("RAW", rows, List.of(), ref);
+        var positions = (List<Map<String, Object>>) ((Map<?, ?>) result.get("succession")).get("rows");
+        var position = positions.stream().filter(r -> "IB-EXEC".equals(r.get("positionCode"))).findFirst().orElseThrow();
+        assertEquals(1, position.get("nomineeCount"));
+        assertEquals("BELOW_MIN", position.get("gapStatus"));
+    }
 }

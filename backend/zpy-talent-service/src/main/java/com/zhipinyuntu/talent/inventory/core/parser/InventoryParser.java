@@ -289,12 +289,12 @@ public class InventoryParser {
             "is_key_position", "authorized_headcount", "reported_headcount", "min_successors",
             "candidate_employee_no", "readiness", "nomination_source", "project_code", "project_name",
             "project_type", "role_in_project", "start_date", "end_date", "outcome_summary", "skill_tags",
-            "control_headcount", "reported_high_potential_pct");
+            "control_headcount", "reported_high_potential_pct", "reported_share_pct");
 
     private static String detectEntity(String sheetOrFileName, List<String> keys, String fallback) {
         String name = sheetOrFileName == null ? "" : sheetOrFileName;
         Set<String> ks = keys.stream().filter(k -> k != null && !k.startsWith("extra:")).collect(java.util.stream.Collectors.toSet());
-        if (ks.contains("reported_high_potential_pct") || ks.contains("control_headcount") || name.contains("汇总控制")) {
+        if (ks.contains("reported_share_pct") || ks.contains("reported_high_potential_pct") || ks.contains("control_headcount") || name.contains("汇总控制")) {
             return "CONTROL_SUM";
         }
         if (name.contains("员工底表") || name.contains("花名册")) {
@@ -458,6 +458,7 @@ public class InventoryParser {
         m.put("自报总人数", "control_headcount");
         m.put("控制人数", "control_headcount");
         m.put("自报高潜占比", "reported_high_potential_pct");
+        m.put("自报结构占比", "reported_share_pct");
         return m;
     }
 }

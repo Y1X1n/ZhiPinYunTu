@@ -85,6 +85,7 @@ public final class DefaultRuleConfigs {
                 "perfAboveAMaxPct", 30.0)));
         root.put("R08_RATIO_SUM_OR_SELF_REPORT_MISMATCH", rule("WARNING", mapOf(
                 "expectedSumPct", 100.0,
+                "ratioTolerancePct", 0.1,
                 "sumTolerancePct", 0.1)));
         root.put("R09_KEY_POSITION_SUCCESSOR_GAP", rule("WARNING", mapOf(
                 "minSuccessorsPerKeyPosition", 2,
