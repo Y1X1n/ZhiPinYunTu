@@ -349,13 +349,20 @@ def main() -> int:
             "expectedVersion": b_con_p["version"], "submitSnapshotHash": b_con_p.get("submitSnapshotHash"),
         }, expect_code=None)
 
+    from guojin_checks import two_approvers
+    actors = [cli.data("GET", "/talent/me/context") for cli in (reviewer,c["reviewer2"])]
+    if not two_approvers(actors,int(ctx["companyId"]),hr.data("GET", "/talent/me/context")["userId"]):
+        counter.check(False,"并发前必须有两位有权且独立的审批人")
+        return counter.summary("g3")
+    counter.check(do_approve(biz_app).get("code")==20003,"部门审批人不得批准全公司批次")
     with ThreadPoolExecutor(max_workers=2) as pool:
         fut1 = pool.submit(do_approve, reviewer)
-        fut2 = pool.submit(do_approve, biz_app)
+        fut2 = pool.submit(do_approve, c["reviewer2"])
         r1 = fut1.result()
         r2 = fut2.result()
     succ_codes = sum(1 for r in (r1, r2) if r.get("code") == 0)
-    counter.check(succ_codes >= 1, "并发审批至少一次成功完成")
+    counter.check(succ_codes == 2, "两次有权请求均成功，后者幂等返回")
+    counter.check(do_approve(biz_app).get("code")==20003,"部门审批人不能借幂等响应读出全公司批次")
     cnt_con = psql(f"SELECT count(*) FROM talent_svc.talent_official_evaluations WHERE batch_id = {con_id};")
     cnt_distinct = psql(f"SELECT count(DISTINCT employee_id) FROM talent_svc.talent_official_evaluations WHERE batch_id = {con_id};")
     counter.check(cnt_con.stdout.strip() == cnt_distinct.stdout.strip(), "并发/重复审批不会产生重复正式评价记录", (cnt_con.stdout.strip(), cnt_distinct.stdout.strip()))

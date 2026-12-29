@@ -67,6 +67,14 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(ids(),{'planId':21})
             self.assertEqual((Path(d)/'ids.json').stat().st_mode & 0o777,0o600)
 
+    def test_company_approvers_distinct_and_authorized(self):
+        from guojin_checks import two_approvers
+        first=dict(userId=2,companyId=10,dataScope='ALL_COMPANY',permissions=['inv:approve'])
+        second=dict(first,userId=3)
+        self.assertTrue(two_approvers([first,second],10,1))
+        for patch in [dict(userId=2),dict(userId=1),dict(companyId=11),dict(permissions=[]),dict(dataScope='ORG_TREE')]:
+            self.assertFalse(two_approvers([first,dict(second,**patch)],10,1))
+
     def test_wrong_fixture(self):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d)/'fixture.json'

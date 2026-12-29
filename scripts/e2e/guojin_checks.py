@@ -24,6 +24,14 @@ def score_matches(report,weights):
         return False
 
 
+def two_approvers(actors, company, submitter):
+    return (len(actors)==2 and type(submitter) is int and submitter>0
+            and all(type(a.get("userId")) is int and a["userId"]>0 and a.get("companyId")==company
+                    and a.get("dataScope")=="ALL_COMPANY" and "inv:approve" in (a.get("permissions") or [])
+                    for a in actors)
+            and len({submitter,actors[0]["userId"],actors[1]["userId"]})==3)
+
+
 def approval_pair_valid(batch, approvals):
     """只接受当前版最后一次提交后的批准，撤回、驳回和旧版不能充数。"""
     revision = batch.get("currentRevision")
