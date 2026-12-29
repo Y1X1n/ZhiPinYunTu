@@ -134,6 +134,14 @@ public final class DevDtoMapper {
         m.put("managerSummary", c.managerSummary());
         m.put("employeeFeedback", c.employeeFeedback());
         m.put("nextReviewDate", DevJson.iso(c.nextReviewDate()));
+        if (c.followUp()!=null) {
+            var f = c.followUp();
+            m.put("actionKey",f.actionKey());
+            m.put("confirmedRevision",f.confirmedRevision());
+            m.put("actionStatus",f.actionStatus());
+            m.put("ownerRole",f.ownerRole());
+            m.put("reviewResult",f.reviewResult());
+        }
         m.put("createdAt", DevJson.iso(c.createdAt()));
         return m;
     }
@@ -293,7 +301,11 @@ public final class DevDtoMapper {
             for (CommInfo c : communications) {
                 commViews.add(new EmployeeSharedPlanView.CommunicationView(
                         c.id(), c.feedbackSource(), c.managerSummary(), c.employeeFeedback(),
-                        DevJson.iso(c.nextReviewDate()), DevJson.iso(c.createdAt())));
+                        DevJson.iso(c.nextReviewDate()), DevJson.iso(c.createdAt()),
+                        c.followUp()==null ? null : c.followUp().actionKey(),
+                        c.followUp()==null ? null : c.followUp().actionStatus(),
+                        c.followUp()==null ? null : c.followUp().ownerRole(),
+                        c.followUp()==null ? null : c.followUp().reviewResult()));
             }
         }
 

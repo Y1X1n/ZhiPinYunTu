@@ -1005,4 +1005,81 @@ class DevPlanServiceTest {
         action.put("evidenceRefs",List.of(Map.of("id","EVAL:10","type","PROJECT")));
         assertBizCode(() -> actionGuard.normalizeManualDraft(draft,300L,List.of(),"LOCAL_ONLY","PARTIAL",index,true),10002);
     }
+
+    @Test
+    void actionFollowUpAppendsOnceAndChecksOwnerRevisionAndPreviousEvent() {
+        String draft = """
+                {"stages":[{"actions":[{"actionKey":"act-one"}]}]}
+                """;
+        var plan = DevTestFixtures.plan(300L,3L,"CONFIRMED","DONE","t","PARTIAL","{}",draft,4,true);
+        var ctx = DevTestFixtures.context(1L,true,List.of(),null,"dev:draft");
+        when(guard.currentContext()).thenReturn(ctx);
+        when(guard.require("dev:draft")).thenReturn(ctx);
+        when(repository.findPlan(DevTestFixtures.COMPANY_ID,300L)).thenReturn(plan);
+        when(repository.lockPlan(DevTestFixtures.COMPANY_ID,300L)).thenReturn(plan);
+        when(repository.maxRevisionNo(300L)).thenReturn(3);
+        when(repository.insertCommunication(any())).thenReturn(44L);
+        var body = new LinkedHashMap<String,Object>(Map.of("actionKey","act-one","ownerRole","MANAGER",
+                "confirmedRevision",3,"actionStatus","DONE","clientEventId","demo","managerSummary","复盘完成"));
+        assertBizCode(() -> service.addCommunication(300L,body),10002);
+        body.put("reviewResult","演练清单已核实");
+        assertThat(service.addCommunication(300L,body).get("actionStatus")).isEqualTo("DONE");
+        var c = ArgumentCaptor.forClass(CommInsert.class);
+        verify(repository).insertCommunication(c.capture());
+        var comm = c.getValue();
+        when(repository.findCommunicationsByPlan(300L)).thenReturn(List.of(new
+              com.zhipinyuntu.talent.development.model.DevModels.CommInfo(44L,300L,3L,"MANAGER_RECORDED",1L,
+              comm.managerSummary(),null,null,java.time.OffsetDateTime.now(),comm.followUp())));
+        assertThat(service.addCommunication(300L,body).get("id")).isEqualTo(44L);
+        body.put("reviewResult","内容改变");
+        assertBizCode(() -> service.addCommunication(300L,body),40004);
+        body.put("clientEventId","next");
+        assertBizCode(() -> service.addCommunication(300L,body),40004);
+        body.put("previousManagerEventId",44);
+        body.put("confirmedRevision",2);
+        assertBizCode(() -> service.addCommunication(300L,body),40004);
+        body.put("confirmedRevision",3);
+        body.put("actionStatus","BLOCKED");
+        body.put("managerSummary","成果需补充第二轮复核");
+        assertBizCode(() -> service.addCommunication(300L,body),10002);
+        body.put("nextReviewDate","2000-01-01");
+        assertBizCode(() -> service.addCommunication(300L,body),10002);
+        body.put("nextReviewDate","2099-01-01");
+        body.put("actionKey","missing");
+        assertBizCode(() -> service.addCommunication(300L,body),10002);
+        verify(repository,times(1)).insertCommunication(any());
+        verify(repository,times(1)).updatePlanAfterCommunication(300L,false,null,"COMMUNICATED");
+    }
+
+    @Test
+    void employeeFollowUpRequiresSharedActionAndCannotChangeManagerProgress() {
+        String draft = """
+                {"stages":[{"actions":[{"actionKey":"act-one"}]}]}
+                """;
+        var shared = DevTestFixtures.plan(300L,3L,"CONFIRMED","DONE","t","PARTIAL","{}",draft,4,true);
+        var hidden = DevTestFixtures.plan(300L,3L,"CONFIRMED","DONE","t","PARTIAL","{}",draft,4,false);
+        when(guard.currentContext()).thenReturn(DevTestFixtures.context(1003L,false,List.of(),3L,"dev:wish_self"));
+        when(repository.findPlan(DevTestFixtures.COMPANY_ID,300L)).thenReturn(shared);
+        when(repository.lockPlan(DevTestFixtures.COMPANY_ID,300L)).thenReturn(hidden,shared);
+        when(repository.maxRevisionNo(300L)).thenReturn(3);
+        when(repository.insertCommunication(any())).thenReturn(45L);
+        var body = new LinkedHashMap<String,Object>(Map.of("actionKey","act-one",
+                "clientEventId","evt-1","employeeFeedback","请协助安排练习"));
+        assertBizCode(() -> service.addCommunication(300L,body),46005);
+        body.put("actionStatus","DONE");
+        assertBizCode(() -> service.addCommunication(300L,body),20003);
+        body.remove("actionStatus");
+        body.put("nextReviewDate","2099-01-01");
+        assertBizCode(() -> service.addCommunication(300L,body),20003);
+        body.remove("nextReviewDate");
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"pauseActionFollowUp",true);
+        assertBizCode(() -> service.addCommunication(300L,body),46004);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"pauseActionFollowUp",false);
+        var reply = service.addCommunication(300L,body);
+        assertThat(reply.get("feedbackSource")).isEqualTo("EMPLOYEE_SELF");
+        assertThat(reply.get("actionStatus")).isNull();
+        assertThat(reply.get("managerSummary")).isNull();
+        verify(repository,times(1)).insertCommunication(any());
+        verify(repository,times(1)).updatePlanAfterCommunication(300L,false,null,"COMMUNICATED");
+    }
 }

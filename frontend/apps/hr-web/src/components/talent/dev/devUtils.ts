@@ -53,6 +53,10 @@ export interface GuideItem {
 }
 
 export interface CommunicationItem {
+  actionKey: string;
+  actionStatus: string;
+  ownerRole: string;
+  reviewResult: string;
   id: number | null;
   feedbackSource: string;
   authorUserId: number | null;
@@ -708,10 +712,36 @@ export function parseGuide(v: unknown): GuideItem[] {
   return out;
 }
 
+export function actionProgress(stages: DevStageGroup[], entries: CommunicationItem[], today?: string) {
+  const date = today ?? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  const latest = new Map<string, CommunicationItem>();
+  for (const item of entries) {
+    if (!item.actionKey || item.feedbackSource !== 'MANAGER_RECORDED') continue;
+    if ((item.id ?? 0) > (latest.get(item.actionKey)?.id ?? 0)) latest.set(item.actionKey, item);
+  }
+  return stages.flatMap((stage) => stage.actions)
+    .filter((a) => a.actionKey && !a.actionKey.startsWith('legacy-'))
+    .map((a) => {
+      const last = latest.get(a.actionKey);
+      const status = last?.actionStatus || '';
+      const deadline = last?.nextReviewDate || '';
+      const statusText = status === 'DONE' ? '已完成' : status === 'BLOCKED' ? '受阻'
+        : status === 'IN_PROGRESS' ? '进行中' : '未开始';
+      return { key: a.actionKey, title: a.title, status, statusText, deadline,
+        overdue: !!deadline && deadline < date && status !== 'DONE',
+        owner: last?.ownerRole === 'MANAGER' ? '经理' : last?.ownerRole === 'EMPLOYEE' ? '员工' : '待指定',
+        previousId: last?.id ?? null, result: last?.reviewResult ?? '' };
+    }).sort((a,b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'));
+}
+
 export function parseCommunication(v: unknown): CommunicationItem {
   const rec = asRecord(v) ?? {};
   return {
     id: asNum(rec.id),
+    actionKey: asStr(rec.actionKey),
+    actionStatus: asStr(rec.actionStatus),
+    ownerRole: asStr(rec.ownerRole),
+    reviewResult: asStr(rec.reviewResult),
     feedbackSource: asStr(rec.feedbackSource ?? rec.sourceType),
     authorUserId: asNum(rec.authorUserId),
     managerSummary: asStr(rec.managerSummary),

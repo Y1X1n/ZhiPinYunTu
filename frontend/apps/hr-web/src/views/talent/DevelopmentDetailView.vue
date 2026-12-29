@@ -61,6 +61,7 @@ import {
   wishSourceMeta,
   wishStatusMeta,
   type CommunicationItem,
+  actionProgress,
   type CompetencyItem,
   type DevActionItem,
   type DevDraft,
@@ -278,6 +279,16 @@ const confirmForm = reactive({
 });
 
 // 沟通与导出
+const followKey = ref('');
+const followStatus = ref('IN_PROGRESS');
+const followOwner = ref('EMPLOYEE');
+const followResult = ref('');
+let pendingFollow: { body: string; eventId: string } | undefined;
+watch(() => plan.value?.id, () => {
+  followKey.value = '';
+  followResult.value = '';
+  pendingFollow = undefined;
+});
 const commSummary = ref('');
 const commNextReviewDate = ref('');
 const commSaving = ref(false);
@@ -300,6 +311,11 @@ const aiStages = computed<DevStageGroup[]>(() => plan.value?.aiDraft?.stages ?? 
 const readonlyCurrentStages = computed<DevStageGroup[]>(
   () => (plan.value?.currentDraft ?? plan.value?.aiDraft)?.stages ?? [],
 );
+const progress = computed(() => {
+  const p = plan.value;
+  if (!p || !['CONFIRMED','COMMUNICATED'].includes(p.status)) return [];
+  return actionProgress(readonlyCurrentStages.value,p.communications);
+});
 const planMissingItems = computed<MissingItem[]>(() => {
   if (!plan.value) return [];
   return plan.value.missingEvidence.length > 0
@@ -1059,7 +1075,24 @@ async function onSubmitCommunication(): Promise<void> {
   try {
     const body: Record<string, unknown> = { managerSummary: summary };
     if (commNextReviewDate.value) body.nextReviewDate = commNextReviewDate.value;
+    if (followKey.value) {
+      const item = progress.value.find((i) => i.key === followKey.value);
+      if (!item) throw new Error('请重新选择已确认的措施');
+      if (followStatus.value === 'DONE') {
+        if (!followResult.value.trim()) throw new Error('请填写已核实的成果');
+        delete body.nextReviewDate;
+      } else if (!body.nextReviewDate) throw new Error('请指定下次复盘日期');
+      Object.assign(body,{ actionKey: item.key, previousManagerEventId: item.previousId,
+        confirmedRevision: Math.max(0,...plan.value.revisions.map(r => r.revision ?? 0)),
+        ownerRole: followOwner.value, actionStatus: followStatus.value, reviewResult: followResult.value.trim() || null });
+      const signature = JSON.stringify(body);
+      if (pendingFollow?.body !== signature) pendingFollow = { body: signature, eventId: crypto.randomUUID() };
+      body.clientEventId = pendingFollow.eventId;
+    }
     await addDevPlanCommunication(planId, body);
+    pendingFollow = undefined;
+    followKey.value = '';
+    followResult.value = '';
     commSummary.value = '';
     commNextReviewDate.value = '';
     ElMessage.success('沟通纪要已保存并追加到沟通流水');
@@ -2093,6 +2126,18 @@ onBeforeUnmount(() => {
                   class="section-alert"
                 />
 
+                <section v-if="progress.length" class="action-progress" data-testid="action-progress">
+                  <h5 class="sub-title">措施复盘 · 按下次日期排序</h5>
+                  <div v-for="item in progress" :key="item.key" class="progress-item">
+                    <b>{{ item.title }}</b>
+                    <el-tag :type="item.overdue ? 'danger' : item.status === 'DONE' ? 'success' : 'info'">
+                      {{ item.statusText }}{{ item.overdue ? ' · 已逾期' : '' }}
+                    </el-tag>
+                    <span>责任人 {{ item.owner }}</span>
+                    <span v-if="item.deadline">复盘日 {{ item.deadline }}</span>
+                    <p v-if="item.result">{{ item.result }}</p>
+                  </div>
+                </section>
                 <el-timeline v-if="sortedCommunications.length > 0" class="comm-timeline">
                   <el-timeline-item
                     v-for="(comm, idx) in sortedCommunications"
@@ -2108,6 +2153,8 @@ onBeforeUnmount(() => {
                         <span class="source-code zpy-num">{{ comm.feedbackSource || '—' }}</span>
                         <span v-if="comm.authorUserId !== null" class="author-text">填写人 uid：<span class="zpy-num">{{ comm.authorUserId }}</span></span>
                       </div>
+                      <p v-if="comm.actionKey" class="comm-line">关联措施 {{ progress.find(i => i.key === comm.actionKey)?.title || '历史措施' }}</p>
+                      <p v-if="comm.reviewResult" class="comm-line">复查结果 {{ comm.reviewResult }}</p>
                       <p v-if="comm.managerSummary" class="comm-line"><b>沟通纪要：</b>{{ comm.managerSummary }}</p>
                       <p v-if="comm.employeeFeedback" class="comm-line feedback"><b>员工反馈：</b>{{ comm.employeeFeedback }}</p>
                       <p v-if="comm.nextReviewDate" class="comm-next-line">
@@ -2120,6 +2167,24 @@ onBeforeUnmount(() => {
 
                 <div v-if="canDraft && plan.status !== 'NEED_MORE_EVIDENCE'" class="manager-comm-form">
                   <h5 class="sub-title">填写管理者沟通纪要</h5>
+                  <div v-if="progress.length" class="follow-fields">
+                    <el-select v-model="followKey" placeholder="整份计划沟通（可选具体措施）" clearable data-testid="follow-key">
+                      <el-option v-for="item in progress" :key="item.key" :value="item.key" :label="item.title" />
+                    </el-select>
+                    <template v-if="followKey">
+                      <el-radio-group v-model="followOwner" aria-label="责任人">
+                        <el-radio-button value="EMPLOYEE">员工负责</el-radio-button>
+                        <el-radio-button value="MANAGER">经理负责</el-radio-button>
+                      </el-radio-group>
+                      <el-radio-group v-model="followStatus" aria-label="进展">
+                        <el-radio-button value="IN_PROGRESS">进行中</el-radio-button>
+                        <el-radio-button value="BLOCKED">受阻</el-radio-button>
+                        <el-radio-button value="DONE">已完成</el-radio-button>
+                      </el-radio-group>
+                      <el-input v-model="followResult" maxlength="1000" type="textarea" :rows="2"
+                        placeholder="复查成果、方法和结论（完成时必填）。重新打开请在下方纪要说明理由。" />
+                    </template>
+                  </div>
                   <el-input
                     v-model="commSummary"
                     type="textarea"
@@ -2130,7 +2195,7 @@ onBeforeUnmount(() => {
                     data-testid="comm-summary-input"
                   />
                   <div class="comm-form-row">
-                    <div class="next-date-wrap">
+                    <div v-if="!followKey || followStatus !== 'DONE'" class="next-date-wrap">
                       <span class="row-label">下次复盘日期</span>
                       <el-date-picker
                         v-model="commNextReviewDate"
@@ -3792,4 +3857,8 @@ onBeforeUnmount(() => {
     grid-template-columns: 1fr;
   }
 }
+.action-progress { margin: 14px 0; }
+.progress-item { display:flex; gap:10px; flex-wrap:wrap; align-items:center; padding:12px 0; border-bottom:1px solid var(--zpy-line); }
+.progress-item p { width:100%; margin:0; overflow-wrap:anywhere; }
+.follow-fields { display:grid; gap:12px; margin-bottom:12px; }
 </style>

@@ -17,6 +17,7 @@ import com.zhipinyuntu.talent.development.DevEvidenceGate.Thresholds;
 import com.zhipinyuntu.talent.development.dto.DevDtoMapper;
 import com.zhipinyuntu.talent.development.dto.EmployeeSharedPlanView;
 import com.zhipinyuntu.talent.development.model.DevModels.CommInfo;
+import com.zhipinyuntu.talent.development.model.DevModels.FollowUp;
 import com.zhipinyuntu.talent.development.model.DevModels.CompetencyInfo;
 import com.zhipinyuntu.talent.development.model.DevModels.EmployeeInfo;
 import com.zhipinyuntu.talent.development.model.DevModels.EvalInfo;
@@ -60,6 +61,9 @@ public class DevPlanService {
 
     private static final Logger log = LoggerFactory.getLogger(DevPlanService.class);
     private static final Set<String> SHARED_STATUSES = Set.of("CONFIRMED", "COMMUNICATED");
+
+    @org.springframework.beans.factory.annotation.Value("${zpy.talent.pause-action-followup:false}")
+    private boolean pauseActionFollowUp;
 
     private final DevRepository repository;
     private final TalentAccessGuard guard;
@@ -1443,6 +1447,88 @@ public class DevPlanService {
 
     // ================================================================== 8. 沟通反馈
 
+    private Map<String,Object> followUp(TalentContext base, long planId, Map<String,Object> body, String summary,
+                                        String feedback, LocalDate nextDate) {
+        PlanInfo plan = repository.lockPlan(base.companyId(),planId);
+        if (plan == null) throw new BizException(TalentErrorCode.DEV_PLAN_NOT_FOUND);
+        boolean self = base.employeeId()!=null && base.employeeId().equals(plan.employeeId());
+        // A manager recording feedback on their own plan is always the employee.
+        if (self) {
+            if (!isSharedVisibleToEmployee(plan)) throw new BizException(TalentErrorCode.DEV_PLAN_NOT_SHARED);
+            if (summary!=null || nextDate!=null || body.get("ownerRole")!=null || body.get("actionStatus")!=null
+                    || body.get("reviewResult")!=null || body.get("previousManagerEventId")!=null) {
+                throw new BizException(CommonErrorCode.FORBIDDEN);
+            }
+            if (feedback==null || feedback.length()>1000) throw new BizException(CommonErrorCode.PARAM_INVALID,"请填写本人反馈");
+        } else {
+            var ctx = guard.require(TalentPermissionCatalog.DEV_DRAFT);
+            DevAccessSupport.requireOrgScope(ctx, plan.employeeOrgId());
+            if (summary==null || summary.length()>2000 || feedback!=null) {
+                throw new BizException(CommonErrorCode.PARAM_INVALID,"经理须填写沟通纪要，本人反馈由员工提交");
+            }
+        }
+        if (!SHARED_STATUSES.contains(plan.status())) throw new BizException(TalentErrorCode.DEV_PLAN_STATE_INVALID);
+        String key = DevJson.str(body.get("actionKey"));
+        String eventId = DevJson.str(body.get("clientEventId"));
+        if (key==null || key.length()>128 || eventId==null || !eventId.matches("[A-Za-z0-9_-]{1,80}")) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID,"措施或事件标识无效");
+        }
+        Map<String,Object> draft = DevJson.mapFromJsonOrEmpty(plan.currentDraftJson());
+        long count = mapList(draft.get("stages")).stream().flatMap(s -> mapList(s.get("actions")).stream())
+                .filter(a -> key.equals(a.get("actionKey"))).count();
+        if (count!=1) throw new BizException(CommonErrorCode.PARAM_INVALID,"无法在确认稿中唯一定位措施");
+        int revision = repository.maxRevisionNo(planId);
+        Long requested = parseOptionalLong(body.get("confirmedRevision"),"confirmedRevision");
+        if (revision<1 || (!self && requested==null) || (requested!=null && requested!=revision)) {
+            throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT);
+        }
+        String status = DevJson.str(body.get("actionStatus"));
+        String owner = DevJson.str(body.get("ownerRole"));
+        String result = DevJson.str(body.get("reviewResult"));
+        Long previous = parseOptionalLong(body.get("previousManagerEventId"),"previousManagerEventId");
+        FollowUp event = new FollowUp(key,revision,eventId,previous,status,owner,result);
+        CommInfo last = null;
+        for (var row : repository.findCommunicationsByPlan(planId)) {
+            var f = row.followUp();
+            if (f==null) continue;
+            if (row.authorUserId()==base.userId() && eventId.equals(f.clientEventId())) {
+                if (!event.equals(f) || !java.util.Objects.equals(summary,row.managerSummary())
+                        || !java.util.Objects.equals(feedback,row.employeeFeedback())
+                        || !java.util.Objects.equals(nextDate,row.nextReviewDate())) {
+                    throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT);
+                }
+                return DevDtoMapper.commMap(row);
+            }
+            if (f.confirmedRevision()==revision && key.equals(f.actionKey()) && "MANAGER_RECORDED".equals(row.feedbackSource())
+                    && (last==null || row.id()>last.id())) last=row;
+        }
+        if (!self) {
+            if (!java.util.Objects.equals(previous,last==null ? null : Long.valueOf(last.id()))) {
+                throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT,"进度已更新，请刷新后重试");
+            }
+            if (owner==null || !Set.of("MANAGER","EMPLOYEE").contains(owner) || status==null
+                    || !Set.of("DONE","BLOCKED","IN_PROGRESS").contains(status) || (result!=null && result.length()>1000)) {
+                throw new BizException(CommonErrorCode.PARAM_INVALID,"请指定责任角色与处理状态，复查结果最长 1000 字");
+            }
+            if ("DONE".equals(status)) {
+                if (result==null || nextDate!=null) throw new BizException(CommonErrorCode.PARAM_INVALID,"完成须有成果且无需下次日期");
+            } else if (nextDate==null || nextDate.isBefore(LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")))) {
+                throw new BizException(CommonErrorCode.PARAM_INVALID,"未完成须填写不早于今日的复盘日期，重开时在纪要中说明理由");
+            }
+        }
+        if (pauseActionFollowUp) {
+            throw new BizException(TalentErrorCode.DEV_PLAN_STATE_INVALID, "逐项沟通暂时只读，仍可使用计划级沟通");
+        }
+        String source = self ? DevConstants.SOURCE_EMPLOYEE_SELF : "MANAGER_RECORDED";
+        long id = repository.insertCommunication(new CommInsert(plan.companyId(),planId,plan.employeeId(),source,
+                base.userId(),summary,feedback,nextDate,event));
+        repository.updatePlanAfterCommunication(planId,false,null,"COMMUNICATED");
+        auditService.record(plan.companyId(),base.userId(),"USER","DEV_COMM_ADD","DEV_PLAN",String.valueOf(planId),
+                "逐项沟通 commId="+id,Map.of("actionKey",key,"confirmedRevision",revision));
+        return DevDtoMapper.commMap(new CommInfo(id,planId,plan.employeeId(),source,base.userId(),summary,feedback,
+                nextDate,OffsetDateTime.now(),event));
+    }
+
     public Map<String, Object> addCommunication(long planId, Map<String, Object> rawBody) {
         Map<String, Object> body = rawBody == null ? Map.of() : rawBody;
         TalentContext base = guard.currentContext();
@@ -1464,6 +1550,14 @@ public class DevPlanService {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "nextReviewDate 日期格式不正确（yyyy-MM-dd）");
         }
 
+        if (body.containsKey("actionKey")) {
+            final LocalDate reviewDate = nextReviewDate;
+            return txTemplate.execute(st -> followUp(base, planId, body, managerSummary, employeeFeedback, reviewDate));
+        }
+        if (List.of("clientEventId","actionStatus","confirmedRevision","previousManagerEventId","ownerRole","reviewResult")
+                .stream().anyMatch(body::containsKey)) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "逐项沟通须指定 actionKey");
+        }
         boolean managerBranch = managerAllowed
                 && (!isSelfEmployee || managerSummary != null
                         || (nextReviewDate != null && employeeFeedback == null));

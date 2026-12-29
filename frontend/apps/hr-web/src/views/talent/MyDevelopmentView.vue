@@ -15,6 +15,7 @@ import { useTalentStore } from '../../stores/talent';
 import DevActionReadonly from '../../components/talent/dev/DevActionReadonly.vue';
 import {
   ACTION_TYPE_OPTIONS,
+  actionProgress,
   actionTypeLabel,
   asArray,
   asBool,
@@ -100,6 +101,11 @@ const withdrawing = ref(false);
 const sharedLoading = ref(false);
 const sharedError = ref('');
 const sharedCards = ref<SharedPlanCard[]>([]);
+const followKeys = reactive<Record<number,string>>({});
+const pending = new Map<number,{signature: string; event: string}>();
+function cardActions(card: SharedPlanCard) {
+  return actionProgress(card.currentDraft?.stages ?? [],card.communications);
+}
 const feedbackInputs = reactive<Record<number, string>>({});
 const feedbackSaving = reactive<Record<number, boolean>>({});
 const feedbackError = reactive<Record<number, string>>({});
@@ -377,7 +383,20 @@ async function submitFeedback(card: SharedPlanCard): Promise<void> {
   feedbackSaving[card.id] = true;
   feedbackError[card.id] = '';
   try {
-    await addDevPlanCommunication(card.id, { employeeFeedback: text });
+    const actionKey = followKeys[card.id];
+    const body: Record<string,unknown> = { employeeFeedback: text };
+    if (actionKey) {
+      const signature = JSON.stringify([actionKey,text]);
+      let entry = pending.get(card.id);
+      if (entry?.signature !== signature) {
+        entry = { signature, event: crypto.randomUUID() };
+        pending.set(card.id,entry);
+      }
+      Object.assign(body,{ actionKey, clientEventId: entry.event });
+    }
+    await addDevPlanCommunication(card.id,body);
+    pending.delete(card.id);
+    followKeys[card.id] = '';
     feedbackInputs[card.id] = '';
     ElMessage.success('您的反馈已提交，并已追加到沟通记录');
     await loadSharedPlans();
@@ -868,6 +887,12 @@ onMounted(() => {
 
               <div class="comm-block">
                 <h5 class="sub-block-title">沟通与反馈记录</h5>
+                <div v-for="item in cardActions(card)" :key="item.key" class="comm-item">
+                  <b>{{ item.title }}</b> · {{ item.statusText }} · 责任人 {{ item.owner }}
+                  <span v-if="item.deadline"> · {{ item.deadline }} 复盘</span>
+                  <el-tag v-if="item.overdue" type="danger" size="small">已逾期</el-tag>
+                  <p v-if="item.result" class="comm-text">{{ item.result }}</p>
+                </div>
                 <el-timeline v-if="card.communications.length > 0" class="comm-timeline">
                   <el-timeline-item
                     v-for="(comm, idx) in card.communications"
@@ -879,6 +904,7 @@ onMounted(() => {
                       <el-tag size="small" :type="feedbackSourceMeta(comm.feedbackSource).type" effect="light">
                         {{ feedbackSourceMeta(comm.feedbackSource).label }}
                       </el-tag>
+                      <p v-if="comm.actionKey" class="comm-text">关联措施 {{ cardActions(card).find(i => i.key === comm.actionKey)?.title || '历史措施' }}</p>
                       <p v-if="comm.managerSummary" class="comm-text">沟通纪要：{{ comm.managerSummary }}</p>
                       <p v-if="comm.employeeFeedback" class="comm-text feedback">员工反馈：{{ comm.employeeFeedback }}</p>
                       <p v-if="comm.nextReviewDate" class="comm-next">
@@ -891,6 +917,11 @@ onMounted(() => {
               </div>
 
               <el-form label-position="top" class="feedback-form" :data-plan-id="card.id" @submit.prevent>
+                <el-form-item v-if="cardActions(card).length" label="反馈范围">
+                  <el-select v-model="followKeys[card.id]" placeholder="整份计划（可选择具体措施）" clearable>
+                    <el-option v-for="item in cardActions(card)" :key="item.key" :value="item.key" :label="item.title" />
+                  </el-select>
+                </el-form-item>
                 <el-form-item
                   label="提交我的反馈（认可、补充想法或异议，≤1000 字）"
                   :error="feedbackError[card.id]"

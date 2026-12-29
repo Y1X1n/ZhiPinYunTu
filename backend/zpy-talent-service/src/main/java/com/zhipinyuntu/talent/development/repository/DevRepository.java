@@ -3,6 +3,7 @@ package com.zhipinyuntu.talent.development.repository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.zhipinyuntu.talent.development.DevJson;
 import com.zhipinyuntu.talent.development.model.DevModels.CommInfo;
+import com.zhipinyuntu.talent.development.model.DevModels.FollowUp;
 import com.zhipinyuntu.talent.development.model.DevModels.CompetencyInfo;
 import com.zhipinyuntu.talent.development.model.DevModels.EmployeeInfo;
 import com.zhipinyuntu.talent.development.model.DevModels.EvalInfo;
@@ -75,7 +76,11 @@ public class DevRepository {
 
     public record CommInsert(long companyId, long planId, long employeeId, String feedbackSource,
                              long authorUserId, String managerSummary, String employeeFeedback,
-                             LocalDate nextReviewDate) {
+                             LocalDate nextReviewDate, FollowUp followUp) {
+        public CommInsert(long companyId, long planId, long employeeId, String feedbackSource, long authorUserId,
+                          String managerSummary, String employeeFeedback, LocalDate nextReviewDate) {
+            this(companyId,planId,employeeId,feedbackSource,authorUserId,managerSummary,employeeFeedback,nextReviewDate,null);
+        }
     }
 
     // ------------------------------------------------------------------ 锁
@@ -626,6 +631,11 @@ public class DevRepository {
                 .orElse(null);
     }
 
+    public PlanInfo lockPlan(long companyId, long planId) {
+        return jdbcClient.sql(PLAN_SELECT + " WHERE p.company_id=:companyId AND p.id=:planId FOR UPDATE OF p")
+                .param("companyId",companyId).param("planId",planId).query(this::mapPlan).optional().orElse(null);
+    }
+
     public PlanInfo findPlanById(long planId) {
         return jdbcClient.sql(PLAN_SELECT + " WHERE p.id = :planId")
                 .param("planId", planId)
@@ -952,12 +962,15 @@ public class DevRepository {
     // ------------------------------------------------------------------ 沟通流水（只追加）
 
     public long insertCommunication(CommInsert c) {
+        FollowUp f = c.followUp();
         Long id = jdbcClient.sql("""
                         INSERT INTO talent_svc.talent_dev_communications
                         (company_id, plan_id, employee_id, feedback_source, author_user_id,
-                         manager_summary, employee_feedback, next_review_date)
+                         manager_summary, employee_feedback, next_review_date, action_key, confirmed_revision, client_event_id,
+                         previous_manager_event_id,action_status,owner_role,review_result)
                         VALUES (:companyId, :planId, :employeeId, :feedbackSource, :authorUserId,
-                                :managerSummary, :employeeFeedback, :nextReviewDate)
+                                :managerSummary, :employeeFeedback, :nextReviewDate,:key,:revision,:event,
+                                :previous,:status,:owner,:result)
                         RETURNING id
                         """)
                 .param("companyId", c.companyId())
@@ -968,6 +981,10 @@ public class DevRepository {
                 .param("managerSummary", c.managerSummary())
                 .param("employeeFeedback", c.employeeFeedback())
                 .param("nextReviewDate", c.nextReviewDate())
+                .param("key", f==null ? null : f.actionKey()).param("revision", f==null ? null : f.confirmedRevision())
+                .param("event", f==null ? null : f.clientEventId()).param("previous", f==null ? null : f.previousManagerEventId())
+                .param("status", f==null ? null : f.actionStatus()).param("owner", f==null ? null : f.ownerRole())
+                .param("result", f==null ? null : f.reviewResult())
                 .query(Long.class)
                 .single();
         return id == null ? 0L : id;
@@ -975,7 +992,8 @@ public class DevRepository {
 
     private static final String COMM_COLUMNS = """
             id, plan_id, employee_id, feedback_source, author_user_id,
-            manager_summary, employee_feedback, next_review_date, created_at
+            manager_summary, employee_feedback, next_review_date, created_at,
+            action_key,confirmed_revision,client_event_id,previous_manager_event_id,action_status,owner_role,review_result
             """;
 
     public List<CommInfo> findCommunicationsByPlan(long planId) {
@@ -1013,6 +1031,10 @@ public class DevRepository {
                 rs.getString("manager_summary"),
                 rs.getString("employee_feedback"),
                 rs.getObject("next_review_date", LocalDate.class),
-                rs.getObject("created_at", OffsetDateTime.class));
+                rs.getObject("created_at", OffsetDateTime.class),
+                rs.getString("action_key")==null ? null : new FollowUp(
+                        rs.getString("action_key"),rs.getInt("confirmed_revision"),rs.getString("client_event_id"),
+                        rs.getObject("previous_manager_event_id",Long.class),rs.getString("action_status"),
+                        rs.getString("owner_role"),rs.getString("review_result")));
     }
 }
