@@ -218,7 +218,7 @@ public class InventoryStatsCalculator {
                     : (refPos.get(pc) != null && refPos.get(pc).isKeyPosition());
             if (isKey) keyPositions.putIfAbsent(pc, new LinkedHashMap<>(r.parsedMap()));
         }
-        if (keyPositions.isEmpty()) {
+        if (est.isEmpty()) {
             for (PositionInfo pi : ref.positions()) {
                 if (pi.isKeyPosition()) {
                     Map<String, Object> m = new LinkedHashMap<>();
@@ -232,7 +232,7 @@ public class InventoryStatsCalculator {
 
         Map<String, RawRowRecord> empByNo = new HashMap<>();
         for (EffRow e : effRows) {
-            empByNo.put(e.empNo, e.row);
+            empByNo.putIfAbsent(e.empNo, e.row);
         }
 
         List<Map<String, Object>> rows = new ArrayList<>();

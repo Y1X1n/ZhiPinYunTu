@@ -196,4 +196,39 @@ class InventoryBoundaryTest {
         assertEquals(1, position.get("nomineeCount"));
         assertEquals("BELOW_MIN", position.get("gapStatus"));
     }
+
+    @Test
+    void excelCalendarDateKeepsItsRawDisplayAndNormalizesTheValue() throws Exception {
+        var rows = sample(w -> {
+            var cell = w.getSheet("项目经历与历练表").getRow(1).getCell(4);
+            cell.setCellValue(java.time.LocalDate.of(2020, 2, 29));
+            var style = w.createCellStyle();
+            style.setDataFormat(w.createDataFormat().getFormat("yyyy/mm/dd"));
+            cell.setCellStyle(style);
+        });
+        var project = rows.stream().filter(r -> "PROJECT".equals(r.entityType())).findFirst().orElseThrow();
+        assertEquals("2020/02/29", project.rawMap().get("start_date"));
+        assertEquals("2020-02-29", project.parsedMap().get("start_date"));
+        assertFalse(fieldsFor(issues(rows), "R03").contains("start_date"));
+    }
+
+    @Test
+    void duplicateAliasesKeepFirstNonEmptyValue() {
+        var rows = parser.parse("员工底表.csv", ("工号,员工编号,绩效,潜力\nA,,A,HIGH\n,B,A,HIGH\nC,D,B,LOW\n")
+                .getBytes(StandardCharsets.UTF_8)).rows();
+        assertEquals(List.of("A","B","C"), rows.stream().map(r -> r.parsedMap().get("employee_no")).toList());
+    }
+
+    @Test
+    void explicitlyNonKeyPositionsStayOutOfMatrixAndInvalidFlagIsBlocked() throws Exception {
+        var rows = sample(w -> {
+            var sheet = w.getSheet("岗位编制与人数上报表");
+            for (int i = 1; i <= sheet.getLastRowNum(); i++) sheet.getRow(i).getCell(2).setCellValue("否");
+        });
+        var result = new InventoryStatsCalculator().computeStats("RAW", rows, List.of(), ref);
+        assertEquals(List.of(), ((Map<?,?>) result.get("succession")).get("rows"));
+        assertTrue(fieldsFor(issues(rows), "R09").isEmpty());
+        var invalid = sample(w -> w.getSheet("岗位编制与人数上报表").getRow(1).getCell(2).setCellValue("未确定"));
+        assertTrue(fieldsFor(issues(invalid), "R03").contains("is_key_position"));
+    }
 }

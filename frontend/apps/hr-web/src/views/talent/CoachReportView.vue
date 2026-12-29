@@ -200,9 +200,10 @@ const dimensionRows = computed<DimensionRow[]>(() => {
   });
 });
 
+const totalWeight = computed(() => dimensionRows.value.reduce((sum, row) => sum + row.weight, 0));
 const scoreEquation = computed(() => {
   const rows = dimensionRows.value;
-  const weights = rows.reduce((sum, row) => sum + row.weight, 0);
+  const weights = totalWeight.value;
   if (!rows.length || weights <= 0 || overallScore.value === null) return '';
   const terms = rows.map(row => String(row.adjustedScore) + ' × ' + row.weight).join(' + ');
   return '(' + terms + ') ÷ ' + Number(weights.toFixed(6)) + ' ≈ ' + formatScore(overallScore.value);
@@ -895,7 +896,7 @@ onMounted(() => {
           <div class="zpy-card dimensions-card" data-testid="dimension-bars-card">
             <div class="card-head-row">
               <div>
-                <p class="zpy-eyebrow">五维锚点得分与规则调整</p>
+                <p class="zpy-eyebrow">{{ dimensionRows.length }} 个维度的锚点得分与规则调整</p>
                 <h2 class="card-title zpy-display">维度得分条形图</h2>
               </div>
               <div class="bar-legend">
@@ -912,7 +913,7 @@ onMounted(() => {
                     <strong>{{ dim.name }}</strong>
                     <span class="dimension-code-label">{{ dim.code }}</span>
                   </div>
-                  <el-tag size="small" effect="plain" type="info">权重 <span class="zpy-num">{{ dim.weight }}</span>%</el-tag>
+                  <el-tag size="small" effect="plain" type="info">权重 <span class="zpy-num">{{ dim.weight }}</span>{{ totalWeight === 100 ? '%' : '' }}</el-tag>
                 </div>
                 <div class="bar-track-group">
                   <div class="bar-track bar-track-raw"><div class="bar-fill bar-fill-raw" :style="{ width: dim.widthRaw }" /></div>
@@ -1498,7 +1499,7 @@ onMounted(() => {
       <!-- 生成中 / 轮询中 -->
       <section v-else-if="isGenerating" class="zpy-card generating-panel" data-testid="report-generating-panel">
         <p class="zpy-eyebrow">coach_eval_graph · 异步评估</p>
-        <h2 class="card-title zpy-display">正在生成五维反馈报告</h2>
+        <h2 class="card-title zpy-display">正在生成对练反馈报告</h2>
         <p class="panel-desc">系统正在评估提问覆盖、STAR 深挖、追问质量、锚点归纳与吸引合规维度，并执行逐字证据守卫。报告生成完成后将自动展示。</p>
 
         <div class="generating-progress-box">

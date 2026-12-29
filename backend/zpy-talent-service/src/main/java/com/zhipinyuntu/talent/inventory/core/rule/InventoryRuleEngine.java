@@ -34,7 +34,8 @@ public class InventoryRuleEngine {
 
     public RuleEvalResult evaluate(List<RawRowRecord> rows, InventoryRefData ref, Map<String, RuleSettings> settings) {
         List<RawRowRecord> safeRows = rows == null ? List.of() : rows;
-        Map<String, RuleSettings> cfg = settings == null || settings.isEmpty() ? RuleSettings.defaults() : settings;
+        Map<String, RuleSettings> cfg = new LinkedHashMap<>(RuleSettings.defaults());
+        if (settings != null) cfg.putAll(settings);
         List<RawRowRecord> emp = byEntity(safeRows, "EMPLOYEE");
         List<RawRowRecord> est = byEntity(safeRows, "ESTABLISHMENT");
         List<RawRowRecord> succ = byEntity(safeRows, "SUCCESSOR");
@@ -87,6 +88,12 @@ public class InventoryRuleEngine {
                 checkNonNegativeInt(s, out, r, "authorized_headcount");
                 checkNonNegativeInt(s, out, r, "reported_headcount");
                 checkNonNegativeInt(s, out, r, "min_successors");
+                String flag = r.rawMap().get("is_key_position");
+                if (flag != null && !flag.isBlank() && !(r.parsedMap().get("is_key_position") instanceof Boolean)) {
+                    out.add(issue(s, "R03_TYPE_OR_ENUM_INVALID", "FORMAT", "ESTABLISHMENT", r,
+                            "is_key_position", r.bizKey(), str(r.parsedMap().get("org_code")), flag,
+                            null, null, "是否关键岗位须填写是或否，留空时使用岗位设置"));
+                }
             }
             for (RawRowRecord r : succ) {
                 checkEnum(s, out, r, "readiness", List.of("READY_NOW", "READY_1Y", "READY_2Y", "NOT_READY"), "上岗准备度");
@@ -232,8 +239,10 @@ public class InventoryRuleEngine {
             for (Map.Entry<String, RawRowRecord> e : keyEst.entrySet()) {
                 String pc = e.getKey();
                 RawRowRecord estRow = e.getValue();
-                int minSucc = intVal(estRow.parsedMap().get("min_successors")) != null
-                        ? intVal(estRow.parsedMap().get("min_successors")) : s.intParam("minSuccessorsPerKeyPosition", 2);
+                Integer reportedMin = intVal(estRow.parsedMap().get("min_successors"));
+                PositionInfo position = posMap.get(pc);
+                int minSucc = reportedMin != null ? reportedMin
+                        : position != null ? position.minSuccessors() : s.intParam("minSuccessorsPerKeyPosition", 2);
                 int minReady = s.intParam("minReadyNowPerKeyPosition", 0);
                 Set<String> incumbents = new HashSet<>();
                 for (RawRowRecord r : emp) {

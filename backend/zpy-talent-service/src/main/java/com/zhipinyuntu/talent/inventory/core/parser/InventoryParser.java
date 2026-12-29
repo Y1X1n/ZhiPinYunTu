@@ -5,7 +5,9 @@ import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
 import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.DateUtil;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
@@ -143,11 +145,18 @@ public class InventoryParser {
                         if (key == null || key.isBlank()) {
                             continue;
                         }
-                        if (rawMap.containsKey(key) && !val.isBlank()) {
+                        if (!rawMap.getOrDefault(key, "").isBlank()) {
                             continue;
                         }
                         rawMap.put(key, val);
-                        parsedMap.put(key, parseValue(key, val));
+                        Cell cell = row.getCell(c);
+                        if (("start_date".equals(key) || "end_date".equals(key)) && cell != null
+                                && cell.getCellType() == CellType.NUMERIC && DateUtil.isCellDateFormatted(cell)) {
+                            // 保留原表显示值，按 Excel 日期系统解析，避免地区格式导致合法日期被误报。
+                            parsedMap.put(key, cell.getLocalDateTimeCellValue().toLocalDate().toString());
+                        } else {
+                            parsedMap.put(key, parseValue(key, val));
+                        }
                     }
                     if (!anyNonBlank || entity == null) {
                         continue;
@@ -206,7 +215,7 @@ public class InventoryParser {
                     if (key == null || key.isBlank()) {
                         continue;
                     }
-                    if (rawMap.containsKey(key) && !val.isBlank()) {
+                    if (!rawMap.getOrDefault(key, "").isBlank()) {
                         continue;
                     }
                     rawMap.put(key, val);
