@@ -126,6 +126,19 @@ def main() -> int:
         counter.check(mr["rosterRowCount"] != mr["reportedHeadcount"] or mr["diff"] != 0, "对账行同时展示底表人数与上报人数差异", mr)
 
     st_hm = hr.data("GET", f"/talent/inventory/batches/{hm_id}/stats", params={"mode": "RAW"})
+    dedup = hr.data("GET", f"/talent/inventory/batches/{hm_id}/stats", params={"mode": "DEDUP_PREVIEW"})
+    counter.check(dedup.get("mode") == "DEDUP_PREVIEW" and bool(st_hm.get("dataHash"))
+                  and st_hm["dataHash"] == dedup.get("dataHash"), "去重预览与原始统计使用同一批底表")
+    counter.check(dedup["headcount"] == st_hm["distinctEmployeeCount"] < st_hm["headcount"]
+                  and dedup["headcount"] + dedup["duplicateRowCount"] + dedup["missingEmployeeNoCount"]
+                  == st_hm["headcount"], "去重预览可从原始人数扣除重复与空工号行复算")
+    for stats in (st_hm, dedup):
+        cells = stats["nineBox"]["cells"]
+        denominator = stats["nineBoxDenominator"]
+        counter.check(len(cells) == 9 and sum(c["count"] for c in cells) == denominator
+                      and all(c["denominator"] == denominator and c["count"] == len(c["employeeNos"]) for c in cells)
+                      and denominator + stats["nineBoxExcludedCount"] == stats["headcount"],
+                      f"{stats['mode']} 九格合计、明细人数、分母与未入格人数一致")
     rec_sum = rec_hm.get("summary", {}).get("rosterRows")
     if rec_sum is not None:
         counter.check(int(st_hm["headcount"]) == int(rec_sum), "默认 RAW 分布总人数与对账底表行数一致（未偷偷去重）")

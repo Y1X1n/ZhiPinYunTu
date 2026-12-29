@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 
 from gj_common import AssertCounter, clients_from_context, load_demo_context
+from guojin_checks import approval_pair_valid, score_matches, verify_development
 
 
 def main() -> int:
@@ -22,17 +23,21 @@ def main() -> int:
         sid = int(completed[0]["id"])
         rep = itv.data("GET", f"/talent/coach/sessions/{sid}/report")
         counter.check(rep.get("overallScore") is not None and bool(rep.get("dimensionScores")), "已完成报告含总分与维度分")
+        counter.check(score_matches(rep), "报告各维度调整分按权重复算后与展示分一致")
         counter.check(bool(rep.get("boundaryNotice")), "报告保留能力边界声明")
 
-    counter.section("F02 盘点正式快照已落库且不被修改")
+    counter.section("F02 盘点当前版本的审批链完整")
     batches = hr.data("GET", "/talent/inventory/batches", params={"status": "APPROVED", "page": 1, "pageSize": 20})
     counter.check(batches.get("total", 0) >= 1, "存在已 APPROVED 的盘点批次（正式评价来源）")
     if batches.get("items"):
         bid = int(batches["items"][0]["id"])
         approvals = hr.data("GET", f"/talent/inventory/batches/{bid}/approvals")
-        counter.check(isinstance(approvals, list) and len(approvals) >= 2, "审批流水至少包含提交与批准两条记录", approvals)
+        counter.check(approval_pair_valid(batches["items"][0], approvals), "当前版本最后一次提交与批准由不同人员完成")
 
-    counter.section("F03 平台管理端聚合第 7 源 TALENT_AUDIT 审计日志")
+    counter.section("F03 发展建议引用同一员工的已批正式评价与有效意愿")
+    verify_development(hr, counter)
+
+    counter.section("F04 平台管理端聚合第 7 源 TALENT_AUDIT 审计日志")
     logs = admin.call("GET", "/analytics/admin/audit-logs", params={"type": "TALENT_AUDIT", "page": 1, "pageSize": 20}, expect_code=None)
     counter.check(logs.get("code") == 0, "平台管理员查询 TALENT_AUDIT 日志类型成功", logs.get("message"))
     if logs.get("code") == 0:
