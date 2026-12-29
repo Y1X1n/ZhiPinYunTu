@@ -550,7 +550,7 @@ class DevPlanServiceTest {
     void confirmWithCurrentDraftSavesRevisionAtomicallyAndSharesPerFlag() {
         String current = "{\"stages\":[{\"stage\":\"SHORT_TERM\",\"actions\":["
                 + "{\"actionKey\":\"a1\",\"actionType\":\"TRAINING\",\"measureId\":\"M-TRN-1\",\"title\":\"既有措施\"}]}]}";
-        PlanInfo plan = DevTestFixtures.plan(300L, 3L, "DRAFT", "DONE", "t", "SUFFICIENT", "{}", current, 4, false);
+        PlanInfo plan = DevTestFixtures.plan(300L, 3L, "DRAFT", "DONE", "t", "SUFFICIENT", DevJson.toJson(buildRichSnapshot("SUFFICIENT","LOCAL_ONLY")), current, 4, false);
         when(repository.findPlan(DevTestFixtures.COMPANY_ID, 300L)).thenReturn(plan);
         when(guard.require("dev:confirm")).thenReturn(
                 DevTestFixtures.context(1L, true, List.of(), null, "dev:confirm"));
@@ -559,7 +559,7 @@ class DevPlanServiceTest {
         when(repository.maxRevisionNo(300L)).thenReturn(3);
 
         Map<String, Object> finalDraft = Map.of("stages", List.of(Map.of("stage", "SHORT_TERM", "actions", List.of(
-                Map.of("actionKey", "a1", "actionType", "TRAINING", "measureId", "M-TRN-1", "title", "最终措施")))));
+                Map.of("actionKey", "a1", "actionType", "TRAINING", "measureId", "M-TRN-1", "title", "最终措施", "evidenceRefs", List.of(Map.of("id","EVAL:10")))))));
 
         Map<String, Object> resp = service.confirmPlan(300L, Map.of(
                 "expectedVersion", 4L, "shareWithEmployee", false, "currentDraft", finalDraft));
@@ -803,8 +803,11 @@ class DevPlanServiceTest {
         assertThat(restored.get("revision")).isEqualTo(3);
         assertThat(restored.get("version")).isEqualTo(4L);
         assertThat(restored.get("restoredFrom")).isEqualTo(1);
+        ArgumentCaptor<String> normalized = ArgumentCaptor.forClass(String.class);
         verify(repository).insertRevision(eq(DevTestFixtures.COMPANY_ID), eq(300L), eq(3), eq(1L),
-                anyString(), eq(d1), anyString());
+                anyString(), normalized.capture(), anyString());
+        assertThat(normalized.getValue()).contains("\"actionKey\":\"a\"", "\"title\":\"A\"").doesNotContain("\"title\":\"B\"");
+        assertThat((List<?>) restored.get("issues")).isNotEmpty();
     }
 
     @Test
@@ -846,6 +849,7 @@ class DevPlanServiceTest {
 
     private static Map<String, Object> buildRichSnapshot(String level, String rotationScope) {
         Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("employeeId", 3L);
         snapshot.put("snapshotAt", java.time.OffsetDateTime.now().toString());
         Map<String, Object> empMap = new LinkedHashMap<>();
         empMap.put("positionId", 50L);
@@ -949,7 +953,7 @@ class DevPlanServiceTest {
     private void checkConfirmationLevel(String planLevel, String frozenLevel) {
         String draft = """
                 {"stages":[{"stage":"SHORT_TERM","actions":[{"actionKey":"a1","actionType":"TRAINING",
-                    "measureId":"M-TRN-1","title":"模拟培训","evidenceLevel":"HIGH"}]}]}
+                    "measureId":"M-TRN-1","title":"模拟培训","evidenceLevel":"HIGH","evidenceRefs":[{"id":"EVAL:10"}]}]}]}
                 """;
         var plan = DevTestFixtures.plan(300L, 3L, "DRAFT", "DONE", "fixture", planLevel,
                 DevJson.toJson(buildRichSnapshot(frozenLevel, "LOCAL_ONLY")), draft, 4, false);
@@ -962,5 +966,43 @@ class DevPlanServiceTest {
         verify(repository).casConfirmPlan(eq(300L), eq(4L), cap.capture(), any(), eq(1L), eq(false));
         assertThat(cap.getValue()).contains("MEDIUM").doesNotContain("HIGH");
         assertThat(plan.aiDraftJson()).contains("HIGH");
+    }
+
+    @Test
+    void finalDraftReferencesMustResolveAgainstFrozenEntitiesEvenWithoutPayload() {
+        var snap = buildRichSnapshot("SUFFICIENT","LOCAL_ONLY");
+        snap.put("allowedRefIds",List.of("EVAL:10","EVAL:88"));
+        String draft = """
+            {"stages":[{"stage":"SHORT_TERM","actions":[{"actionKey":"a","actionType":"TRAINING",
+             "measureId":"M-TRN-1","title":"培训","evidenceRefs":[{"id":"EVAL:88","label":"错误来源"}]}]}]}
+            """;
+        var plan = DevTestFixtures.plan(300L,3L,"DRAFT","DONE","t","SUFFICIENT",DevJson.toJson(snap),draft,4,false);
+        when(repository.findPlan(DevTestFixtures.COMPANY_ID,300L)).thenReturn(plan);
+        when(guard.require("dev:confirm")).thenReturn(DevTestFixtures.context(1L,true,List.of(),null,"dev:confirm"));
+        assertBizCode(() -> service.confirmPlan(300L,Map.of("expectedVersion",4L)),10002);
+        assertBizCode(() -> service.confirmPlan(300L,Map.of("currentDraft",DevJson.mapFromJson(draft))),10002);
+        verify(repository,never()).casConfirmPlan(any(Long.class),any(Long.class),anyString(),any(),any(Long.class),org.mockito.ArgumentMatchers.anyBoolean());
+        var index = FrozenEvidence.of(plan);
+        var mr = actionGuard.normalizeManualDraft(DevJson.mapFromJson(draft),300L,List.of(),"LOCAL_ONLY","SUFFICIENT",index,false);
+        assertThat(mr.issues()).hasSize(1);
+        assertThat(mr.draftObj().toString()).contains("来源待核").doesNotContain("错误来源");
+    }
+
+    @Test
+    void sharedProjectionAndHumanSupplementAreDistinct() {
+        var snapshot = buildRichSnapshot("PARTIAL","LOCAL_ONLY");
+        var plan = DevTestFixtures.plan(300L,3L,"CONFIRMED","DONE","t","PARTIAL",DevJson.toJson(snapshot),"{}",4,true);
+        var index = FrozenEvidence.of(plan);
+        var ref = Map.of("id","EVAL:10","type","EVAL","label","自填名称","score",99);
+        assertThat(index.project(List.of(ref),true).toString()).contains("2026H1 正式评价").doesNotContain("自填名称","score");
+        assertThat(index.project(List.of(ref),false).toString()).contains("正式评价").doesNotContain("EVAL:10","2026H1","自填名称","score");
+        var action = new LinkedHashMap<String,Object>(Map.of("title","复盘","actionDetail","导师点评","isCustom",true));
+        Map<String,Object> draft = Map.of("actions", List.of(action));
+        assertBizCode(() -> actionGuard.normalizeManualDraft(draft,300L,List.of(),"LOCAL_ONLY","PARTIAL",index,true),10002);
+        action.put("rationale","经理与本人讨论");
+        assertThat(actionGuard.normalizeManualDraft(draft,300L,List.of(),"LOCAL_ONLY","PARTIAL",index,true)
+                .draftObj().toString()).contains("manualUncited=true");
+        action.put("evidenceRefs",List.of(Map.of("id","EVAL:10","type","PROJECT")));
+        assertBizCode(() -> actionGuard.normalizeManualDraft(draft,300L,List.of(),"LOCAL_ONLY","PARTIAL",index,true),10002);
     }
 }

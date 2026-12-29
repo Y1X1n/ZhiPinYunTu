@@ -815,10 +815,7 @@ public class DevPlanService {
         }
         // DRAFT 分支：Java 二次守卫过滤
         List<Map<String, Object>> candidateMeasures = mapList(snapshot.get("candidateMeasures"));
-        List<String> allowedRefIds = DevJson.stringList(snapshot.get("allowedRefIds"));
-        if (allowedRefIds.isEmpty()) {
-            allowedRefIds = deriveAllowedRefIdsFromSnapshot(snapshot);
-        }
+        List<String> allowedRefIds = FrozenEvidence.of(plan).ids();
         Map<String, String> refLabels = toStringMap(snapshot.get("evidenceLabels"));
 
         Map<String, Object> ruleSnapshot = DevJson.asMap(snapshot.get("ruleConfigSnapshot"));
@@ -989,32 +986,7 @@ public class DevPlanService {
         return out;
     }
 
-    private static List<String> deriveAllowedRefIdsFromSnapshot(Map<String, Object> snapshot) {
-        List<String> out = new ArrayList<>();
-        for (Map<String, Object> e : mapList(snapshot.get("officialEvaluations"))) {
-            String r = DevJson.str(e.get("refId"));
-            if (r != null) {
-                out.add(r);
-            }
-        }
-        for (Map<String, Object> p : mapList(snapshot.get("projects"))) {
-            String r = DevJson.str(p.get("refId"));
-            if (r != null) {
-                out.add(r);
-            }
-        }
-        Map<String, Object> w = DevJson.asMap(snapshot.get("wish"));
-        if (w != null && DevJson.str(w.get("refId")) != null) {
-            out.add(DevJson.str(w.get("refId")));
-        }
-        for (Map<String, Object> c : mapList(snapshot.get("competencyRequirements"))) {
-            String r = DevJson.str(c.get("refId"));
-            if (r != null) {
-                out.add(r);
-            }
-        }
-        return out;
-    }
+
 
     private static List<Object> fallbackMissingItems(Map<String, Object> snapshot, PlanInfo plan) {
         Map<String, Object> assessment = DevJson.asMap(snapshot.get("evidenceAssessment"));
@@ -1209,7 +1181,7 @@ public class DevPlanService {
         String rotationScope = extractRotationScope(plan);
         List<String> phrases = loadForbiddenPhrases(plan);
         ManualDraftResult mr = actionGuard.normalizeManualDraft(
-                rawDraft, plan.id(), phrases, rotationScope, draftLevel);
+                rawDraft, plan.id(), phrases, rotationScope, draftLevel, FrozenEvidence.of(plan), false);
 
         Map<String, Object> oldDraft = DevJson.mapFromJson(plan.currentDraftJson());
         if (oldDraft == null) {
@@ -1242,6 +1214,7 @@ public class DevPlanService {
             resp.put("revision", newRevision);
             resp.put("diffSummary", diffSummary);
             resp.put("warnings", mr.warnings());
+            resp.put("issues", mr.issues());
             return resp;
         });
         return result;
@@ -1288,22 +1261,17 @@ public class DevPlanService {
         String draftJsonToStore;
         Map<String, Object> draftObjForCheck;
         String draftLevel = requireDraftEvidence(plan);
-        if (rawDraft == null && "PARTIAL".equals(draftLevel)) {
-            // 旧版草稿确认时也执行强度约束，保留历史原稿，追加最终工作稿。
-            rawDraft = DevJson.mapFromJson(plan.currentDraftJson() != null ? plan.currentDraftJson() : plan.aiDraftJson());
+        Map<String,Object> storedDraft = DevJson.mapFromJson(plan.currentDraftJson() != null
+                ? plan.currentDraftJson() : plan.aiDraftJson());
+        if (rawDraft == null && body.containsKey("currentDraft") && body.get("currentDraft") != null) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "currentDraft 格式无效");
         }
-        boolean hasNewDraft = rawDraft != null;
-        ManualDraftResult manualResult = null;
-        if (hasNewDraft) {
-            manualResult = actionGuard.normalizeManualDraft(
-                    rawDraft, plan.id(), loadForbiddenPhrases(plan), extractRotationScope(plan), draftLevel);
-            draftObjForCheck = manualResult.draftObj();
-            draftJsonToStore = DevJson.toJson(draftObjForCheck);
-        } else {
-            draftJsonToStore = plan.currentDraftJson() != null ? plan.currentDraftJson()
-                    : (plan.aiDraftJson() != null ? plan.aiDraftJson() : "{\"stages\":[]}");
-            draftObjForCheck = DevJson.mapFromJson(draftJsonToStore);
-        }
+        ManualDraftResult manualResult = actionGuard.normalizeManualDraft(
+                rawDraft == null ? storedDraft : rawDraft, plan.id(), loadForbiddenPhrases(plan),
+                extractRotationScope(plan), draftLevel, FrozenEvidence.of(plan), true);
+        draftObjForCheck = manualResult.draftObj();
+        draftJsonToStore = DevJson.toJson(draftObjForCheck);
+        boolean hasNewDraft = !draftObjForCheck.equals(storedDraft);
 
         int actionCount = countActions(draftObjForCheck);
         if (actionCount == 0 && (effectiveManagerSummary == null || effectiveManagerSummary.isBlank())) {
@@ -1433,10 +1401,9 @@ public class DevPlanService {
             draftObj.put("stages", List.of());
         }
         String draftLevel = requireDraftEvidence(plan);
-        if ("PARTIAL".equals(draftLevel)) {
-            draftObj = actionGuard.normalizeManualDraft(draftObj, plan.id(), loadForbiddenPhrases(plan),
-                    extractRotationScope(plan), draftLevel).draftObj();
-        }
+        ManualDraftResult restored = actionGuard.normalizeManualDraft(draftObj, plan.id(), loadForbiddenPhrases(plan),
+                extractRotationScope(plan), draftLevel, FrozenEvidence.of(plan), false);
+        draftObj = restored.draftObj();
         String editNote = DevJson.str(body.get("editNote"));
         if (editNote == null) {
             editNote = "恢复自第 " + revision + " 版";
@@ -1466,6 +1433,8 @@ public class DevPlanService {
             resp.put("version", expectedVersion + 1);
             resp.put("revision", newRevision);
             resp.put("restoredFrom", revision);
+            resp.put("issues", restored.issues());
+            resp.put("warnings", restored.warnings());
             resp.put("diffSummary", diff);
             return resp;
         });
@@ -1589,15 +1558,35 @@ public class DevPlanService {
 
         List<CommInfo> comms = repository.findCommunicationsByPlan(plan.id());
         List<RevisionInfo> revisions = managerExport ? repository.findRevisions(plan.id()) : List.of();
-        byte[] content = buildMarkdown(plan, managerExport, comms, revisions).getBytes(StandardCharsets.UTF_8);
+        byte[] content = (managerExport ? buildMarkdown(plan, true, comms, revisions)
+                : sharedMarkdown(DevDtoMapper.toSharedPlanView(plan, comms))).getBytes(StandardCharsets.UTF_8);
 
         auditService.record(plan.companyId(), base.userId(), "USER", "DEV_PLAN_EXPORT", "DEV_PLAN",
                 String.valueOf(plan.id()), "导出发展沟通纪要 Markdown（managerView=" + managerExport + "）", null);
         return content;
     }
 
+    private String sharedMarkdown(EmployeeSharedPlanView view) {
+        StringBuilder text = new StringBuilder("# 本人发展建议\n\n");
+        for (var stage : mapList(DevJson.asMap(view.currentDraft()).get("stages"))) {
+            text.append("## ").append(mdSafe(stage.get("stageLabel"))).append("\n\n");
+            for (var action : mapList(stage.get("actions"))) {
+                text.append("- ").append(mdSafe(action.get("title"))).append("\n");
+                for (String field : List.of("actionDetail","expectedOutcome","reviewMilestone")) {
+                    if (DevJson.str(action.get(field)) != null) text.append("  - ").append(mdSafe(action.get(field))).append("\n");
+                }
+                for (var ref : mapList(action.get("evidenceRefs"))) {
+                    text.append("  - 依据类别 ").append(mdSafe(ref.get("label"))).append("\n");
+                }
+            }
+        }
+        if (view.managerSummary()!=null) text.append("\n## 沟通纪要\n\n").append(mdSafe(view.managerSummary())).append("\n");
+        return text.toString();
+    }
+
     private String buildMarkdown(PlanInfo plan, boolean managerView,
                                  List<CommInfo> comms, List<RevisionInfo> revisions) {
+        FrozenEvidence exportEvidence = FrozenEvidence.of(plan);
         Map<String, Object> snapshot = DevJson.mapFromJsonOrEmpty(plan.evidenceSnapshotJson());
         Map<String, Object> draft = DevJson.mapFromJson(plan.currentDraftJson());
         if (draft == null) {
@@ -1712,7 +1701,7 @@ public class DevPlanService {
                     if (a == null) {
                         continue;
                     }
-                    String refsText = formatRefs(a.get("evidenceRefs"));
+                    String refsText = formatRefs(exportEvidence.project(a.get("evidenceRefs"), true));
                     sb.append("| ").append(mdSafe(DevConstants.actionTypeLabel(DevJson.str(a.get("actionType")))))
                             .append(" | ").append(mdSafe(a.get("title")))
                             .append(" | ").append(mdSafe(a.get("actionDetail")))
@@ -1807,6 +1796,7 @@ public class DevPlanService {
         List<String> parts = new ArrayList<>();
         for (Object ro : refs) {
             Map<String, Object> r = DevJson.asMap(ro);
+            if (r != null && r.get("id") == null) parts.add("来源待核");
             if (r != null && r.get("id") != null) {
                 String label = DevJson.str(r.get("label"));
                 parts.add(String.valueOf(r.get("id")) + (label != null ? "(" + label + ")" : ""));

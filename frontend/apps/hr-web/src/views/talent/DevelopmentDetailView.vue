@@ -351,7 +351,6 @@ const activeEvidenceResolved = computed(() => {
   const resolved = matchEvidenceRecord(
     refItem,
     plan.value?.evidenceSnapshot ?? {},
-    detail.value ? detail.value.raw : null,
   );
   return {
     ...resolved,
@@ -2389,7 +2388,7 @@ onBeforeUnmount(() => {
               show-icon
               :closable="false"
               title="未在冻结证据快照索引中匹配到该编号对应的记录原文"
-              :description="`引用编号：${activeEvidenceRef.id}；引用标签：${activeEvidenceRef.label}。可结合页面顶部员工证据卡中的正式评价、项目或意愿记录核对。`"
+              description="请在工作稿中移除该引用，并从本次冻结证据中重新选择。保存草稿后再确认。"
               class="compact-alert"
             />
           </div>
@@ -2487,6 +2486,8 @@ onBeforeUnmount(() => {
           <el-checkbox v-model="confirmForm.shareWithEmployee" data-testid="confirm-share-checkbox" class="share-checkbox">
             共享给员工本人查看与反馈（默认勾选）
           </el-checkbox>
+          <p v-if="confirmForm.shareWithEmployee">员工可见措施正文、依据类别和沟通纪要。请在确认前移除正文中的内部评价、分数与私人信息。</p>
+          <p v-else>员工暂时无法查看这份建议。</p>
         </el-form-item>
         <el-form-item label="修改 / 定稿说明（editNote，选填）">
           <el-input v-model="confirmForm.editNote" maxlength="500" placeholder="说明本次定稿的主要调整或沟通重点" />

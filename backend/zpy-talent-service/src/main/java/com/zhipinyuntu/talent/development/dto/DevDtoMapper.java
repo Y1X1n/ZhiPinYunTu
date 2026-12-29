@@ -9,6 +9,7 @@ import com.zhipinyuntu.talent.development.model.DevModels.EvalInfo;
 import com.zhipinyuntu.talent.development.model.DevModels.PlanInfo;
 import com.zhipinyuntu.talent.development.model.DevModels.PositionInfo;
 import com.zhipinyuntu.talent.development.model.DevModels.ProjectInfo;
+import com.zhipinyuntu.talent.development.FrozenEvidence;
 import com.zhipinyuntu.talent.development.model.DevModels.RevisionInfo;
 import com.zhipinyuntu.talent.development.model.DevModels.WishInfo;
 
@@ -250,6 +251,7 @@ public final class DevDtoMapper {
             draft.put("stages", List.of());
         }
         // 仅保留建议正文结构（outcomeType / stages），不夹带任何内部字段
+        FrozenEvidence index = FrozenEvidence.of(p);
         Map<String, Object> cleanDraft = new LinkedHashMap<>();
         if (draft.get("outcomeType") != null) {
             cleanDraft.put("outcomeType", draft.get("outcomeType"));
@@ -274,7 +276,9 @@ public final class DevDtoMapper {
                     for (Object ao : actions) {
                         Map<String, Object> a = DevJson.asMap(ao);
                         if (a != null) {
-                            cleanActions.add(copyActionContent(a));
+                            var content = copyActionContent(a);
+                            content.put("evidenceRefs", index.project(a.get("evidenceRefs"), false));
+                            cleanActions.add(content);
                         }
                     }
                 }
@@ -310,7 +314,7 @@ public final class DevDtoMapper {
         Map<String, Object> out = new LinkedHashMap<>();
         String[] allowedKeys = {
                 "actionKey", "stage", "actionType", "measureId", "isCustom", "title", "rationale",
-                "evidenceRefs", "actionDetail", "expectedOutcome", "prerequisites",
+                "manualUncited", "actionDetail", "expectedOutcome", "prerequisites",
                 "durationHint", "reviewMilestone", "evidenceLevel", "riskNote"
         };
         for (String k : allowedKeys) {

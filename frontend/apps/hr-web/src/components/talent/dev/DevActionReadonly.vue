@@ -113,7 +113,8 @@ function openRef(ref: DevEvidenceRef): void {
           <span v-else class="ref-capsule is-static">{{ refItem.label || refItem.id }}</span>
         </template>
       </div>
-      <span v-else class="refs-empty">—</span>
+      <span v-else-if="action.manualUncited" class="refs-empty">人工补充，未引证</span>
+      <span v-else class="refs-empty">{{ action.evidenceCategories?.join('、') || '—' }}</span>
     </footer>
   </article>
 </template>
