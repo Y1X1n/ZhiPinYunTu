@@ -120,9 +120,6 @@ public class InventoryParser {
                 String entity = detectEntity(sheetName, keys, "");
                 List<RawRowRecord> sheetRecords = new ArrayList<>();
                 for (int r = headerRowIdx + 1; r <= sheet.getLastRowNum(); r++) {
-                    if (sheetRecords.size() > MAX_SHEET_ROWS) {
-                        throw new InventoryParseException(45006, "单表数据行数超过上限（20000 行），请拆分后再导入");
-                    }
                     Row row = sheet.getRow(r);
                     if (row == null) {
                         continue;
@@ -155,6 +152,7 @@ public class InventoryParser {
                     if (!anyNonBlank || entity == null) {
                         continue;
                     }
+                    checkRowLimit(sheetRecords.size());
                     sheetRecords.add(new RawRowRecord(entity, sheetName, r + 1, buildBizKey(entity, parsedMap), rawMap, parsedMap));
                 }
                 allRows.addAll(sheetRecords);
@@ -167,11 +165,11 @@ public class InventoryParser {
                               List<String> ignoredColumns, int[] ignoredCells) throws Exception {
         CSVFormat format = CSVFormat.DEFAULT.builder().setSkipHeaderRecord(false).setIgnoreEmptyLines(false).build();
         try (CSVParser parser = format.parse(new java.io.StringReader(text))) {
-            List<CSVRecord> records = parser.getRecords();
-            if (records.isEmpty()) {
+            var records = parser.iterator();
+            if (!records.hasNext()) {
                 return;
             }
-            CSVRecord headerRec = records.get(0);
+            CSVRecord headerRec = records.next();
             int cols = headerRec.size();
             List<String> rawHeaders = new ArrayList<>();
             List<String> keys = new ArrayList<>();
@@ -188,11 +186,8 @@ public class InventoryParser {
             }
             String entity = detectEntity(fileName == null ? "CSV" : fileName, keys, "");
             List<RawRowRecord> csvRecords = new ArrayList<>();
-            for (int i = 1; i < records.size(); i++) {
-                if (csvRecords.size() > MAX_SHEET_ROWS) {
-                    throw new InventoryParseException(45006, "单表数据行数超过上限（20000 行），请拆分后再导入");
-                }
-                CSVRecord rec = records.get(i);
+            while (records.hasNext()) {
+                CSVRecord rec = records.next();
                 Map<String, String> rawMap = new LinkedHashMap<>();
                 Map<String, Object> parsedMap = new LinkedHashMap<>();
                 boolean anyNonBlank = false;
@@ -220,11 +215,18 @@ public class InventoryParser {
                 if (!anyNonBlank) {
                     continue;
                 }
+                checkRowLimit(csvRecords.size());
                 csvRecords.add(new RawRowRecord(entity == null ? "EMPLOYEE" : entity, fileName == null ? "CSV" : fileName,
-                        i + 1, buildBizKey(entity == null ? "EMPLOYEE" : entity, parsedMap), rawMap, parsedMap));
+                        Math.toIntExact(rec.getRecordNumber()), buildBizKey(entity == null ? "EMPLOYEE" : entity, parsedMap), rawMap, parsedMap));
             }
             allRows.addAll(csvRecords);
             rowCounts.merge(entity == null ? "EMPLOYEE" : entity, csvRecords.size(), Integer::sum);
+        }
+    }
+
+    private static void checkRowLimit(int acceptedRows) {
+        if (acceptedRows >= MAX_SHEET_ROWS) {
+            throw new InventoryParseException(45006, "单表数据行数超过上限（20000 行），请拆分后再导入");
         }
     }
 
@@ -384,23 +386,13 @@ public class InventoryParser {
 
     private static String buildBizKey(String entityType, Map<String, Object> p) {
         switch (entityType) {
-            case "EMPLOYEE" -> {
-                Object v = p.get("employee_no");
-                return v == null ? null : String.valueOf(v);
-            }
-            case "ESTABLISHMENT" -> {
-                Object o = p.get("org_code");
-                Object pos = p.get("position_code");
-                return (o == null ? "" : o) + "|" + (pos == null ? "" : pos);
+            case "EMPLOYEE", "ESTABLISHMENT", "PROJECT" -> {
+                return RawRowRecord.identity(entityType, p);
             }
             case "SUCCESSOR" -> {
                 Object pos = p.get("position_code");
                 Object emp = p.get("candidate_employee_no");
                 return (pos == null ? "" : pos) + "|" + (emp == null ? "" : emp);
-            }
-            case "PROJECT" -> {
-                Object emp = p.get("employee_no");
-                return emp == null ? null : String.valueOf(emp);
             }
             default -> {
                 Object o = p.get("org_code");

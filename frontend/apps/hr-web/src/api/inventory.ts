@@ -103,7 +103,7 @@ export function ackInventoryIssue(id: number, issueId: number, handleNote: strin
   return post(`/talent/inventory/batches/${id}/issues/${issueId}/ack`, { handleNote, expectedVersion });
 }
 
-export function getInventoryStats(id: number, mode: 'RAW' | 'CALIBRATION_DRAFT' | 'OFFICIAL' = 'RAW'): Promise<Record<string, unknown>> {
+export function getInventoryStats(id: number, mode: 'RAW' | 'DEDUP_PREVIEW' | 'CALIBRATION_DRAFT' | 'OFFICIAL' = 'RAW'): Promise<Record<string, unknown>> {
   return get(`/talent/inventory/batches/${id}/stats`, { mode });
 }
 

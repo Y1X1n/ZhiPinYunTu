@@ -75,9 +75,10 @@ async function loadBatch(): Promise<InventoryBatch | null> {
   }
 }
 
-async function refreshBatch(): Promise<void> {
-  await loadBatch();
-}
+const modeNames: Record<InventoryMode, string> = {
+  RAW: '原始材料', DEDUP_PREVIEW: '去重预览', CALIBRATION_DRAFT: '校准草案', OFFICIAL: '正式生效',
+};
+let statsRequest = 0;
 
 async function initRetry(): Promise<void> {
   const b = await loadBatch();
@@ -92,15 +93,21 @@ function gapTagType(status: string) {
 
 async function loadStats(): Promise<void> {
   if (!Number.isFinite(batchId.value) || batchId.value <= 0) return;
+  const request = ++statsRequest;
+  const selected = mode.value;
   statsLoading.value = true;
   statsError.value = '';
+  stats.value = null;
   try {
-    const raw = asRecord(await getInventoryStats(batchId.value, mode.value));
-    stats.value = parseInventoryStats(raw);
+    const raw = asRecord(await getInventoryStats(batchId.value, selected));
+    if (request !== statsRequest) return;
+    const parsed = parseInventoryStats(raw);
+    if (parsed.mode !== selected) throw new Error('返回的统计口径与选项不一致，请刷新批次');
+    stats.value = parsed;
   } catch (err) {
-    statsError.value = errText(err);
+    if (request === statsRequest) statsError.value = errText(err);
   } finally {
-    statsLoading.value = false;
+    if (request === statsRequest) statsLoading.value = false;
   }
 }
 
@@ -449,7 +456,7 @@ onBeforeUnmount(() => {
       :batch-id="batchId"
       active="analysis"
       :refreshing="batchLoading || statsLoading"
-      @refresh="refreshBatch(); loadStats(); loadInsights()"
+      @refresh="initRetry"
     />
 
     <div v-if="batchError" class="section-gap">
@@ -468,6 +475,7 @@ onBeforeUnmount(() => {
             <span class="mode-label">统计口径</span>
             <el-radio-group v-model="mode" class="mode-radio-group" @change="onModeChange">
               <el-radio-button value="RAW" data-testid="mode-raw">原始材料分布</el-radio-button>
+              <el-radio-button value="DEDUP_PREVIEW" data-testid="mode-dedup">按工号去重预览</el-radio-button>
               <el-radio-button value="CALIBRATION_DRAFT" data-testid="mode-draft">校准草案预览（未生效）</el-radio-button>
               <el-radio-button value="OFFICIAL" :disabled="!isApproved" data-testid="mode-official">
                 正式生效分布
@@ -485,7 +493,7 @@ onBeforeUnmount(() => {
                 <el-dropdown-menu>
                   <el-dropdown-item command="issues" data-testid="export-issues">导出异常明细 CSV</el-dropdown-item>
                   <el-dropdown-item command="reconcile" data-testid="export-reconcile">导出人数对账 CSV</el-dropdown-item>
-                  <el-dropdown-item command="distribution" data-testid="export-distribution">导出分布统计 CSV</el-dropdown-item>
+                  <el-dropdown-item command="distribution" data-testid="export-distribution">导出原始分布 CSV</el-dropdown-item>
                   <el-dropdown-item command="official" :disabled="!isApproved" data-testid="export-official">
                     导出正式评价 CSV（仅已审批）
                   </el-dropdown-item>
@@ -497,11 +505,12 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="scope-bar">
-          <span class="scope-desc">{{ stats?.scopeDescription || '统计口径：基于当前批次员工底表原始行计算，所有比例均标注分子与分母' }}</span>
+          <span class="scope-desc">{{ stats?.scopeDescription || modeNames[mode] }}</span>
           <div class="scope-metrics">
-            <span class="scope-chip">总人数 <b class="zpy-num">{{ stats ? stats.headcount : '—' }}</b></span>
+            <span class="scope-chip">当前行数 <b class="zpy-num">{{ stats ? stats.headcount : '—' }}</b></span>
             <span class="scope-chip">去重工号 <b class="zpy-num">{{ stats?.distinctEmployeeCount ?? '—' }}</b></span>
             <span class="scope-chip">有效绩效分母 <b class="zpy-num">{{ stats?.validPerfDenominator ?? '—' }}</b></span>
+            <span class="scope-chip">九宫格分母 <b class="zpy-num">{{ stats?.nineBoxDenominator ?? '—' }}</b></span>
             <span v-if="stats?.ruleVersion" class="scope-chip">规则版本 <b class="zpy-num">{{ stats.ruleVersion }}</b></span>
             <span v-if="stats?.dataHash" class="scope-chip" :title="stats.dataHash">
               数据哈希 <b class="zpy-num">{{ shortHash(stats.dataHash, 10) }}</b>
@@ -519,6 +528,18 @@ onBeforeUnmount(() => {
           class="section-gap-top"
           data-testid="export-error-alert"
           @close="exportError = ''"
+        />
+
+        <el-alert
+          v-if="mode === 'DEDUP_PREVIEW' && stats" type="warning" show-icon :closable="false"
+          data-testid="dedup-warning" class="section-gap-top"
+          title="仅供预览，正式提交前须消除重复"
+          :description="`原表 ${stats.rawRowCount} 行。每个工号保留首次出现的记录，排除 ${stats.duplicateRowCount} 条重复行和 ${stats.missingEmployeeNoCount} 条空工号行。原始材料、审批和分布导出均不受影响。`"
+        />
+        <el-alert
+          v-if="stats?.nineBoxExcludedCount" type="warning" show-icon :closable="false"
+          data-testid="ninebox-exclusions" class="section-gap-top"
+          :title="`当前口径有 ${stats.nineBoxExcludedCount} 行缺少工号或绩效、潜力无效，已从九宫格人数和分母同步排除。`"
         />
 
         <!-- 校准草案横幅 -->
@@ -565,10 +586,10 @@ onBeforeUnmount(() => {
             <div class="card-header viz-header">
               <div>
                 <h3 class="card-title">绩效 × 潜力九宫格</h3>
-                <p class="card-sub-desc">默认行口径：员工底表原始行；点击任一格子查看格内员工工号。</p>
+                <p class="card-sub-desc">点击格子查看员工工号。各格占比均以当前口径下的有效入格行数为分母。</p>
               </div>
               <el-tag size="small" effect="plain" type="info" class="mode-badge">
-                {{ mode === 'RAW' ? '原始材料' : mode === 'CALIBRATION_DRAFT' ? '校准草案' : '正式生效' }}
+                {{ modeNames[mode] }}
               </el-tag>
             </div>
             <NineBoxGrid
@@ -904,7 +925,8 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <div class="fact-stats-box">
+            <p v-if="mode !== 'RAW'" class="card-sub-desc">本栏依据原始材料快照生成。切换回原始材料分布可对照源数据。</p>
+            <div v-else class="fact-stats-box">
               <div class="box-caption">直接取自规则引擎计算的确定性统计结果</div>
               <template v-if="stats">
                 <div class="fact-kv-grid">

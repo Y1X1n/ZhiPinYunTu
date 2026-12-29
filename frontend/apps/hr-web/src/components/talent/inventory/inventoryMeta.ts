@@ -2,7 +2,7 @@ import type { InventoryBatch } from '../../../api/inventory';
 import type { OrgTreeNode } from '../../../api/talentMember';
 
 export type TagType = 'primary' | 'success' | 'warning' | 'danger' | 'info';
-export type InventoryMode = 'RAW' | 'CALIBRATION_DRAFT' | 'OFFICIAL';
+export type InventoryMode = 'RAW' | 'DEDUP_PREVIEW' | 'CALIBRATION_DRAFT' | 'OFFICIAL';
 
 export const BATCH_STATUS_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'DRAFT_IMPORT', label: '待导入材料' },
@@ -486,6 +486,11 @@ export interface InventoryStatsData {
   headcount: number;
   distinctEmployeeCount: number | null;
   validPerfDenominator: number | null;
+  rawRowCount: number | null;
+  duplicateRowCount: number | null;
+  missingEmployeeNoCount: number | null;
+  nineBoxDenominator: number | null;
+  nineBoxExcludedCount: number | null;
   perfDist: DistItem[];
   potentialDist: DistItem[];
   nineBoxCells: NineBoxCell[];
@@ -581,6 +586,11 @@ export function parseInventoryStats(data: Record<string, unknown>): InventorySta
     mode: asText(data.mode),
     headcount: numOrZero(data.headcount),
     distinctEmployeeCount: numOrNull(data.distinctEmployeeCount),
+    rawRowCount: numOrNull(data.rawRowCount),
+    duplicateRowCount: numOrNull(data.duplicateRowCount),
+    missingEmployeeNoCount: numOrNull(data.missingEmployeeNoCount),
+    nineBoxDenominator: numOrNull(data.nineBoxDenominator),
+    nineBoxExcludedCount: numOrNull(data.nineBoxExcludedCount),
     validPerfDenominator: numOrNull(data.validPerfDenominator) ?? numOrNull(data.validDenom),
     perfDist,
     potentialDist,

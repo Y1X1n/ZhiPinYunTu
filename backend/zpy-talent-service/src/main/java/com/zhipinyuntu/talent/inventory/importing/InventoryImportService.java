@@ -532,9 +532,7 @@ public class InventoryImportService {
             for (int i = 0; i < allRows.size(); i++) {
                 RawRowRecord r = allRows.get(i);
                 Long sid = i < stagingIds.size() ? stagingIds.get(i) : null;
-                String orgCode = str(r.parsedMap().get("org_code"));
-                locs.add(new StagingLoc(sid, r.entityType(), r.sheetName(), r.rowIndex(), r.bizKey(), orgCode,
-                        str(r.parsedMap().get("employee_no"))));
+                locs.add(new StagingLoc(sid, r.entityType(), r.sheetName(), r.rowIndex(), r.bizKey()));
             }
 
             InventoryRefData ref = loadRef(cid);
@@ -582,8 +580,7 @@ public class InventoryImportService {
         return result == null ? Map.of() : result;
     }
 
-    private record StagingLoc(Long id, String entityType, String sheetName, Integer rowIndex, String bizKey,
-                              String orgCode, String employeeNo) {
+    private record StagingLoc(Long id, String entityType, String sheetName, Integer rowIndex, String bizKey) {
     }
 
     private static final class CollectionsHelper {
@@ -651,15 +648,25 @@ public class InventoryImportService {
                                                                           Map<String, Long> orgCodeToId, String defaultStatus,
                                                                           Map<String, Map<String, Object>> ackByFp) {
         Map<String, List<StagingLoc>> bySheetRow = new HashMap<>();
-        Map<String, List<Long>> empStagingIds = new HashMap<>();
         for (StagingLoc loc : locs) {
             if (loc.sheetName() != null && loc.rowIndex() != null) {
                 bySheetRow.computeIfAbsent(loc.sheetName() + "#" + loc.rowIndex(), k -> new ArrayList<>()).add(loc);
             }
-            if ("EMPLOYEE".equals(loc.entityType()) && loc.employeeNo() != null && !loc.employeeNo().isBlank() && loc.id() != null) {
-                empStagingIds.computeIfAbsent(loc.employeeNo(), k -> new ArrayList<>()).add(loc.id());
+        }
+
+        // 首次导入与复验共用本次 R02 计算出的完整键，不依赖数据库截断后的 biz_key。
+        record Group(String entity, String key) {}
+        Map<Group, List<Long>> duplicateIds = new HashMap<>();
+        for (IssueDraft draft : drafts) {
+            if (!"R02_DUPLICATE_KEY".equals(draft.ruleCode()) || draft.bizKey() == null) continue;
+            Long id = findStagingRowId(draft, bySheetRow);
+            if (id != null) {
+                duplicateIds.computeIfAbsent(new Group(draft.entityType(), draft.bizKey()),
+                        ignored -> new ArrayList<>()).add(id);
             }
         }
+        Map<Group, String> relatedJson = new HashMap<>();
+        duplicateIds.forEach((group, ids) -> relatedJson.put(group, writeJson(ids)));
 
         List<InventoryImportRepository.IssueInsert> out = new ArrayList<>(drafts.size());
         for (IssueDraft d : drafts) {
@@ -678,17 +685,12 @@ public class InventoryImportService {
             }
 
             Long stagingRowId = findStagingRowId(d, bySheetRow);
-            List<Long> relatedIds = List.of();
-            if ("R02_DUPLICATE_KEY".equals(d.ruleCode()) && d.bizKey() != null) {
-                List<Long> groupIds = empStagingIds.get(d.bizKey());
-                if (groupIds != null) {
-                    relatedIds = groupIds;
-                }
-            }
+            String relatedIds = "R02_DUPLICATE_KEY".equals(d.ruleCode())
+                    ? relatedJson.getOrDefault(new Group(d.entityType(), d.bizKey()), "[]") : "[]";
             Long orgId = d.orgCode() == null ? null : orgCodeToId.get(d.orgCode());
             out.add(new InventoryImportRepository.IssueInsert(
                     d.ruleCode(), d.severity(), d.category(), d.entityType(),
-                    stagingRowId, writeJson(relatedIds), d.sheetName(), d.rowIndex(), d.bizKey(),
+                    stagingRowId, relatedIds, d.sheetName(), d.rowIndex(), d.bizKey(),
                     orgId, d.fieldName(), d.rawValue(), d.expectedDesc(),
                     d.metricValue(), d.compareValue(), d.detail() == null ? "" : d.detail(),
                     status, d.fingerprint(), handledBy, handleNote, handledAt));
@@ -770,8 +772,7 @@ public class InventoryImportService {
                 String entityType = str(refRow.get("entityType"));
                 String bizKey = str(refRow.get("bizKey"));
                 locs.add(new StagingLoc(toLong(refRow.get("id")), entityType,
-                        str(refRow.get("sheetName")), ri, bizKey, null,
-                        "EMPLOYEE".equals(entityType) ? bizKey : null));
+                        str(refRow.get("sheetName")), ri, bizKey));
             }
             List<InventoryImportRepository.IssueInsert> issueInserts = buildIssueInserts(
                     eval.issues(), locs, CollectionsHelper.orgCodeToId(ref), "OPEN", ackByFp);
@@ -1043,10 +1044,9 @@ public class InventoryImportService {
         InventoryRefData ref = loadRef(cid);
         Map<String, Object> result;
         switch (m) {
-            case "RAW" -> {
+            case "RAW", "DEDUP_PREVIEW" -> {
                 List<RawRowRecord> rows = rev > 0 ? repo.loadRawRows(batchId, rev, null) : List.of();
-                List<Map<String, Object>> calibrations = rev > 0 ? repo.findCalibrations(cid, batchId, rev) : List.of();
-                result = statsCalculator.computeStats("RAW", rows, calibrations, ref);
+                result = statsCalculator.computeStats(m, rows, List.of(), ref);
             }
             case "CALIBRATION_DRAFT" -> {
                 List<RawRowRecord> rows = rev > 0 ? repo.loadRawRows(batchId, rev, null) : List.of();

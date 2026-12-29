@@ -41,9 +41,21 @@ public class InventoryStatsCalculator {
             }
         }
 
+        // 预览只取当前 revision 按暂存顺序出现的首条非空工号，不改变原始行或快照哈希。
+        boolean dedup = "DEDUP_PREVIEW".equals(m);
+        Set<String> seen = new java.util.HashSet<>();
+        int missingIds = 0;
+        int duplicateRows = 0;
         List<EffRow> effRows = new ArrayList<>();
         for (RawRowRecord r : empBase) {
             String empNo = str(r.parsedMap().get("employee_no"));
+            if (empNo == null || empNo.isBlank()) {
+                missingIds++;
+                if (dedup) continue;
+            } else if (!seen.add(empNo)) {
+                duplicateRows++;
+                if (dedup) continue;
+            }
             String perf = str(r.parsedMap().get("performance_rating"));
             String pot = str(r.parsedMap().get("potential_level"));
             Map<String, Object> cal = empNo == null ? null : calByEmp.get(empNo);
@@ -65,7 +77,10 @@ public class InventoryStatsCalculator {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("mode", m);
         result.put("headcount", effRows.size());
-        result.put("distinctEmployeeCount", Math.toIntExact(effRows.stream().map(e -> e.empNo).filter(x -> x != null && !x.isBlank()).distinct().count()));
+        result.put("distinctEmployeeCount", seen.size());
+        result.put("rawRowCount", empBase.size());
+        result.put("missingEmployeeNoCount", missingIds);
+        result.put("duplicateRowCount", duplicateRows);
 
         int perfDenom = (int) effRows.stream().filter(e -> e.perf != null && PERFS.contains(e.perf)).count();
         result.put("validPerfDenominator", perfDenom);
@@ -73,13 +88,19 @@ public class InventoryStatsCalculator {
         int potDenom = (int) effRows.stream().filter(e -> e.pot != null && POTS.contains(e.pot)).count();
         result.put("potentialDist", distList(effRows.stream().map(e -> e.pot).toList(), POTS, POT_LABELS, potDenom));
 
-        int pairDenom = (int) effRows.stream().filter(e -> perfBand(e.perf) != null && potBand(e.pot) != null).count();
+        // 分子、分母、抽屉明细来自同一组可定位且绩效和潜力有效的记录。
+        List<EffRow> eligible = effRows.stream()
+                .filter(e -> e.empNo != null && !e.empNo.isBlank())
+                .filter(e -> perfBand(e.perf) != null && potBand(e.pot) != null).toList();
+        int pairDenom = eligible.size();
+        result.put("nineBoxDenominator", pairDenom);
+        result.put("nineBoxExcludedCount", effRows.size() - pairDenom);
         List<Map<String, Object>> cells = new ArrayList<>();
         for (String pb : BANDS) {
             for (String potB : List.of("LOW", "MEDIUM", "HIGH")) {
-                List<String> nos = effRows.stream()
+                List<String> nos = eligible.stream()
                         .filter(e -> pb.equals(perfBand(e.perf)) && potB.equals(potBand(e.pot)))
-                        .map(e -> e.empNo).filter(x -> x != null).toList();
+                        .map(e -> e.empNo).toList();
                 Map<String, Object> c = new LinkedHashMap<>();
                 c.put("perfBand", pb);
                 c.put("potentialBand", potB);
@@ -116,10 +137,13 @@ public class InventoryStatsCalculator {
         result.put("levelPyramid", buildPyramid(effRows, ref));
         result.put("succession", buildSuccession(safe, effRows, ref));
         result.put("dataHash", InventoryRuleEngine.computeDataHash(safe));
-        result.put("scopeDescription", ("CALIBRATION_DRAFT".equals(m)
-                ? "统计口径：校准草案预览（未生效），基于员工底表第当前修订版"
-                : ("OFFICIAL".equals(m) ? "统计口径：正式生效评价快照" : "统计口径：员工底表原始行口径"))
-                + "，共 " + effRows.size() + " 行（去重工号 " + result.get("distinctEmployeeCount") + " 人），绩效有效分母 " + perfDenom);
+        String scope = switch (m) {
+            case "CALIBRATION_DRAFT" -> "校准草案预览（未生效）";
+            case "DEDUP_PREVIEW" -> "按工号去重预览（保留首行，排除空工号）";
+            case "OFFICIAL" -> "正式生效评价快照";
+            default -> "员工底表原始行口径";
+        };
+        result.put("scopeDescription", scope + "，共 " + effRows.size() + " 行，九宫格有效 " + pairDenom + " 行");
         return result;
     }
 
@@ -207,8 +231,8 @@ public class InventoryStatsCalculator {
         }
 
         Map<String, RawRowRecord> empByNo = new HashMap<>();
-        for (RawRowRecord r : allRows) {
-            if ("EMPLOYEE".equals(r.entityType())) empByNo.put(str(r.parsedMap().get("employee_no")), r);
+        for (EffRow e : effRows) {
+            empByNo.put(e.empNo, e.row);
         }
 
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -232,7 +256,7 @@ public class InventoryStatsCalculator {
             for (RawRowRecord sr : succ) {
                 if (!pc.equals(str(sr.parsedMap().get("position_code")))) continue;
                 String rd = str(sr.parsedMap().get("readiness"));
-                if (!Set.of("READY_NOW", "READY_1Y", "READY_2Y").contains(rd)) continue;
+                if (rd == null || !Set.of("READY_NOW", "READY_1Y", "READY_2Y").contains(rd)) continue;
                 String cand = str(sr.parsedMap().get("candidate_employee_no"));
                 if (cand == null || cand.isBlank()) continue;
                 Map<String, Object> nm = nomineesMap.computeIfAbsent(cand, k -> new LinkedHashMap<>());

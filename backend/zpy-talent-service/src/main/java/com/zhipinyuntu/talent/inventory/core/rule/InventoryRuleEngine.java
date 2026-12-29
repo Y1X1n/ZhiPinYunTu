@@ -76,23 +76,9 @@ public class InventoryRuleEngine {
         // R02 主键重复
         if (enabled(cfg, "R02_DUPLICATE_KEY")) {
             RuleSettings s = cfg.get("R02_DUPLICATE_KEY");
-            Map<String, List<RawRowRecord>> groups = new LinkedHashMap<>();
-            for (RawRowRecord r : emp) {
-                Object no = r.parsedMap().get("employee_no");
-                if (no != null && !String.valueOf(no).isBlank()) {
-                    groups.computeIfAbsent(String.valueOf(no), k -> new ArrayList<>()).add(r);
-                }
-            }
-            for (Map.Entry<String, List<RawRowRecord>> e : groups.entrySet()) {
-                if (e.getValue().size() > 1) {
-                    String rowsText = e.getValue().stream().map(x -> String.valueOf(x.rowIndex())).reduce((a, b) -> a + "、" + b).orElse("");
-                    for (RawRowRecord r : e.getValue()) {
-                        out.add(issue(s, "R02_DUPLICATE_KEY", "FORMAT", "EMPLOYEE", r, "employee_no", e.getKey(),
-                                str(r.parsedMap().get("org_code")), e.getKey(), null, BigDecimal.valueOf(e.getValue().size()),
-                                "工号重复出现 " + e.getValue().size() + " 次（第 " + rowsText + " 行）"));
-                    }
-                }
-            }
+            checkDuplicates(emp, "employee_no", "工号", s, out);
+            checkDuplicates(est, "org_code+position_code", "部门与岗位组合", s, out);
+            checkDuplicates(proj, "employee_no+project_code", "员工与项目组合", s, out);
         }
 
         // R03 格式/枚举非法
@@ -312,7 +298,7 @@ public class InventoryRuleEngine {
                     String cand = str(sr.parsedMap().get("candidate_employee_no"));
                     String rd = str(sr.parsedMap().get("readiness"));
                     if (cand == null || cand.isBlank() || incumbents.contains(cand)) continue;
-                    if (!VALID_READINESS.contains(rd)) continue;
+                    if (rd == null || !VALID_READINESS.contains(rd)) continue;
                     nominees.add(cand);
                     if ("READY_NOW".equals(rd)) readyNowSet.add(cand);
                 }
@@ -402,7 +388,8 @@ public class InventoryRuleEngine {
                 }
             }
             for (Map.Entry<String, List<RawRowRecord>> e : byCand.entrySet()) {
-                long validCount = e.getValue().stream().filter(r -> VALID_READINESS.contains(str(r.parsedMap().get("readiness")))).count();
+                long validCount = e.getValue().stream().map(r -> str(r.parsedMap().get("readiness")))
+                        .filter(rd -> rd != null && VALID_READINESS.contains(rd)).count();
                 if (validCount > maxNom && !e.getValue().isEmpty()) {
                     out.add(issue(s, "R11_LOGIC_CONFLICT", "LOGIC", "SUCCESSOR", e.getValue().get(0),
                             "candidate_employee_no", e.getKey(), null, String.valueOf(validCount),
@@ -482,6 +469,27 @@ public class InventoryRuleEngine {
             };
         }
         return 100;
+    }
+
+    private static void checkDuplicates(List<RawRowRecord> rows, String field, String label,
+                                        RuleSettings settings, List<IssueDraft> out) {
+        Map<String, List<RawRowRecord>> groups = new LinkedHashMap<>();
+        for (RawRowRecord row : rows) {
+            String key = RawRowRecord.identity(row.entityType(), row.parsedMap());
+            if (key != null) groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(row);
+        }
+        groups.forEach((key, group) -> {
+            if (group.size() < 2) return;
+            String indices = group.stream().limit(10).map(r -> String.valueOf(r.rowIndex()))
+                    .collect(java.util.stream.Collectors.joining("、"));
+            String detail = label + "重复出现 " + group.size() + " 次（第 " + indices
+                    + (group.size() > 10 ? " 等行）" : " 行）");
+            for (RawRowRecord row : group) {
+                out.add(issue(settings, "R02_DUPLICATE_KEY", "FORMAT", row.entityType(), row,
+                        field, key, str(row.parsedMap().get("org_code")), key, null,
+                        BigDecimal.valueOf(group.size()), detail));
+            }
+        });
     }
 
     private static void checkEnum(RuleSettings s, List<IssueDraft> out, RawRowRecord r, String field, List<String> valid, String label) {

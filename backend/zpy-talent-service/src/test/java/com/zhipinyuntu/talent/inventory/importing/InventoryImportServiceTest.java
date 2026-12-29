@@ -657,14 +657,16 @@ class InventoryImportServiceTest {
     }
 
     @Test
-    void statsThreeModesUseDifferentSourcesAndCalculatorModes() {
+    void statsFourModesUseDifferentSourcesAndCalculatorModes() {
         when(guard.require(TalentPermissionCatalog.INV_VIEW)).thenReturn(allCtx());
         when(repo.findBatch(10L, 42L)).thenReturn(batchRow("APPROVED", 1, 4L, null));
 
         Map<String, Object> raw = service.stats(42L, "RAW");
         assertEquals("RAW", raw.get("mode"));
         verify(repo).loadRawRows(42L, 1, null);
-        verify(repo).findCalibrations(10L, 42L, 1);
+        assertEquals("DEDUP_PREVIEW", service.stats(42L, "dedup_preview").get("mode"));
+        verify(repo, never()).findCalibrations(10L, 42L, 1);
+        verify(repo, never()).findOfficialEvalRows(10L, 42L);
 
         when(repo.findCalibrations(10L, 42L, 1)).thenReturn(List.of(Map.of("employeeRowKey", "E001", "proposedPerf", "S")));
         Map<String, Object> draft = service.stats(42L, "CALIBRATION_DRAFT");
@@ -878,5 +880,35 @@ class InventoryImportServiceTest {
         assertEquals(1L, issues.get(0).orgId());
         assertTrue(issues.get(0).relatedRowIdsJson().contains("1000"), issues.get(0).relatedRowIdsJson());
         assertTrue(issues.get(0).relatedRowIdsJson().contains("1001"), issues.get(0).relatedRowIdsJson());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void recheckLinksCompositeKeysWithinTheirOwnSheetEvenForLegacyProjectKeys() {
+        when(guard.require(TalentPermissionCatalog.INV_IMPORT)).thenReturn(allCtx());
+        when(repo.findBatch(10L, 42L)).thenReturn(batchRow("DATA_CHECKED", 1, 2L, null));
+        when(repo.lockBatch(10L, 42L)).thenReturn(batchRow("DATA_CHECKED", 1, 2L, null));
+        List<RawRowRecord> rows = new ArrayList<>();
+        List<Map<String, Object>> refs = new ArrayList<>();
+        List<IssueDraft> issues = new ArrayList<>();
+        for (String type : List.of("ESTABLISHMENT", "PROJECT")) {
+            for (int index : List.of(2, 3)) {
+                String stored = type.equals("PROJECT") ? "IB" : "IB|A";
+                rows.add(new RawRowRecord(type, type, index, stored, Map.of(), Map.of()));
+                refs.add(Map.of("id", 1000L + rows.size(), "entityType", type, "sheetName", type,
+                        "rowIndex", index, "bizKey", stored));
+                issues.add(new IssueDraft("R02_DUPLICATE_KEY", "BLOCKER", "FORMAT", type, type,
+                        index, "IB|A", null, "key", "IB|A", null, null, null, "重复"));
+            }
+        }
+        when(repo.loadRawRows(42L, 1, null)).thenReturn(rows);
+        when(repo.findStagingRefs(42L, 1)).thenReturn(refs);
+        when(ruleEngine.evaluate(anyList(), any(), anyMap())).thenReturn(
+                new RuleEvalResult(issues, Map.of("blockerCount", 4L), "test-hash"));
+        service.validateBatch(42L, 2L);
+        ArgumentCaptor<List<InventoryImportRepository.IssueInsert>> cap = ArgumentCaptor.forClass(List.class);
+        verify(repo).insertIssues(eq(10L), eq(42L), eq(1), eq(7L), cap.capture());
+        assertEquals(List.of("[1001,1002]", "[1001,1002]", "[1003,1004]", "[1003,1004]"),
+                cap.getValue().stream().map(InventoryImportRepository.IssueInsert::relatedRowIdsJson).toList());
     }
 }
