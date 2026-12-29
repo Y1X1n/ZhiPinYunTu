@@ -75,6 +75,29 @@ class RunnerTests(unittest.TestCase):
         for patch in [dict(userId=2),dict(userId=1),dict(companyId=11),dict(permissions=[]),dict(dataScope='ORG_TREE')]:
             self.assertFalse(two_approvers([first,dict(second,**patch)],10,1))
 
+    def test_preflight_requires_migrated_empty_schema(self):
+        fixture=dict(environment='gjtest-123456789abc', profile='offline',buildCommit='a'*40,
+                     gatewayPort=18080,aiPort=18081)
+        def probe(argv,**kwargs):
+            if argv[:2]==['git','rev-parse']:
+                return 'a'*40
+            if argv[:2]==['git','status']:
+                return b''
+            if argv[:2]==['docker','inspect']:
+                return fixture['environment']+' '+'a'*40+' offline healthy'
+            if argv[:2]==['docker','port']:
+                return '80/tcp -> 127.0.0.1:'+('18080' if argv[-1].endswith('gateway') else '18081')
+            self.assertEqual(argv[:3],['docker','exec',fixture['environment']+'-postgres'])
+            self.assertIn('BEGIN READ ONLY',argv[-1])
+            self.assertIn('flyway_schema_history',argv[-1])
+            return ready
+        with patch('subprocess.check_output',side_effect=probe):
+            ready='f'
+            with self.assertRaises(run.Blocked):
+                run.preflight(fixture,False)
+            ready='t'
+            self.assertEqual(run.preflight(fixture,False),'a'*40)
+
     def test_wrong_fixture(self):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d)/'fixture.json'

@@ -57,8 +57,8 @@ def check_fixture(f,profile,ui):
     if (not re.fullmatch('[a-f0-9]{40}',f['buildCommit']) or not f['fixtureVersion']
             or type(f['seed']) is not int or f.get('fresh') is not True):
         raise Blocked("missing build or fixture")
-    if profile=='online' and not (f.get('allowOnline') is True and f.get('allowSpeech') is True
-                                  and f.get('budgetEnforced') is True and float(f['maxCost'])>0):
+    if profile=='online' and not (type(f['maxCost']) in (int,float) and 0 < f['maxCost'] < float('inf') and f.get('allowOnline') is True and f.get('allowSpeech') is True
+                                  and f.get('budgetEnforced') is True):
         raise Blocked("online access, speech and enforced budget required")
     if profile=='offline' and f.get("egressDenied") is not True:
         raise Blocked('offline egress must be disabled')
@@ -91,6 +91,22 @@ def preflight(f,ui):
             bindings = subprocess.check_output(['docker','port',name],text=True,timeout=10).splitlines()
             if not any(s.endswith(' -> 127.0.0.1:'+str(f[part+'Port'])) for s in bindings):
                 raise Blocked("unverified port: "+part)
+    # A renamed, previously used schema is not a fresh tenant. Test before bootstrap writes anything.
+    check = '''SELECT
+        (SELECT count(*) FROM talent_svc.flyway_schema_history WHERE success
+            AND version IN ('1','2','3','4','5','6'))=6
+        AND NOT EXISTS (SELECT FROM talent_svc.flyway_schema_history
+            WHERE NOT success OR version::integer>6)
+        AND NOT EXISTS (SELECT FROM talent_svc.talent_orgs)
+        AND NOT EXISTS (SELECT FROM talent_svc.talent_employees)
+        AND NOT EXISTS (SELECT FROM talent_svc.talent_coach_sessions)
+        AND NOT EXISTS (SELECT FROM talent_svc.talent_inventory_batches)
+        AND NOT EXISTS (SELECT FROM talent_svc.talent_dev_plans)'''
+    db = subprocess.check_output(['docker','exec',project+'-postgres','psql','-X','-qAt','-v','ON_ERROR_STOP=1',
+                                  '-U','zpy','-d','zpy','-c','BEGIN READ ONLY; '+check+'; ROLLBACK'],
+                                 text=True,timeout=15,stderr=subprocess.DEVNULL)
+    if db.strip()!='t':
+        raise Blocked('migrations or empty talent fixture not verified')
     return commit
 
 
@@ -104,12 +120,17 @@ def execute(args,steps,fixture):
     manifest = dict(kind='RUN',schemaVersion=1,runId=run_id,profile=profile,
                     environment=run_id,seed=fixture['seed'],fixtureVersion=fixture['fixtureVersion'],
                     buildCommit=fixture['buildCommit'],startedAt=now(),globalErrors=[],
-                    scope='FULL' if steps==list(expected) else 'PARTIAL',
+                    scope='FULL' if steps==list(expected) and getattr(args,'only',None) is None else 'PARTIAL',
+                    requested=getattr(args,'only',None),resolved=steps,
                     stages=[dict(name=k,status='NOT_RUN') for k in steps])
     save(root/'run.json',manifest)
     with tempfile.TemporaryDirectory(dir=root) as d:
         private = Path(d)
-        env = {**os.environ,'GJ_PROFILE':profile,'GJ_STARTED':manifest['startedAt'],'GJ_PRIVATE':d,'TEMP':d,'TMP':d,'TMPDIR':d,
+        # Do not propagate ambient provider, service or proxy credentials to synthetic tests.
+        allowed = ('PATH','LANG','LC_ALL','HOME','NODE_PATH','GJ_CHROMIUM','PLAYWRIGHT_BROWSERS_PATH',
+                   'DOCKER_HOST','DOCKER_CONTEXT','DOCKER_CONFIG','XDG_RUNTIME_DIR')
+        env = {**{k:os.environ[k] for k in allowed if k in os.environ},
+               'GJ_PROFILE':profile,'GJ_STARTED':manifest['startedAt'],'GJ_PRIVATE':d,'TEMP':d,'TMP':d,'TMPDIR':d,
                'GJ_POSTGRES':run_id+'-postgres','GJ_SECOND_EMPLOYEE':fixture['secondEmployeeNo'],
                'PYTHONDONTWRITEBYTECODE':'1','NO_PROXY':'127.0.0.1,localhost'}
         for role in ('gateway','ai','hr','admin'):
