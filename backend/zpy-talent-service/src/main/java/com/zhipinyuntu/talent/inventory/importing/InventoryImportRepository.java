@@ -631,18 +631,17 @@ public class InventoryImportRepository {
         }
         String from = """
                 FROM talent_svc.talent_inventory_issues i
-                JOIN talent_svc.talent_inventory_staging_rows s
-                  ON s.id=i.staging_row_id AND s.batch_id=i.batch_id AND s.revision=i.revision
-                JOIN talent_svc.talent_inventory_batches b
-                  ON b.id=i.batch_id AND b.company_id=i.company_id AND b.current_revision=i.revision
                 WHERE i.company_id=:companyId AND i.batch_id=:batchId AND i.revision=:revision
                   AND i.rule_code='R02_DUPLICATE_KEY'
+                  AND i.revision=(SELECT current_revision FROM talent_svc.talent_inventory_batches
+                                  WHERE company_id=:companyId AND id=:batchId)
                 """ + filter + org;
         Long total = jdbc.sql("SELECT count(*) " + from).params(params).query(Long.class).single();
+        if (total == null || total == 0) return null;
         params.put("offset", (page - 1L) * pageSize);
         params.put("limit",pageSize);
         var rows = jdbc.sql("""
-                SELECT s.id AS "stagingRowId",s.sheet_name AS "sheetName",s.row_index AS "rowIndex"
+                SELECT i.staging_row_id AS "stagingRowId",i.sheet_name AS "sheetName",i.row_index AS "rowIndex"
                 """ + from + " ORDER BY i.staging_row_id LIMIT :limit OFFSET :offset")
                 .params(params).query().listOfRows();
         return Map.of("revision",revision, "total",total,"items",rows);
@@ -672,7 +671,7 @@ public class InventoryImportRepository {
                 .params(params).query().listOfRows();
         List<Map<String, Object>> items = new ArrayList<>(rows.size());
         for (Map<String, Object> r : rows) {
-            items.add(toIssueItem(r));
+            items.add(toIssueItem(r, allScope));
         }
         return PageResult.of(total == null ? 0 : total, p, ps, items);
     }
@@ -693,7 +692,7 @@ public class InventoryImportRepository {
         List<Map<String, Object>> rows = jdbc.sql(sql.toString()).params(params).query().listOfRows();
         List<Map<String, Object>> out = new ArrayList<>(rows.size());
         for (Map<String, Object> r : rows) {
-            out.add(toIssueItem(r));
+            out.add(toIssueItem(r, allScope));
         }
         return out;
     }
@@ -720,7 +719,7 @@ public class InventoryImportRepository {
     public Map<String, Object> findIssueItemById(long issueId) {
         List<Map<String, Object>> rows = jdbc.sql(ISSUE_SELECT + " WHERE id = :id")
                 .param("id", issueId).query().listOfRows();
-        return rows.isEmpty() ? null : toIssueItem(rows.get(0));
+        return rows.isEmpty() ? null : toIssueItem(rows.get(0), false);
     }
 
     public int updateIssueAck(long issueId, long userId, String handleNote) {
@@ -759,7 +758,7 @@ public class InventoryImportRepository {
         }
     }
 
-    private Map<String, Object> toIssueItem(Map<String, Object> r) {
+    private Map<String, Object> toIssueItem(Map<String, Object> r, boolean allScope) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", ((Number) r.get("id")).longValue());
         m.put("ruleCode", r.get("ruleCode"));
@@ -787,6 +786,12 @@ public class InventoryImportRepository {
         int size = r.get("groupSize") instanceof Number count ? count.intValue() : inline;
         m.put("relatedCount", size);
         m.put("relatedTruncated", size > inline);
+        if (!allScope && size > 0 && "R02_DUPLICATE_KEY".equals(r.get("ruleCode"))) {
+            // Resolve even small groups through the scoped query to avoid exposing other departments' IDs.
+            m.put("relatedRowIds", List.of());
+            m.put("relatedCount", null);
+            m.put("relatedTruncated", true);
+        }
         m.put("stagingRowId", r.get("stagingRowId") == null ? null : ((Number) r.get("stagingRowId")).longValue());
         return m;
     }
