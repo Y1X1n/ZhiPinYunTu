@@ -452,11 +452,11 @@ flowchart LR
 
 **计算规则（Python 代码实现，带单测）**：
 
-1. 二级考察点集合 = 该岗位 `COMPETENCY` 中 `isRequiredCheckpoint=true` 的条目 ∪ 场景 `focus_dimensions` 指定的补充锚点（每个考察点有 `weightInDimension` 或在维度内均权）。
+1. 二级考察点集合 = 该岗位 `COMPETENCY` 中 `isRequiredCheckpoint=true` 的条目 ∪ 场景 `focus_dimensions` 指定的补充锚点（同一维度内各考察点等权）。
 2. 每个考察点经证据守卫后得到 `anchorLevel`（1–5）与 `coverageStatus`（`MISSING`/`MENTIONED`/`PROBED`/`EVIDENCED`）。
 3. 若某考察点状态为 `MISSING`（未触及），其考察得分记 `0`；若状态非 `MISSING`，其得分 = `anchorLevelScores[anchorLevel]`（默认 20/40/60/80/100）。
-4. 维度原始分 = 该维度下各考察点得分按 `weightInDimension`（默认均权）加权平均，四舍五入保留 1 位小数；若该维度无任何考察点配置（发布时已拦截），不会运行到此。
-5. 综合分 `overallScore` = `Σ(维度原始分 × 维度权重 / 100)`，四舍五入保留 1 位小数；Java 回写时**重算一次校验**与 AI 返回是否一致（差异 >0.1 拒绝回写并记录 `40004`/内部校验告警——彻底杜绝模型算错分）。
+4. 维度原始分为该维度下所有考察点得分的算术平均，包含未触及项的零分。按 `HALF_UP` 保留一位小数。无考察点时计零分。扣除规则扣分后最低为零，得到 `adjustedScore`。
+5. 本地专项分支沿用[回写契约](TALENT_CONTRACTS.md)与已有 Java 实现。`overallScore = Σ(adjustedScore × weight) / Σ(weight)`，按 `HALF_UP` 保留一位小数。总分缺失或与复算值的绝对差大于 0.1 时，Java 使用复算分并在 `guardReport` 记录告警。维度重复、未知、分数或权重越界、调整分高于原始分、总权重为零均拒绝。原方案稿在此处提出的“偏差超过 0.1 直接拒绝”未在本分支采用。
 6. 附加规则调节项（仅负向合规提示，公开透明）：
    - 命中一般不当敏感提问（复用敏感词库/自定义招聘禁问词列表，如直接问婚育计划）每次在 `ATTRACTION_COMPLIANCE` 维度记规则扣分 `-10`（下限 0），并在报告中单独列出「规则命中扣分明细：原维度分 X → 规则调整后 Y」。
    - 命中 `ATTRACTION.forbiddenPromises` 关键词正则（如「保证晋升」「承诺年薪」）→ 作为合规风险线索展示并在 `ATTRACTION_COMPLIANCE` 记 `-10`（是否严重违规由规则参数配置）。
@@ -529,7 +529,7 @@ flowchart LR
 | 成果与职责说明 | `outcome_summary` | 否 | ≤1000 字，脱敏文本 |
 | 技能/能力标签 | `skill_tags` | 否 | 逗号分隔，解析为数组 |
 
-文件通用限制：`.xlsx` 或 `.csv`（单文件 ≤10MB；单 Sheet ≤20,000 行；空文件 `10001/60001`、类型不符 `60001`、超限 `60005`）。XLSX 采用 Apache POI 流式 `XSSFReader` 或受限模式读取并严格按行数上限截停（达到 20,001 行立即报错 `45006` 不继续解析入内存）。CSV 先按 UTF-8 解码（含 BOM 剥离），UTF-8 非法时回退 GB18030 并在 `encoding` 字段如实记录。
+文件通用限制：`.xlsx` 或 `.csv`（单文件 ≤10MB；单 Sheet ≤20,000 个非空数据行，不计表头；解析器遇空文件或无有效行返回 `45005`、类型不符 `60001`、超限 `60005`）。XLSX 使用 Apache POI `WorkbookFactory` 打开工作簿。CSV 逐记录读取。两种格式都在收集第 20,001 个非空数据行前报错 `45006`。此行数检查不限制 XLSX 打开工作簿时的内存峰值。CSV 先按 UTF-8 解码（含 BOM 剥离），UTF-8 非法时回退 GB18030 并在 `encoding` 字段如实记录。
 
 **受控测试包导入方式**：接口参数 `samplePackageCode`（枚举白名单：`NORMAL_SEED`、`HEADCOUNT_MISSING_ISSUES`、`RATIO_SUCCESSOR_ISSUES` 或岗位部门子集包），后端从 classpath `talent-samples/<code>/` 或配置的 `TALENT_SAMPLE_DIR` 固定文件名读取。**接口绝不接受前端传服务器文件路径字符串**。
 
@@ -1022,7 +1022,7 @@ CREATE TRIGGER trg_official_eval_append_only
 | GET | `/api/talent/inventory/batches/{id}/staging-rows` | `inv:view` | `entityType?, keyword?, hasIssue?, page, pageSize` → `PageResult`（含 `rowIndex/sheetName/rawJson/parsedJson/relatedIssueCount`） | 只读；按数据范围过滤行（`BIZ_MANAGER` 只能看本部门行） |
 | GET | `/api/talent/inventory/batches/{id}/issues` | `inv:view` | `severity?, ruleCode?, status?, category?, page, pageSize` → `PageResult` | 同样按数据范围过滤 `org_id`（跨组织汇总问题如全公司比例仅 `scope_org_id` 范围可见者可见） |
 | POST | `/api/talent/inventory/batches/{id}/issues/{issueId}/ack` | `inv:calibrate` | `{handleNote, expectedVersion}` → issue | 仅 `WARNING`/`INFO` 可 ACK（`BLOCKER` 返回 `45023` 提示必须修正源数据）；锁定状态不可 ACK |
-| GET | `/api/talent/inventory/batches/{id}/stats` | `inv:view` | `?mode=RAW|CALIBRATION_DRAFT|OFFICIAL` → 分布统计包：`{headcount, validDenom, perfDist:[{key,count,pct,numerator,denominator}], potentialDist, nineBox:{cells:[{perfBand,potentialBand,count,pct,employeeKeysSample?}]}, levelPyramid, succession:{summary, rows:[]}, movedCount, ruleVersion, dataHash}` | `RAW` 读原始行快照；`CALIBRATION_DRAFT` 在 Java 把当前 revision 校准 proposed 应用到内存副本再算并标「未生效」；`OFFICIAL` 仅 `APPROVED` 批次可读 `official_evaluations`；所有比例带分子分母，分母 0 返回 `pct:null` |
+| GET | `/api/talent/inventory/batches/{id}/stats` | `inv:view` | `?mode=RAW\|DEDUP_PREVIEW\|CALIBRATION_DRAFT\|OFFICIAL` → 分布统计包：`{headcount, rawRowCount, distinctEmployeeCount, missingEmployeeNoCount, duplicateRowCount, validPerfDenominator, nineBoxDenominator, nineBoxExcludedCount, perfDist:[{key,count,pct,numerator,denominator}], potentialDist, nineBox:{cells:[{perfBand,potentialBand,count,pct,numerator,denominator,employeeNos}]}, levelPyramid, succession:{summary, rows:[]}, movedCount, ruleVersion, dataHash}` | `RAW` 读原始行。`DEDUP_PREVIEW` 排除空工号，每个工号保留暂存首行。`CALIBRATION_DRAFT` 在 Java 把当前 revision 校准 proposed 应用到内存副本再算并标「未生效」；`OFFICIAL` 仅 `APPROVED` 批次可读 `official_evaluations`；所有比例带分子分母，分母 0 返回 `pct:null` |
 | GET | `/api/talent/inventory/batches/{id}/successors` | `inv:view` | `keyOnly?:true` → 后备矩阵行 + 缺口明细 | 与 `stats.succession` 同源 |
 | GET | `/api/talent/inventory/batches/{id}/calibrations` | `inv:calibrate`（或 `inv:view` 只读查看本范围） | → 当前 revision 校准列表（含员工信息、base、proposed、理由依据） | 锁定批次也可读 |
 | PUT | `/api/talent/inventory/batches/{id}/calibrations/{employeeNo}` | `inv:calibrate` | `{proposedPerf?, proposedPotential?, proposedReadiness?, reasonCode, reasonDetail, evidenceNote, attachmentKeys:[]}` → 校准记录 | 状态必须在 `CALIBRATING/DATA_CHECKED`（首次保存自动 `→CALIBRATING`）；校验员工属于批次当前 revision 且在操作人范围内；base 由服务端读 staging 填；无实际变更或理由不足返回 `45021`；附件 key 前缀校验；写审计 |
@@ -1329,7 +1329,7 @@ CREATE TRIGGER trg_official_eval_append_only
 
 | 依赖 | 规划版本（开工时以 Maven Central 可解析版本为准） | 许可证 | 用途与位置 | 维护/体积风险评估 |
 | --- | --- | --- | --- | --- |
-| Apache POI（`poi` + `poi-ooxml`） | `5.3.0`（或其当前稳定补丁版） | Apache-2.0 | `zpy-talent-service` 解析 `.xlsx`（SAX `XSSFReader` 流式读）与生成模板 `.xlsx` | Apache POI 主流维护、社区成熟；传递依赖含 commons-io/commons-compress/xmlbeans 等，增加约 15–20MB jar 体积，Docker 镜像完全可接受；设置单 Sheet 20,000 行硬上限 + 文件 10MB 上限防内存放大 |
+| Apache POI（`poi` + `poi-ooxml`） | `5.3.0`（或其当前稳定补丁版） | Apache-2.0 | `zpy-talent-service` 解析 `.xlsx`（`WorkbookFactory` 读取）与生成模板 `.xlsx` | Apache POI 主流维护、社区成熟；传递依赖含 commons-io/commons-compress/xmlbeans 等，增加约 15–20MB jar 体积，Docker 镜像完全可接受；设置单 Sheet 20,000 行硬上限 + 文件 10MB 上限防内存放大 |
 | Apache Commons CSV | `1.12.0`（或稳定补丁版） | Apache-2.0 | `.csv` 标准 RFC4180 引号/逗号转义解析（不手写 split(",") 防字段内逗号错位） | 极小（<100KB），Apache Commons 长期维护 |
 | LangGraph `langgraph` / `langchain-core` | `1.3.5` / `1.9.5`（**已在 `ai-service/requirements.txt` 声明，非新增**） | MIT | Python `ai-service` 四张状态图（对练单轮、对练评估、盘点洞察、发展建议）真实编排 | 本机 venv 已有依赖声明，开工时执行 `.venv` 导入自检 `from langgraph.graph import StateGraph, END` 确认已安装（若 venv 未同步执行 `pip install -r requirements.txt`） |
 
