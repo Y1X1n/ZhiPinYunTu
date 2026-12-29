@@ -200,6 +200,14 @@ const dimensionRows = computed<DimensionRow[]>(() => {
   });
 });
 
+const scoreEquation = computed(() => {
+  const rows = dimensionRows.value;
+  const weights = rows.reduce((sum, row) => sum + row.weight, 0);
+  if (!rows.length || weights <= 0 || overallScore.value === null) return '';
+  const terms = rows.map(row => String(row.adjustedScore) + ' × ' + row.weight).join(' + ');
+  return '(' + terms + ') ÷ ' + Number(weights.toFixed(6)) + ' ≈ ' + formatScore(overallScore.value);
+});
+
 const checkpoints = computed<CheckpointRow[]>(() =>
   asArray(reportRoot.value?.checkpoints).map((item, index) => {
     const obj = asRecord(item) ?? {};
@@ -846,13 +854,21 @@ onMounted(() => {
 
         <section class="overview-grid">
           <div class="zpy-card score-card" data-testid="overall-score-card">
-            <p class="zpy-eyebrow">综合训练参考分（AI 原始结果）</p>
+            <p class="zpy-eyebrow">综合训练参考分（规则复算）</p>
             <div class="big-score-row">
               <span class="big-score zpy-num">{{ overallScore !== null ? formatScore(overallScore) : '—' }}</span>
               <span class="score-out-of zpy-num">/ 100</span>
             </div>
-            <p class="score-formula-note">按锚点映射分与维度权重确定性计算，非模型自由打分。</p>
-            <p class="score-formula-detail">计算口径：各考察点按覆盖状态与锚点等级映射为分值 → 维度内平均得原始锚点分 → 规则扣分调节 → 按维度权重加权平均（四舍五入保留 1 位小数）。</p>
+            <p class="score-formula-note">未触及的考察点按零分计。各维度扣分后按权重汇总，四舍五入至一位小数。</p>
+            <details v-if="scoreEquation" class="score-math" data-testid="score-calculation">
+              <summary>查看本次得分算式</summary>
+              <p class="score-formula-detail">各维度调整分乘以权重，求和后除以总权重。</p>
+              <div class="zpy-num">{{ scoreEquation }}</div>
+            </details>
+            <el-alert
+              v-if="guardReportObj?.overallScoreRecalculated" type="warning" show-icon :closable="false"
+              title="上报总分缺失或与复算分相差超过 0.1 分，已采用复算分。"
+            />
 
             <div class="latest-review-strip">
               <div class="latest-review-title">
@@ -867,7 +883,7 @@ onMounted(() => {
                 </div>
                 <p class="latest-review-comment">{{ latestReview.comment }}</p>
               </template>
-              <p v-else class="muted-inline">暂无人工复核意见，当前仅展示 AI 原始评估结果。</p>
+              <p v-else class="muted-inline">暂无人工复核意见。</p>
             </div>
 
             <div v-if="reportRoot?.summary" class="report-summary-box">
@@ -1647,6 +1663,18 @@ onMounted(() => {
   font-weight: 600;
   color: var(--zpy-ink);
 }
+
+.score-math {
+  padding: 10px 12px;
+  margin: 12px 0;
+  border: 1px solid var(--zpy-line);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.score-math summary { cursor: pointer; font-weight: 600; }
+.score-math[open] summary { margin-bottom: 6px; }
 
 .score-formula-detail {
   margin: 0;

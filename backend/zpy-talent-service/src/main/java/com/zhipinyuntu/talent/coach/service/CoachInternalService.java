@@ -384,21 +384,21 @@ public class CoachInternalService {
                 null, 0).get("weights"));
 
         List<Map<String, Object>> normalized = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        BigDecimal totalWeight = BigDecimal.ZERO;
         for (Map<String, Object> d : raw) {
-            String dim = JsonSupport.textOrNull(d.get("dimensionCode"));
-            if (dim == null || dim.isBlank()) {
-                continue;
+            String dim = d == null ? null : JsonSupport.textOrNull(d.get("dimensionCode"));
+            if (dim == null || !weights.containsKey(dim) || !seen.add(dim)) {
+                throw new BizException(CommonErrorCode.PARAM_INVALID, "评分维度缺失、未知或重复");
             }
-            BigDecimal weight = d.get("weight") instanceof Number || d.get("weight") instanceof String
-                    ? ruleEngine.toBigDecimal(d.get("weight"))
-                    : ruleEngine.toBigDecimal(weights.get(dim));
-            BigDecimal rawScore = d.get("rawScore") != null ? ruleEngine.toBigDecimal(d.get("rawScore")) : null;
-            BigDecimal adjusted = d.get("adjustedScore") != null ? ruleEngine.toBigDecimal(d.get("adjustedScore")) : rawScore;
-            if (adjusted == null) {
-                adjusted = BigDecimal.ZERO;
-            }
-            if (rawScore == null) {
-                rawScore = adjusted;
+            BigDecimal weight = scoreNumber(d.get("weight") == null ? weights.get(dim) : d.get("weight"), "权重");
+            totalWeight = totalWeight.add(weight);
+            Object rawValue = d.get("rawScore");
+            Object adjustedValue = d.get("adjustedScore");
+            BigDecimal rawScore = scoreNumber(rawValue != null ? rawValue : adjustedValue, "原始分");
+            BigDecimal adjusted = adjustedValue == null ? rawScore : scoreNumber(adjustedValue, "调整分");
+            if (adjusted.compareTo(rawScore) > 0) {
+                throw new BizException(CommonErrorCode.PARAM_INVALID, "调整分不得超过原始分");
             }
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("dimensionCode", dim);
@@ -409,10 +409,22 @@ public class CoachInternalService {
             item.put("adjustedScore", adjusted);
             normalized.add(item);
         }
-        if (normalized.isEmpty()) {
-            throw new BizException(CommonErrorCode.PARAM_INVALID, "dimensionScores 缺少有效 dimensionCode");
+        if (totalWeight.signum() <= 0) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "评分维度权重之和必须大于零");
         }
         return normalized;
+    }
+
+    private static BigDecimal scoreNumber(Object value, String field) {
+        try {
+            BigDecimal number = new BigDecimal(String.valueOf(value));
+            if (number.signum() >= 0 && number.compareTo(BigDecimal.valueOf(100)) <= 0) {
+                return number;
+            }
+        } catch (NumberFormatException ignored) {
+            // 非数字与越界值使用相同的业务错误码。
+        }
+        throw new BizException(CommonErrorCode.PARAM_INVALID, field + "必须为 0 到 100 之间的数字");
     }
 
     private Map<String, Object> notApplied(String reason) {

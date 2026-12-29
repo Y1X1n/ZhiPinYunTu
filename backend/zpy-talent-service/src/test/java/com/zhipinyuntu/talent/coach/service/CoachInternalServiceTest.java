@@ -404,4 +404,25 @@ class CoachInternalServiceTest {
             }
         }
     }
+
+    @Test
+    void rejectDuplicateDimensionsInvalidScoresAndZeroTotalWeightBeforeWriting() {
+        var row = session(SID, "GENERATING_REPORT", "PENDING", 2, 3, "unit");
+        when(repo.findSessionGlobal(SID)).thenReturn(row);
+        var good = Map.of("dimensionCode", "COVERAGE", "weight", 25, "adjustedScore", 50);
+        for (var scores : List.of(
+                List.of(good, good),
+                List.of(Map.of("dimensionCode", "X", "weight", 1, "adjustedScore", 30)),
+                List.of(Map.of("dimensionCode", "COVERAGE", "weight", 0, "adjustedScore", 30)),
+                List.of(Map.of("dimensionCode", "COVERAGE", "weight", 1, "adjustedScore", "invalid")),
+                List.of(Map.of("dimensionCode", "COVERAGE", "weight", 1, "adjustedScore", 101)),
+                List.of(Map.of("dimensionCode", "COVERAGE", "weight", 1, "rawScore", 40, "adjustedScore", 70)))) {
+            JsonNode body = om.valueToTree(Map.of("taskToken", "unit", "status", "DONE", "overallScore", 30,
+                    "report", Map.of("summary", "test"), "dimensionScores", scores));
+            assertThatThrownBy(() -> service.applyReportResult(SID, body))
+                    .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
+        }
+        verify(repo, never()).updateReportResultDone(anyLong(), anyString(), any(), anyString(), anyString(),
+                anyString(), anyString(), anyString(), anyString(), anyString());
+    }
 }
