@@ -1,0 +1,101 @@
+{
+  "objects": {
+    "companyId": 2,
+    "sessionId": 31,
+    "batchId": 11,
+    "revision": 2,
+    "employeeId": 3,
+    "evalId": 16,
+    "wishId": 15,
+    "planId": 21,
+    "confirmedRevision": 3,
+    "insufficientEmployeeId": 4,
+    "insufficientPlanId": 23
+  },
+  "coach": {
+    "sessionId": 31,
+    "model": "OFFLINE_RULE_ENGINE",
+    "ruleConfigId": 92,
+    "weights": {
+      "COVERAGE": 25,
+      "STAR_PROBE": 30,
+      "QUESTION_QUALITY": 15,
+      "ANCHOR_FEEDBACK": 15,
+      "ATTRACTION_COMPLIANCE": 15
+    },
+    "adjusted": {
+      "COVERAGE": 90,
+      "STAR_PROBE": 50,
+      "QUESTION_QUALITY": 50,
+      "ANCHOR_FEEDBACK": 50,
+      "ATTRACTION_COMPLIANCE": 50
+    },
+    "overallScore": 60.0
+  },
+  "approval": {
+    "companyId": 2,
+    "batchId": 11,
+    "revision": 2,
+    "status": "APPROVED",
+    "submittedBy": 101,
+    "approvedBy": 102,
+    "approveCount": 1,
+    "submitSnapshotHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "approvedSnapshotHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "evaluation": {
+    "companyId": 2,
+    "evalId": 16,
+    "batchId": 11,
+    "batchRevision": 2,
+    "employeeId": 3
+  },
+  "plan": {
+    "planId": 21,
+    "employeeId": 3,
+    "generationStatus": "DONE",
+    "status": "CONFIRMED",
+    "confirmedRevision": 3,
+    "wishId": 15,
+    "level": "PARTIAL",
+    "allowed": [
+      "EVAL:16",
+      "WISH:15"
+    ],
+    "frozen": [
+      "EVAL:16",
+      "WISH:15"
+    ],
+    "aiRefs": [
+      "EVAL:16"
+    ],
+    "currentRefs": [
+      "EVAL:16",
+      "WISH:15"
+    ]
+  },
+  "insufficient": {
+    "planId": 23,
+    "employeeId": 4,
+    "status": "NEED_MORE_EVIDENCE",
+    "actionCount": 0
+  },
+  "audit": [
+    {
+      "companyId": 2,
+      "action": "INV_APPROVED",
+      "targetType": "INVENTORY_BATCH",
+      "targetId": 11,
+      "operatorId": 102,
+      "timestamp": "2026-12-30T09:00:20+08:00"
+    },
+    {
+      "companyId": 2,
+      "action": "DEV_PLAN_CONFIRM",
+      "targetType": "DEV_PLAN",
+      "targetId": 21,
+      "operatorId": 103,
+      "timestamp": "2026-12-30T09:01:30+08:00"
+    }
+  ]
+}

@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 
+from gj_manifest import check_manifest, read
 from gj_run import Blocked, required, save, validate_stage
 
 HERE = Path(__file__).resolve().parent
@@ -134,9 +135,19 @@ def execute(args,steps,fixture):
                     proc = subprocess.run(cmd,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                                           timeout=600,cwd=HERE)
                     rc = proc.returncode
-                    cases = json.loads((private/'cases.json').read_text())
+                    reported = read(private/'cases.json')
+                    if not isinstance(reported,list) or not all(
+                            isinstance(c,dict) and set(c)=={'id','assertions','status'}
+                            and c['id'] in expected[key] and c['status'] in ('PASS','FAIL')
+                            and type(c['assertions']) is int and c['assertions']>=0 for c in reported):
+                        raise ValueError('malformed case summary')
+                    cases = reported
                     if not rc and key=='flow':
-                        manifest.update(json.loads((private/'proof.json').read_text()))
+                        proof = read(private/'proof.json')
+                        if not isinstance(proof,dict) or set(proof) != {
+                                'objects','coach','approval','evaluation','plan','insufficient','audit'}:
+                            raise ValueError('malformed proof')
+                        manifest.update(proof)
                 if not validate_stage(cases,expected[key]) and not rc:
                     rc = 1
             except (Blocked,subprocess.SubprocessError,OSError,ValueError,KeyError,TypeError) as ex:
@@ -172,6 +183,13 @@ def execute(args,steps,fixture):
                 manifest['globalErrors'].append('meterUnavailable')
                 rc=3
         manifest.update(finishedAt=now(),status={0:'PASS',3:'BLOCKED'}.get(rc,'FAIL'))
+        if not rc and profile=='offline' and manifest['scope']=='FULL':
+            try:
+                check_manifest(manifest,root)
+            except (OSError,ValueError,TypeError,KeyError,AttributeError,ArithmeticError) as ex:
+                manifest['globalErrors'].append('evidence:'+type(ex).__name__)
+                manifest['status']='FAIL'
+                rc=1
         if not rc and manifest['scope']=='PARTIAL':
             manifest['status']='PARTIAL'
         save(root/'run.json',manifest)
@@ -198,7 +216,7 @@ def main(argv=None):
     try:
         if not args.fixture or not args.out:
             raise Blocked("provide --fixture and --out")
-        fixture=json.loads(args.fixture.read_text())
+        fixture=read(args.fixture)
         check_fixture(fixture,args.profile,'ui' in steps)
         return execute(args,steps,fixture)
     except (Blocked,KeyError,OSError,TypeError,ValueError) as ex:

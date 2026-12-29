@@ -82,7 +82,10 @@ class RunnerTests(unittest.TestCase):
             target=Path(env['GJ_PRIVATE'])
             cases=[dict(id=i,assertions=1,status='PASS') for i in required('offline')[stage]]
             if stage=='flow':
-                save(target/'proof.json',dict(objects={'planId':21}))
+                proof=json.loads(Path(__file__).with_name('gj_proof.example.json').read_text())
+                for event in proof['audit']:
+                    event['timestamp']=run.now()
+                save(target/'proof.json',proof)
             save(target/'cases.json',cases)
             return SimpleNamespace(returncode=0)
 
@@ -108,6 +111,33 @@ class RunnerTests(unittest.TestCase):
             for row in data['stages']:
                 self.assertEqual(hashlib.sha256((root/row['evidence']).read_bytes()).hexdigest(),row['sha256'])
             self.assertEqual({p.name for p in root.iterdir()},{'evidence','run.json'})
+            run.check_manifest(data,root)
+            data['audit'][1]['targetId'] += 1
+            with self.assertRaisesRegex(ValueError,'target audit'):
+                run.check_manifest(data,root)
+            data['audit'][1]['targetId'] -= 1
+            data['plan']['currentRefs'].append('EVAL:88')
+            with self.assertRaisesRegex(ValueError,'unfrozen'):
+                run.check_manifest(data,root)
+            data['plan']['currentRefs'].pop()
+            save(root/data['stages'][1]['evidence'],{})
+            with self.assertRaisesRegex(ValueError,'digest'):
+                run.check_manifest(data,root)
+
+    def test_malformed_child(self):
+        def child(cmd,env,**kw):
+            save(Path(env['GJ_PRIVATE'])/'cases.json',[{'id':'ISOLATED'}])
+            return SimpleNamespace(returncode=0)
+        with tempfile.TemporaryDirectory() as d:
+            out=Path(d)
+            args=SimpleNamespace(out=out,profile='offline')
+            f=dict(environment='gjtest-malformed',fixtureVersion='v2',secondEmployeeNo='E002',seed=1,buildCommit='a'*40)
+            with patch.object(run,'preflight',return_value='a'*40), \
+                    patch('subprocess.run',side_effect=child),redirect_stdout(StringIO()):
+                self.assertEqual(run.execute(args,list(required('offline')),f),1)
+            data=json.loads((out/f['environment']/'run.json').read_text())
+            self.assertEqual(data['stages'][1]['status'],'FAIL')
+            self.assertEqual(data['stages'][2]['status'],'NOT_RUN')
 
     def test_aborted_manifest(self):
         with tempfile.TemporaryDirectory() as d:
