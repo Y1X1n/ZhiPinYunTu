@@ -66,7 +66,7 @@ class InventoryApprovalFlowServiceTest {
     @Test
     void submitThrows45020WhenOpenBlockerEvenWithStaleExpectedVersion() {
         when(guard.require(TalentPermissionCatalog.INV_SUBMIT)).thenReturn(ctx(7L, "HR_MANAGER"));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("DATA_CHECKED", 5L, null, null)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("DATA_CHECKED", 5L, null, null)));
         when(repository.issueStats(10L, 1)).thenReturn(new IssueStats(120L, 3L, 0L, 3L));
 
         assertThatThrownBy(() -> service.submit(10L, Map.of("expectedVersion", 1L)))
@@ -81,7 +81,7 @@ class InventoryApprovalFlowServiceTest {
     @Test
     void submitThrows45020WhenOpenWarningNotAcknowledged() {
         when(guard.require(TalentPermissionCatalog.INV_SUBMIT)).thenReturn(ctx(7L, "HR_MANAGER"));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("CALIBRATING", 5L, null, null)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("CALIBRATING", 5L, null, null)));
         when(repository.issueStats(10L, 1)).thenReturn(new IssueStats(120L, 0L, 4L, 4L));
 
         assertThatThrownBy(() -> service.submit(10L, Map.of("expectedVersion", 5L)))
@@ -95,7 +95,7 @@ class InventoryApprovalFlowServiceTest {
     @Test
     void submitThrows45020WhenEmployeeRowsEmpty() {
         when(guard.require(TalentPermissionCatalog.INV_SUBMIT)).thenReturn(ctx(7L, "HR_MANAGER"));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("DRAFT_IMPORT", 0L, null, null)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("DRAFT_IMPORT", 0L, null, null)));
         when(repository.issueStats(10L, 1)).thenReturn(new IssueStats(0L, 0L, 0L, 0L));
 
         assertThatThrownBy(() -> service.submit(10L, Map.of()))
@@ -108,7 +108,7 @@ class InventoryApprovalFlowServiceTest {
     void submitThrows45010WhenBatchAlreadyPendingOrApproved() {
         when(guard.require(TalentPermissionCatalog.INV_SUBMIT)).thenReturn(ctx(7L, "HR_MANAGER"));
         for (String st : List.of("PENDING_APPROVAL", "APPROVED", "ARCHIVED")) {
-            when(repository.findBatch(10L)).thenReturn(Optional.of(batch(st, 5L, 7L, HASH64)));
+            when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch(st, 5L, 7L, HASH64)));
             assertThatThrownBy(() -> service.submit(10L, Map.of("expectedVersion", 5L)))
                     .isInstanceOf(BizException.class)
                     .extracting(this::codeOf)
@@ -119,7 +119,7 @@ class InventoryApprovalFlowServiceTest {
     @Test
     void submitCleanDataThrows40004OnVersionMismatch() {
         when(guard.require(TalentPermissionCatalog.INV_SUBMIT)).thenReturn(ctx(7L, "HR_MANAGER"));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("CALIBRATING", 5L, null, null)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("CALIBRATING", 5L, null, null)));
         when(repository.issueStats(10L, 1)).thenReturn(new IssueStats(120L, 0L, 0L, 0L));
 
         assertThatThrownBy(() -> service.submit(10L, Map.of("expectedVersion", 3L)))
@@ -131,7 +131,7 @@ class InventoryApprovalFlowServiceTest {
     @Test
     void submitSuccessWritesHashApprovalFlowAuditAndNotifiesApprovers() {
         when(guard.require(TalentPermissionCatalog.INV_SUBMIT)).thenReturn(ctx(7L, "HR_MANAGER"));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("CALIBRATING", 5L, null, null)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("CALIBRATING", 5L, null, null)));
         when(repository.issueStats(10L, 1)).thenReturn(new IssueStats(120L, 0L, 0L, 2L));
         when(repository.findCalibrations(10L, 1)).thenReturn(List.of(
                 new CalibrationInfo(1L, "E001", "B", "HIGH", null, "A", "HIGH", null,
@@ -154,7 +154,7 @@ class InventoryApprovalFlowServiceTest {
     @Test
     void submitCasFailureThrows40004() {
         when(guard.require(TalentPermissionCatalog.INV_SUBMIT)).thenReturn(ctx(7L, "HR_MANAGER"));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("CALIBRATING", 5L, null, null)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("CALIBRATING", 5L, null, null)));
         when(repository.issueStats(10L, 1)).thenReturn(new IssueStats(120L, 0L, 0L, 0L));
         when(repository.findCalibrations(10L, 1)).thenReturn(List.of());
         when(repository.casSubmitBatch(eq(10L), eq(5L), eq(7L), anyString())).thenReturn(0);
@@ -170,7 +170,7 @@ class InventoryApprovalFlowServiceTest {
     @Test
     void withdrawBySubmitterSucceeds() {
         when(guard.require(TalentPermissionCatalog.INV_SUBMIT)).thenReturn(ctx(7L, "BIZ_MANAGER"));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
         when(repository.casWithdrawBatch(10L, 6L)).thenReturn(1);
 
         Map<String, Object> out = service.withdraw(10L, Map.of("comment", "补充材料后重提"));
@@ -183,7 +183,7 @@ class InventoryApprovalFlowServiceTest {
     @Test
     void withdrawByNonSubmitterNonHrManagerForbidden() {
         when(guard.require(TalentPermissionCatalog.INV_SUBMIT)).thenReturn(ctx(8L, "BIZ_MANAGER"));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
 
         assertThatThrownBy(() -> service.withdraw(10L, Map.of()))
                 .isInstanceOf(BizException.class)
@@ -194,7 +194,7 @@ class InventoryApprovalFlowServiceTest {
     @Test
     void withdrawNonPendingThrows45010() {
         when(guard.require(TalentPermissionCatalog.INV_SUBMIT)).thenReturn(ctx(7L, "HR_MANAGER"));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("CALIBRATING", 6L, 7L, HASH64)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("CALIBRATING", 6L, 7L, HASH64)));
 
         assertThatThrownBy(() -> service.withdraw(10L, Map.of()))
                 .isInstanceOf(BizException.class)
@@ -205,7 +205,7 @@ class InventoryApprovalFlowServiceTest {
     @Test
     void withdrawByHrManagerRoleAllowedEvenIfNotSubmitter() {
         when(guard.require(TalentPermissionCatalog.INV_SUBMIT)).thenReturn(ctx(8L, "HR_MANAGER"));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
         when(repository.casWithdrawBatch(10L, 6L)).thenReturn(1);
 
         assertThat(service.withdraw(10L, Map.of()).get("status")).isEqualTo("CALIBRATING");
@@ -214,7 +214,7 @@ class InventoryApprovalFlowServiceTest {
     @Test
     void approveSelfApprovalThrows45022EvenWithApprovePermission() {
         when(guard.require(TalentPermissionCatalog.INV_APPROVE)).thenReturn(ctx(7L, "HR_MANAGER"));
-        when(repository.findBatchForUpdate(10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
+        when(repository.findBatchForUpdate(1L, 10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
 
         assertThatThrownBy(() -> service.approve(10L, Map.of("expectedVersion", 6L, "submitSnapshotHash", HASH64)))
                 .isInstanceOf(BizException.class)
@@ -227,7 +227,7 @@ class InventoryApprovalFlowServiceTest {
     @Test
     void approveSnapshotHashMismatchThrows45025() {
         when(guard.require(TalentPermissionCatalog.INV_APPROVE)).thenReturn(ctx(8L, "REVIEWER"));
-        when(repository.findBatchForUpdate(10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
+        when(repository.findBatchForUpdate(1L, 10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
 
         assertThatThrownBy(() -> service.approve(10L,
                 Map.of("expectedVersion", 6L, "submitSnapshotHash", "x".repeat(64))))
@@ -239,7 +239,7 @@ class InventoryApprovalFlowServiceTest {
     @Test
     void approveExpectedVersionMismatchThrows40004() {
         when(guard.require(TalentPermissionCatalog.INV_APPROVE)).thenReturn(ctx(8L, "REVIEWER"));
-        when(repository.findBatchForUpdate(10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
+        when(repository.findBatchForUpdate(1L, 10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
 
         assertThatThrownBy(() -> service.approve(10L, Map.of("expectedVersion", 5L)))
                 .isInstanceOf(BizException.class)
@@ -250,7 +250,7 @@ class InventoryApprovalFlowServiceTest {
     @Test
     void approveNonPendingNonApprovedThrows45010() {
         when(guard.require(TalentPermissionCatalog.INV_APPROVE)).thenReturn(ctx(8L, "REVIEWER"));
-        when(repository.findBatchForUpdate(10L)).thenReturn(Optional.of(batch("REJECTED", 6L, 7L, HASH64)));
+        when(repository.findBatchForUpdate(1L, 10L)).thenReturn(Optional.of(batch("REJECTED", 6L, 7L, HASH64)));
 
         assertThatThrownBy(() -> service.approve(10L, Map.of()))
                 .isInstanceOf(BizException.class)
@@ -261,7 +261,7 @@ class InventoryApprovalFlowServiceTest {
     @Test
     void approveAlreadyApprovedIdempotentReturnsWithoutNewInserts() {
         when(guard.require(TalentPermissionCatalog.INV_APPROVE)).thenReturn(ctx(8L, "REVIEWER"));
-        when(repository.findBatchForUpdate(10L)).thenReturn(Optional.of(batch("APPROVED", 7L, 7L, HASH64)));
+        when(repository.findBatchForUpdate(1L, 10L)).thenReturn(Optional.of(batch("APPROVED", 7L, 7L, HASH64)));
         when(repository.countOfficialEvaluations(10L)).thenReturn(120L);
 
         Map<String, Object> out = service.approve(10L, Map.of("expectedVersion", 6L));
@@ -275,8 +275,11 @@ class InventoryApprovalFlowServiceTest {
 
     private void stubApproveTwoEmployees() {
         when(guard.require(TalentPermissionCatalog.INV_APPROVE)).thenReturn(ctx(8L, "REVIEWER"));
-        when(repository.findBatchForUpdate(10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
+        when(repository.findBatchForUpdate(1L, 10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
 
+        when(repository.matchedProjects(1L,10L,1)).thenReturn(List.of(
+                new InventoryApprovalRepository.ProjectMatch(201L, Map.of(), "导入项目",null,"参与成员",null,List.of(),"VERIFIED")));
+        when(repository.recordProjectSources(1L,10L,1)).thenReturn(1);
         Map<String, Object> p1 = new java.util.LinkedHashMap<>();
         p1.put("employee_no", "E001");
         p1.put("display_name", "张三");
@@ -376,7 +379,7 @@ class InventoryApprovalFlowServiceTest {
     @Test
     void rejectShortCommentThrows45024() {
         when(guard.require(TalentPermissionCatalog.INV_APPROVE)).thenReturn(ctx(8L, "REVIEWER"));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
 
         assertThatThrownBy(() -> service.reject(10L, Map.of("comment", "短")))
                 .isInstanceOf(BizException.class)
@@ -391,13 +394,13 @@ class InventoryApprovalFlowServiceTest {
     @Test
     void rejectSelfThrows45022AndNonPendingThrows45010() {
         when(guard.require(TalentPermissionCatalog.INV_APPROVE)).thenReturn(ctx(7L, "HR_MANAGER"));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
         assertThatThrownBy(() -> service.reject(10L, Map.of("comment", "自审驳回理由充分")))
                 .isInstanceOf(BizException.class)
                 .extracting(this::codeOf)
                 .isEqualTo(45022);
 
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("CALIBRATING", 6L, 7L, HASH64)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("CALIBRATING", 6L, 7L, HASH64)));
         assertThatThrownBy(() -> service.reject(10L, Map.of("comment", "非待审批状态驳回理由")))
                 .isInstanceOf(BizException.class)
                 .extracting(this::codeOf)
@@ -407,7 +410,7 @@ class InventoryApprovalFlowServiceTest {
     @Test
     void rejectSuccessUpdatesStatusAndWritesFlow() {
         when(guard.require(TalentPermissionCatalog.INV_APPROVE)).thenReturn(ctx(8L, "REVIEWER"));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
         when(repository.casRejectBatch(10L, 6L, "请补充关键岗位校准依据")).thenReturn(1);
 
         Map<String, Object> out = service.reject(10L,
@@ -423,7 +426,7 @@ class InventoryApprovalFlowServiceTest {
     @Test
     void listApprovalsMapsCamelCaseAndFallbackOperatorName() {
         when(guard.require(TalentPermissionCatalog.INV_VIEW)).thenReturn(ctx(7L, "HR_MANAGER"));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("APPROVED", 8L, 7L, HASH64)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("APPROVED", 8L, 7L, HASH64)));
         when(repository.findApprovals(10L)).thenReturn(List.of(
                 new ApprovalRow(1L, 1, "SUBMIT", "CALIBRATING", "PENDING_APPROVAL", 7L, "王人力", "提交", "2026-12-01"),
                 new ApprovalRow(2L, 1, "APPROVE", "PENDING_APPROVAL", "APPROVED", 8L, null, null, "2026-12-02")));
@@ -434,5 +437,17 @@ class InventoryApprovalFlowServiceTest {
         assertThat(list.get(0).get("operatorName")).isEqualTo("王人力");
         assertThat(list.get(1).get("operatorName")).isEqualTo("用户8");
         assertThat(list.get(1)).containsKey("revision");
+    }
+
+    @Test
+    void identicalProjectCanBeReusedButChangedResultsCannot() {
+        var incoming = Map.<String,Object>of("project_name","系统演练","outcome_summary","已完成","skill_tags","开发、复核");
+        var ok = new InventoryApprovalRepository.ProjectMatch(11L,incoming,"系统演练",null,"参与成员","已完成",
+                List.of("复核","开发"),"VERIFIED");
+        InventoryApprovalFlowService.validateExistingProjects(List.of(ok));
+        var bad = new InventoryApprovalRepository.ProjectMatch(11L,incoming,"系统演练",null,"参与成员","不同",
+                List.of("复核","开发"),"VERIFIED");
+        org.junit.jupiter.api.Assertions.assertThrows(BizException.class,
+                () -> InventoryApprovalFlowService.validateExistingProjects(List.of(bad)));
     }
 }

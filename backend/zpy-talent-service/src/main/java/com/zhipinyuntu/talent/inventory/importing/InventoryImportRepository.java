@@ -519,7 +519,8 @@ public class InventoryImportRepository {
     // ==================================================================
 
     public record IssueInsert(String ruleCode, String severity, String category, String entityType,
-                              Long stagingRowId, String relatedRowIdsJson, String sheetName, Integer rowIndex,
+                              Long stagingRowId, String relatedRowIdsJson, Long groupStagingId, Integer groupSize,
+                              String sheetName, Integer rowIndex,
                               String bizKey, Long orgId, String fieldName, String rawValue, String expectedDesc,
                               BigDecimal metricValue, BigDecimal compareValue, String detail, String status,
                               String fingerprint, Long handledBy, String handleNote, String handledAt) {
@@ -540,7 +541,7 @@ public class InventoryImportRepository {
             StringBuilder sql = new StringBuilder("""
                     INSERT INTO talent_svc.talent_inventory_issues
                       (company_id, batch_id, revision, rule_config_id, rule_code, severity, category, entity_type,
-                       staging_row_id, related_row_ids, sheet_name, row_index, biz_key, org_id, field_name,
+                       staging_row_id, related_row_ids, group_staging_id, group_size, sheet_name, row_index, biz_key, org_id, field_name,
                        raw_value, expected_desc, metric_value, compare_value, detail, status, fingerprint,
                        handled_by, handle_note, handled_at)
                     VALUES
@@ -553,7 +554,7 @@ public class InventoryImportRepository {
                 }
                 sql.append("(:c, :b, :rev, :rc, :rcd").append(i).append(", :sev").append(i).append(", :cat").append(i)
                         .append(", :et").append(i).append(", :srid").append(i).append(", CAST(:rel").append(i)
-                        .append(" AS jsonb), :sn").append(i).append(", :ri").append(i).append(", :bk").append(i)
+                        .append(" AS jsonb), :gid").append(i).append(", :gs").append(i).append(", :sn").append(i).append(", :ri").append(i).append(", :bk").append(i)
                         .append(", :oid").append(i).append(", :fn").append(i).append(", :rv").append(i)
                         .append(", :ed").append(i).append(", :mv").append(i).append(", :cv").append(i)
                         .append(", :det").append(i).append(", :st").append(i).append(", :fp").append(i)
@@ -564,6 +565,8 @@ public class InventoryImportRepository {
                 params.put("cat" + i, r.category());
                 params.put("et" + i, truncate(r.entityType(), 24));
                 params.put("srid" + i, r.stagingRowId());
+                params.put("gid" + i, r.groupStagingId());
+                params.put("gs" + i, r.groupSize());
                 params.put("rel" + i, r.relatedRowIdsJson() == null ? "[]" : r.relatedRowIdsJson());
                 params.put("sn" + i, truncate(r.sheetName(), 80));
                 params.put("ri" + i, r.rowIndex());
@@ -592,7 +595,7 @@ public class InventoryImportRepository {
     private static final String ISSUE_SELECT = """
             SELECT id AS "id", rule_code AS "ruleCode", severity AS "severity", category AS "category",
                    entity_type AS "entityType", staging_row_id AS "stagingRowId",
-                   related_row_ids::text AS related_row_ids_text,
+                   group_size AS "groupSize", related_row_ids::text AS related_row_ids_text,
                    sheet_name AS "sheetName", row_index AS "rowIndex", biz_key AS "bizKey",
                    org_id AS "orgId", field_name AS "fieldName", raw_value AS "rawValue",
                    expected_desc AS "expectedDesc", metric_value AS "metricValue", compare_value AS "compareValue",
@@ -600,6 +603,50 @@ public class InventoryImportRepository {
                    handled_by AS "handledBy", handle_note AS "handleNote", handled_at::text AS "handledAt"
               FROM talent_svc.talent_inventory_issues i
             """;
+
+    public Map<String,Object> relatedRows(long companyId, long batchId, long issueId, int revision,
+                                           int page, int pageSize, boolean allScope, List<Long> orgIds) {
+        Map<String,Object> params = new LinkedHashMap<>(Map.of("companyId",companyId, "batchId",batchId,
+                "issueId",issueId,"revision",revision));
+        String org = allScope ? "" : " AND i.org_id IN (:orgIds)";
+        if (!allScope) params.put("orgIds",orgIds);
+        var source = jdbc.sql("""
+                SELECT i.group_staging_id AS gid, i.related_row_ids::text AS legacy
+                FROM talent_svc.talent_inventory_issues i
+                WHERE i.company_id=:companyId AND i.batch_id=:batchId AND i.revision=:revision
+                AND i.id=:issueId AND i.rule_code='R02_DUPLICATE_KEY'
+                """ + org).params(params).query().listOfRows();
+        if (source.isEmpty()) return null;
+        Map<String,Object> row = source.get(0);
+        params.remove("issueId");
+        String filter;
+        if (row.get("gid") != null) {
+            filter = " AND i.group_staging_id=:groupId";
+            params.put("groupId",row.get("gid"));
+        } else {
+            var legacy = parseLongList((String)row.get("legacy"));
+            if (legacy.isEmpty()) return null;
+            filter = " AND i.staging_row_id IN (:legacy)";
+            params.put("legacy",legacy);
+        }
+        String from = """
+                FROM talent_svc.talent_inventory_issues i
+                JOIN talent_svc.talent_inventory_staging_rows s
+                  ON s.id=i.staging_row_id AND s.batch_id=i.batch_id AND s.revision=i.revision
+                JOIN talent_svc.talent_inventory_batches b
+                  ON b.id=i.batch_id AND b.company_id=i.company_id AND b.current_revision=i.revision
+                WHERE i.company_id=:companyId AND i.batch_id=:batchId AND i.revision=:revision
+                  AND i.rule_code='R02_DUPLICATE_KEY'
+                """ + filter + org;
+        Long total = jdbc.sql("SELECT count(*) " + from).params(params).query(Long.class).single();
+        params.put("offset", (page - 1L) * pageSize);
+        params.put("limit",pageSize);
+        var rows = jdbc.sql("""
+                SELECT s.id AS "stagingRowId",s.sheet_name AS "sheetName",s.row_index AS "rowIndex"
+                """ + from + " ORDER BY i.staging_row_id LIMIT :limit OFFSET :offset")
+                .params(params).query().listOfRows();
+        return Map.of("revision",revision, "total",total,"items",rows);
+    }
 
     public PageResult<Map<String, Object>> findIssuePage(long batchId, int revision, Map<String, String> filters,
                                                          boolean allScope, List<Long> orgIds, int page, int pageSize) {
@@ -736,6 +783,10 @@ public class InventoryImportRepository {
         } else {
             m.put("relatedRowIds", relObj);
         }
+        int inline = m.get("relatedRowIds") instanceof List<?> l ? l.size() : 0;
+        int size = r.get("groupSize") instanceof Number count ? count.intValue() : inline;
+        m.put("relatedCount", size);
+        m.put("relatedTruncated", size > inline);
         m.put("stagingRowId", r.get("stagingRowId") == null ? null : ((Number) r.get("stagingRowId")).longValue());
         return m;
     }

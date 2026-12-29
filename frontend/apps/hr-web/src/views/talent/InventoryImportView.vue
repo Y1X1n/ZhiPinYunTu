@@ -11,6 +11,8 @@ import {
   getInventoryIssues,
   getInventoryReconcile,
   getInventoryStagingRows,
+  getRelatedInventoryRows,
+  type RelatedLocation,
   importInventorySample,
   listInventorySamples,
   uploadInventoryFiles,
@@ -543,7 +545,25 @@ async function fetchAllStagingPages(entityType?: string): Promise<Record<string,
   return all;
 }
 
-async function openIssueRawRows(issue: InventoryIssue): Promise<void> {
+const relatedPage = ref(1);
+const relatedCount = ref(0);
+const relatedRows = ref<RelatedLocation[]>([]);
+let drawerRequest = 0;
+watch([batchId, () => batch.value?.currentRevision], () => {
+  drawerRequest++;
+  rawDrawerVisible.value = false;
+  relatedRows.value = [];
+});
+
+function pageRelated(page: number): void {
+  if (rawDrawerIssue.value) void openIssueRawRows(rawDrawerIssue.value, page);
+}
+
+async function openIssueRawRows(issue: InventoryIssue, page = 1): Promise<void> {
+  const request = ++drawerRequest;
+  relatedRows.value = [];
+  relatedPage.value = page;
+  relatedCount.value = 0;
   rawDrawerIssue.value = issue;
   rawDrawerTitle.value = `原始行对照 · ${issue.ruleCode}`;
   rawDrawerVisible.value = true;
@@ -552,6 +572,23 @@ async function openIssueRawRows(issue: InventoryIssue): Promise<void> {
   rawDrawerRows.value = [];
   rawDrawerMissingIds.value = [];
 
+  if (issue.relatedTruncated) {
+    rawDrawerTitle.value = '重复行来源 · 分页核对';
+    const revision = batch.value?.currentRevision;
+    try {
+      if (!revision) throw new Error('请刷新批次后重试');
+      const result = await getRelatedInventoryRows(batchId.value, issue.id, revision, page);
+      if (request !== drawerRequest || revision !== batch.value?.currentRevision) return;
+      if (result.revision !== revision) throw new Error('批次版本已变更，请刷新');
+      relatedRows.value = result.items;
+      relatedCount.value = result.total;
+    } catch (err) {
+      if (request === drawerRequest) rawDrawerError.value = errText(err);
+    } finally {
+      if (request === drawerRequest) rawDrawerLoading.value = false;
+    }
+    return;
+  }
   const ids: number[] = [];
   if (numOrNull(issue.stagingRowId) !== null) ids.push(Number(issue.stagingRowId));
   for (const rid of asArray(issue.relatedRowIds)) {
@@ -565,6 +602,7 @@ async function openIssueRawRows(issue: InventoryIssue): Promise<void> {
 
   try {
     const all = await fetchAllStagingPages();
+    if (request !== drawerRequest) return;
     const map = new Map<number, Record<string, unknown>>();
     for (const item of all) {
       const id = numOrNull(item.id);
@@ -575,13 +613,14 @@ async function openIssueRawRows(issue: InventoryIssue): Promise<void> {
       .filter((r): r is Record<string, unknown> => !!r);
     rawDrawerMissingIds.value = ids.filter((id) => !map.has(id));
   } catch (err) {
-    rawDrawerError.value = errText(err);
+    if (request === drawerRequest) rawDrawerError.value = errText(err);
   } finally {
-    rawDrawerLoading.value = false;
+    if (request === drawerRequest) rawDrawerLoading.value = false;
   }
 }
 
 function openSingleStagingRow(row: Record<string, unknown>): void {
+  drawerRequest++;
   rawDrawerIssue.value = null;
   rawDrawerTitle.value = `原始暂存行 #${asText(row.id)}`;
   rawDrawerRows.value = [row];
@@ -1152,7 +1191,8 @@ onMounted(async () => {
                       </div>
                       <div class="expand-line">
                         <b>关联暂存行 ID：</b>
-                        <span class="zpy-num">{{ [row.stagingRowId, ...asArray(row.relatedRowIds)].filter((v) => v !== null && v !== undefined).join(', ') || '无（汇总类异常）' }}</span>
+                        <span v-if="row.relatedTruncated" class="zpy-num">{{ row.relatedCount ? '共 ' + row.relatedCount + ' 行重复' : '重复行' }}，查看分页来源</span>
+                        <span v-else class="zpy-num">{{ [...new Set([row.stagingRowId, ...asArray(row.relatedRowIds)])].filter((v) => v !== null && v !== undefined).join(', ') || '无（汇总类异常）' }}</span>
                       </div>
                     </div>
                   </template>
@@ -1476,7 +1516,16 @@ onMounted(async () => {
           class="section-alert"
         />
 
-        <template v-if="rawDrawerRows.length > 0">
+        <template v-if="rawDrawerIssue?.relatedTruncated">
+          <el-table :data="relatedRows" max-height="480" row-key="stagingRowId" data-testid="related-row-page">
+            <el-table-column prop="sheetName" label="工作表" />
+            <el-table-column prop="rowIndex" label="源行号" />
+            <el-table-column prop="stagingRowId" label="暂存 ID" />
+          </el-table>
+          <el-pagination :total="relatedCount" :page-size="50" :current-page="relatedPage"
+            layout="total, prev, pager, next" @current-change="pageRelated" />
+        </template>
+        <template v-else-if="rawDrawerRows.length > 0">
           <div v-for="row in rawDrawerRows" :key="asText(row.id)" class="raw-row-card zpy-card">
             <div class="raw-row-head">
               <div class="raw-row-title">

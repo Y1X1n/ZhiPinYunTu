@@ -911,4 +911,24 @@ class InventoryImportServiceTest {
         assertEquals(List.of("[1001,1002]", "[1001,1002]", "[1003,1004]", "[1003,1004]"),
                 cap.getValue().stream().map(InventoryImportRepository.IssueInsert::relatedRowIdsJson).toList());
     }
+
+    @Test
+    void duplicateRowsHaveBoundedPayloadAndStableGroupId() {
+        for (int count : new int[]{49,50,51,20000}) {
+            List<IssueDraft> drafts = new ArrayList<>();
+            List<InventoryImportService.StagingLoc> rows = new ArrayList<>();
+            for (int i=0; i<count; i++) {
+                drafts.add(new IssueDraft("R02_DUPLICATE_KEY","BLOCKER","LOGIC","EMPLOYEE",
+                        "员工",i+2,"重复","IB","employee_no","重复",null,null,null,"重复"));
+                rows.add(new InventoryImportService.StagingLoc((long)count-i,"EMPLOYEE","员工",i+2,"重复"));
+            }
+            var out = service.buildIssueInserts(drafts,rows,Map.of("IB",1L),"OPEN",null);
+            assertEquals(count,out.size());
+            for (var issue : out) {
+                assertEquals(1L,issue.groupStagingId());
+                assertEquals(count,issue.groupSize());
+                assertEquals(count>50, "[]".equals(issue.relatedRowIdsJson()));
+            }
+        }
+    }
 }

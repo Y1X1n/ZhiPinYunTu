@@ -580,7 +580,7 @@ public class InventoryImportService {
         return result == null ? Map.of() : result;
     }
 
-    private record StagingLoc(Long id, String entityType, String sheetName, Integer rowIndex, String bizKey) {
+    record StagingLoc(Long id, String entityType, String sheetName, Integer rowIndex, String bizKey) {
     }
 
     private static final class CollectionsHelper {
@@ -644,7 +644,7 @@ public class InventoryImportService {
         };
     }
 
-    private List<InventoryImportRepository.IssueInsert> buildIssueInserts(List<IssueDraft> drafts, List<StagingLoc> locs,
+    List<InventoryImportRepository.IssueInsert> buildIssueInserts(List<IssueDraft> drafts, List<StagingLoc> locs,
                                                                           Map<String, Long> orgCodeToId, String defaultStatus,
                                                                           Map<String, Map<String, Object>> ackByFp) {
         Map<String, List<StagingLoc>> bySheetRow = new HashMap<>();
@@ -665,8 +665,10 @@ public class InventoryImportService {
                         ignored -> new ArrayList<>()).add(id);
             }
         }
-        Map<Group, String> relatedJson = new HashMap<>();
-        duplicateIds.forEach((group, ids) -> relatedJson.put(group, writeJson(ids)));
+        record Members(long first, int size, String inline) {}
+        Map<Group, Members> groups = new HashMap<>();
+        duplicateIds.forEach((group, ids) -> groups.put(group, new Members(java.util.Collections.min(ids),
+                ids.size(), ids.size() <= 50 ? writeJson(ids) : "[]")));
 
         List<InventoryImportRepository.IssueInsert> out = new ArrayList<>(drafts.size());
         for (IssueDraft d : drafts) {
@@ -685,12 +687,13 @@ public class InventoryImportService {
             }
 
             Long stagingRowId = findStagingRowId(d, bySheetRow);
-            String relatedIds = "R02_DUPLICATE_KEY".equals(d.ruleCode())
-                    ? relatedJson.getOrDefault(new Group(d.entityType(), d.bizKey()), "[]") : "[]";
+            Members members = "R02_DUPLICATE_KEY".equals(d.ruleCode()) && stagingRowId != null
+                    ? groups.get(new Group(d.entityType(), d.bizKey())) : null;
             Long orgId = d.orgCode() == null ? null : orgCodeToId.get(d.orgCode());
             out.add(new InventoryImportRepository.IssueInsert(
                     d.ruleCode(), d.severity(), d.category(), d.entityType(),
-                    stagingRowId, relatedIds, d.sheetName(), d.rowIndex(), d.bizKey(),
+                    stagingRowId, members == null ? "[]" : members.inline(),
+                    members == null ? null : members.first(), members == null ? null : members.size(), d.sheetName(), d.rowIndex(), d.bizKey(),
                     orgId, d.fieldName(), d.rawValue(), d.expectedDesc(),
                     d.metricValue(), d.compareValue(), d.detail() == null ? "" : d.detail(),
                     status, d.fingerprint(), handledBy, handleNote, handledAt));
@@ -956,6 +959,25 @@ public class InventoryImportService {
     // 10. 规则问题分页
     // ==================================================================
 
+    public Map<String,Object> relatedRows(long batchId, long issueId, int revision, int page, int pageSize) {
+        TalentContext ctx = guard.require(TalentPermissionCatalog.INV_VIEW);
+        if (page < 1 || pageSize < 1 || pageSize > 100 || revision <= 0) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "分页参数或批次修订号无效");
+        }
+        Map<String,Object> batch = requireBatch(ctx.companyId(), batchId);
+        Long scope = toLong(batch.get("scopeOrgId"));
+        if (!ctx.allCompanyScope() && (ctx.orgIds().isEmpty() || (scope != null && !ctx.canAccessOrg(scope)))) {
+            throw new BizException(CommonErrorCode.FORBIDDEN);
+        }
+        if (revision != asInt(batch.get("currentRevision"),0)) {
+            throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT);
+        }
+        var result = repo.relatedRows(ctx.companyId(),batchId,issueId,revision,page,pageSize,
+                ctx.allCompanyScope(),ctx.orgIds());
+        if (result == null) throw new BizException(TalentErrorCode.INV_BATCH_NOT_FOUND);
+        return result;
+    }
+
     public PageResult<Map<String, Object>> issues(long batchId, Map<String, String> filters, int page, int pageSize) {
         TalentContext ctx = guard.require(TalentPermissionCatalog.INV_VIEW);
         Map<String, Object> batch = requireBatch(ctx.companyId(), batchId);
@@ -1158,13 +1180,13 @@ public class InventoryImportService {
                 }
                 default -> {
                     headers = List.of("规则编码", "规则名称", "严重级别", "问题分类", "Sheet", "行号", "业务键", "字段",
-                            "原始值", "期望/参考", "指标值", "对比值", "问题说明", "处理状态");
+                            "原始值", "期望/参考", "指标值", "对比值", "问题说明", "处理状态", "关联行数");
                     int rev = asInt(batch.get("currentRevision"), 0);
                     for (Map<String, Object> i : repo.findIssueRows(batchId, rev, ctx.allCompanyScope(), ctx.orgIds())) {
                         rows.add(listOfNullable(i.get("ruleCode"), i.get("ruleName"), i.get("severity"), i.get("category"),
                                 i.get("sheetName"), i.get("rowIndex"), i.get("bizKey"), i.get("fieldName"),
                                 i.get("rawValue"), i.get("expectedDesc"), i.get("metricValue"), i.get("compareValue"),
-                                i.get("detail"), i.get("status")));
+                                i.get("detail"), i.get("status"), i.get("relatedCount")));
                     }
                 }
             }

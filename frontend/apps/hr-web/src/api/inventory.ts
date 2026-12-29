@@ -47,6 +47,8 @@ export interface InventoryIssue {
   detail: string;
   status: string;
   relatedRowIds?: number[];
+  relatedCount?: number;
+  relatedTruncated?: boolean;
   stagingRowId?: number | null;
   [key: string]: unknown;
 }
@@ -93,6 +95,18 @@ export function getInventoryReconcile(id: number): Promise<Record<string, unknow
 
 export function getInventoryStagingRows(id: number, params: Record<string, string | number | undefined> = {}): Promise<PageResult<Record<string, unknown>>> {
   return get(`/talent/inventory/batches/${id}/staging-rows`, params as Record<string, QueryValue>);
+}
+
+export interface RelatedLocation {
+  stagingRowId: number;
+  sheetName: string;
+  rowIndex: number;
+}
+
+export function getRelatedInventoryRows(id: number, issueId: number, revision: number, page: number):
+  Promise<{ revision: number; total: number; items: RelatedLocation[] }> {
+  return get('/talent/inventory/batches/' + id + '/issues/' + issueId + '/related-rows',
+    { revision, page, pageSize: 50 });
 }
 
 export function getInventoryIssues(id: number, params: Record<string, string | number | undefined> = {}): Promise<PageResult<InventoryIssue>> {

@@ -130,6 +130,14 @@ public class InventoryImportController {
         return Result.ok(service.issues(id, filters, page, pageSize));
     }
 
+    @GetMapping("/batches/{id}/issues/{issueId}/related-rows")
+    public Result<Map<String,Object>> relatedRows(@PathVariable("id") long id,
+            @PathVariable("issueId") long issueId, @RequestParam("revision") int revision,
+            @RequestParam(value="page",defaultValue="1") int page,
+            @RequestParam(value="pageSize",defaultValue="50") int pageSize) {
+        return Result.ok(service.relatedRows(id,issueId,revision,page,pageSize));
+    }
+
     @PostMapping("/batches/{id}/issues/{issueId}/ack")
     public Result<Map<String, Object>> ackIssue(@PathVariable("id") long id,
                                                 @PathVariable("issueId") long issueId,

@@ -113,16 +113,16 @@ public class InventoryApprovalRepository {
         this.objectMapper = objectMapper;
     }
 
-    public Optional<BatchInfo> findBatch(long batchId) {
-        return jdbcClient.sql(BATCH_COLUMNS + " WHERE id = :id")
-                .param("id", batchId)
+    public Optional<BatchInfo> findBatch(long companyId, long batchId) {
+        return jdbcClient.sql(BATCH_COLUMNS + " WHERE company_id = :company AND id = :id")
+                .param("company", companyId).param("id", batchId)
                 .query((rs, rn) -> mapBatch(rs))
                 .optional();
     }
 
-    public Optional<BatchInfo> findBatchForUpdate(long batchId) {
-        return jdbcClient.sql(BATCH_COLUMNS + " WHERE id = :id FOR UPDATE")
-                .param("id", batchId)
+    public Optional<BatchInfo> findBatchForUpdate(long companyId, long batchId) {
+        return jdbcClient.sql(BATCH_COLUMNS + " WHERE company_id = :company AND id = :id FOR UPDATE")
+                .param("company", companyId).param("id", batchId)
                 .query((rs, rn) -> mapBatch(rs))
                 .optional();
     }
@@ -407,6 +407,38 @@ public class InventoryApprovalRepository {
                 .param("batchId", batchId)
                 .query(Long.class)
                 .single();
+    }
+
+    public record ProjectMatch(long rowId, Map<String,Object> incoming, String name, String type, String role,
+                               String outcome, List<Object> tags, String verification) {}
+
+    private static final String PROJECT_FROM = """
+            FROM talent_svc.talent_inventory_staging_rows s
+            JOIN talent_svc.talent_employees e ON e.company_id=:company AND e.employee_no=
+                COALESCE(NULLIF(trim(s.parsed_json->>'employee_no'),''),s.parsed_json->>'employeeNo',s.biz_key)
+            JOIN talent_svc.talent_employee_projects p ON p.company_id=:company AND p.employee_id=e.id
+                AND p.project_code=left(COALESCE(NULLIF(trim(s.parsed_json->>'project_code'),''),
+                    NULLIF(trim(s.parsed_json->>'projectCode'),''),'PRJ-IMP-'||s.id),64)
+            WHERE s.batch_id=:batch AND s.revision=:rev AND s.entity_type='PROJECT'
+            """;
+
+    public List<ProjectMatch> matchedProjects(long company, long batch, int rev) {
+        return jdbcClient.sql("""
+                SELECT s.id,s.parsed_json::text,p.project_name,p.project_type,p.role_in_project,
+                       p.outcome_summary,p.skill_tags::text,p.verification_status
+                """ + PROJECT_FROM)
+                .param("company",company).param("batch",batch).param("rev",rev)
+                .query((rs,i) -> new ProjectMatch(rs.getLong(1),parseMap(objectMapper,rs.getString(2)),
+                        rs.getString(3),rs.getString(4),rs.getString(5),rs.getString(6),
+                        InventoryApprovalSupport.parseList(objectMapper,rs.getString(7)),rs.getString(8))).list();
+    }
+
+    public int recordProjectSources(long company, long batch, int rev) {
+        return jdbcClient.sql("""
+                INSERT INTO talent_svc.talent_project_import_sources(project_id,batch_id,revision,staging_row_id)
+                SELECT p.id,s.batch_id,s.revision,s.id
+                """ + PROJECT_FROM)
+                .param("company",company).param("batch",batch).param("rev",rev).update();
     }
 
     public void insertProject(long companyId, long employeeId, String projectCode, String projectName,
