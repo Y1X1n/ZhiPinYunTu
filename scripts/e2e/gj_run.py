@@ -86,9 +86,16 @@ class Counter:
         self.current = ""
         self.locations = []
 
+    def checkpoint(self):
+        # Persist positions and counts together. A timeout may kill the child without a finally block.
+        if os.getenv('GJ_PRIVATE'):
+            active = self.cases[:-1] + [dict(self.cases[-1], status='FAIL')]
+            save(private('progress.json'), dict(cases=active, failures=self.locations))
+
     def section(self,name):
         self.current = name
         self.cases.append(dict(id=name.split()[0],assertions=0,status='PASS'))
+        self.checkpoint()
         print(f"\n=== {name} ===",flush=True)
 
     def check(self,cond,msg,detail=None):
@@ -106,6 +113,7 @@ class Counter:
             if os.getenv('GJ_PRIVATE'):
                 save(private('failures.json'), self.locations)
             print("FAIL:",self.current.split()[0],msg if not os.getenv("GJ_PRIVATE") else len(self.failed))
+        self.checkpoint()
 
     def summary(self,script_name):
         stage = os.getenv('GJ_STAGE')
@@ -114,5 +122,6 @@ class Counter:
         ok = not self.failed and validate_stage(self.cases,expected)
         if stage:
             save(private('cases.json'),self.cases)
+            save(private('summary.json'),True)
         print(f"[{script_name}] {self.passed} passed, {len(self.failed)} failed, complete={ok}")
         return 0 if ok else 1

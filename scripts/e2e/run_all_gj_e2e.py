@@ -204,19 +204,34 @@ def execute(args,steps,fixture):
                     else:
                         cmd = [sys.executable,str(HERE/(SCRIPTS.get(key,'offline_mode_smoke')+'.py'))]
                     save(private/'failures.json',[])
+                    save(private/'progress.json',{})
+                    save(private/'summary.json',False)
                     save(private/'failure.json',{})
                     # Only emit schema-checked diagnostic data.
-                    proc = subprocess.run(cmd,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,
-                                          timeout=600,cwd=HERE)
-                    rc = proc.returncode
+                    try:
+                        proc = subprocess.run(cmd,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,
+                                              timeout=600,cwd=HERE)
+                        rc = proc.returncode
+                        stderr = getattr(proc,'stderr',None)
+                    except subprocess.TimeoutExpired as ex:
+                        rc,stderr,execution_error = 1,ex.stderr,True
+                    progress = {}
                     if rc:
-                        diag=safe_error(getattr(proc,'stderr',None))
+                        progress = read(private/'progress.json')
+                        if not isinstance(progress,dict):
+                            raise ValueError('bad stage progress')
+                        diag=safe_error(stderr)
                         if diag:
                             row['error']=diag
                         ui_error=read(private/'failure.json')
                         if key=='ui' and isinstance(ui_error,dict) and re.fullmatch('[a-z0-9-]{1,50}',str(ui_error.get('step',''))):
                             row['uiStep']=ui_error['step']
-                        positions=read(private/'failures.json')
+                        # A failed check and an interrupted stage may both have occurred.
+                        if key=='ui':
+                            execution_error |= not isinstance(ui_error,dict) or ui_error.get('kind')!='AssertionError'
+                        elif progress:
+                            execution_error |= read(private/'summary.json') is not True
+                        positions=progress.get('failures') if progress else read(private/'failures.json')
                         width = 2 if key=='ui' else 3
                         if not isinstance(positions,list) or not all(isinstance(f,list) and len(f)==width
                                 and all(type(v) is int and v>0 for v in f) for f in positions):
@@ -225,6 +240,8 @@ def execute(args,steps,fixture):
                         if failures:
                             row['failedChecks']=failures
                     reported = read(private/'cases.json')
+                    if execution_error and progress:
+                        reported = progress.get('cases')
                     if not isinstance(reported,list) or not all(
                             isinstance(c,dict) and set(c)=={'id','assertions','status'}
                             and c['id'] in expected[key] and c['status'] in ('PASS','FAIL')

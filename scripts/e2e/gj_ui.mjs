@@ -10,9 +10,14 @@ const {chromium}=createRequire(import.meta.url)('playwright-core');
 const browser=await chromium.launch({headless:true,executablePath:process.env.GJ_CHROMIUM});
 const cases=[];
 let current, step;
+function checkpoint(failures=[]) {
+  fs.writeFileSync(dir+'/progress.tmp',JSON.stringify({cases,failures}),{mode:0o600});
+  fs.renameSync(dir+'/progress.tmp',dir+'/progress.json');
+}
 function check(value, name) {
   step=name;
   current.assertions++;
+  checkpoint(value ? [] : [[cases.length,current.assertions]]);
   if (!value) {
     // Record an assertion only when check() actually failed. A Playwright timeout
     // elsewhere in this section is an execution error, not a failed check.
@@ -73,6 +78,7 @@ const menus=[
 async function section(id,work){
   current={id,assertions:0,status:'FAIL'};
   cases.push(current);
+  checkpoint();
   await work();
   current.status='PASS';
 }

@@ -199,6 +199,36 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(row['failedSections'],1)
                 self.assertEqual(row['uiStep'],'demo-login')
 
+    def test_python_checks_survive_mixed_failure_and_interruption(self):
+        for end, expected in [('summary',(2,2,1,0)), ('exception',(2,2,1,1)),
+                              ('timeout',(2,2,1,1)), ('new-section',(2,2,2,1))]:
+            def child(cmd,env,**kw):
+                with patch.dict(os.environ,env,clear=True):
+                    checks=Counter()
+                    checks.section("K01 test")
+                    checks.check(True, "ok")
+                    checks.check(False, "private")
+                    checks.check(False, "private")
+                    checks.check(True, "ok")
+                    if end=='summary':
+                        return SimpleNamespace(returncode=checks.summary("test"))
+                    if end=='timeout':
+                        raise run.subprocess.TimeoutExpired(cmd,600)
+                    if end=='new-section':
+                        checks.section("K02 interrupted")
+                    return SimpleNamespace(returncode=1,stderr=b"RuntimeError: private\n")
+            with self.subTest(end=end), tempfile.TemporaryDirectory() as d, \
+                    patch.object(run,'preflight',return_value='a'*40), patch('subprocess.run',side_effect=child), \
+                    redirect_stdout(StringIO()):
+                args=SimpleNamespace(out=Path(d),profile='offline')
+                fixture=dict(environment='gjtest-mixed',fixtureVersion='v2',secondEmployeeNo='E002',seed=1,buildCommit='a'*40)
+                self.assertEqual(run.execute(args,['preflight','g1'],fixture),1)
+                data=json.loads((Path(d)/fixture['environment']/'run.json').read_text())
+                row=data['stages'][1]
+                self.assertEqual(data['status'],'FAIL')
+                self.assertEqual((row['passed'],row['failed'],row['failedSections'],row['executionErrors']),expected)
+                self.assertNotIn("private",json.dumps(data))
+
     def test_strict_partial_is_not_full_acceptance(self):
         with tempfile.TemporaryDirectory() as d, patch.object(run, 'preflight', return_value='a'*40), redirect_stdout(StringIO()):
             args=SimpleNamespace(out=Path(d),profile='offline',require_full=True,only='preflight')
