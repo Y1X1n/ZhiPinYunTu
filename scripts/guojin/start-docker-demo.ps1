@@ -5,6 +5,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+Write-Host "Demo only. This initializes data and cannot provision a fresh V2 acceptance fixture."
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 
 # Container stack binds 18080 / 8200 / 5173-5175 and registers into the same Nacos;

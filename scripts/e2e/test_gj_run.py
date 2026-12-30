@@ -76,7 +76,7 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(run_stage(lambda: self.fail("child started"),"g3"),3)
 
     def test_failures_record_positions_not_sensitive_details(self):
-        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, GJ_PRIVATE=d):
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, GJ_PRIVATE=d), redirect_stdout(StringIO()):
             checks=Counter()
             checks.section("K01 test")
             checks.check(False, "private message")
@@ -177,6 +177,25 @@ class RunnerTests(unittest.TestCase):
             save(root/data['stages'][1]['evidence'],{})
             with self.assertRaisesRegex(ValueError,'digest'):
                 run.check_manifest(data,root)
+
+    def test_strict_partial_is_not_full_acceptance(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(run, 'preflight', return_value='a'*40), redirect_stdout(StringIO()):
+            args=SimpleNamespace(out=Path(d),profile='offline',require_full=True,only='preflight')
+            f=dict(environment='gjtest-123456789abc',fixtureVersion='v2',secondEmployeeNo='E002',seed=1,buildCommit='a'*40)
+            self.assertEqual(run.execute(args,['preflight'],f),4)
+            data=json.loads((Path(d)/f['environment']/'run.json').read_text())
+            self.assertEqual(data['status'],'PARTIAL')
+
+    def test_internal_bridge_must_be_private_and_exclusive(self):
+        name='gjtest-123456789abc'
+        network=name+'-isolated'
+        good={network:{'IPAddress':'172.24.0.3'}}
+        with patch('subprocess.check_output',side_effect=['true',json.dumps(good)]):
+            self.assertEqual(run.internal_host(name,name+'-hr'),'172.24.0.3')
+        for flag,links in [('false',good), ('true',{**good,'other':{}}),
+                           ('true',{network:{'IPAddress':'127.0.0.1'}}), ('true',{network:{'IPAddress':'8.8.8.8'}})]:
+            with patch('subprocess.check_output',side_effect=[flag,json.dumps(links)]), self.assertRaises(run.Blocked):
+                run.internal_host(name,name+'-hr')
 
     def test_malformed_child(self):
         def child(cmd,env,**kw):

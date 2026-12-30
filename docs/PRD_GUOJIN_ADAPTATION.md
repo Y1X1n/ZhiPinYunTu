@@ -529,7 +529,9 @@ flowchart LR
 | 成果与职责说明 | `outcome_summary` | 否 | ≤1000 字，脱敏文本 |
 | 技能/能力标签 | `skill_tags` | 否 | 逗号分隔，解析为数组 |
 
-文件通用限制：`.xlsx` 或 `.csv`（单文件 ≤10MB；单 Sheet ≤20,000 个非空数据行，不计表头；解析器遇空文件或无有效行返回 `45005`、类型不符 `60001`、超限 `60005`）。XLSX 使用 Apache POI `WorkbookFactory` 打开工作簿。CSV 逐记录读取。两种格式都在收集第 20,001 个非空数据行前报错 `45006`。此行数检查不限制 XLSX 打开工作簿时的内存峰值。CSV 先按 UTF-8 解码（含 BOM 剥离），UTF-8 非法时回退 GB18030 并在 `encoding` 字段如实记录。
+导入只接受 `.xlsx` 和 `.csv`。空文件或无有效行返回 `45005`，不支持的类型返回 `60001`。单文件超过 10 MiB 返回 `60005`。单表最多 20,000 个非空数据行，表头不计，发现第 20,001 行返回 `45006`。项目编码、名称、类型、承担角色和成果分别最多 64、120、32、80、4,000 个 Unicode 码点，超长返回 `45011` 并提示修正原文，禁止截断后比对或入库。
+
+XLSX 先顺序读取压缩包，组件超过 2,048 个、单组件展开超过 24 MiB 或累计展开超过 48 MiB 均返回 `60005`。随后 Apache POI `WorkbookFactory` 在内存中打开工作簿。该上限约束解压字节数，无法限制对象分配、并发导入或工作簿打开时的堆峰值。上线前需在目标堆配置下验证实际模板、最大文件和并发负载。CSV 逐记录读取。CSV 先按 UTF-8 解码（含 BOM 剥离），UTF-8 非法时回退 GB18030 并在 `encoding` 字段如实记录。
 
 **受控测试包导入方式**：接口参数 `samplePackageCode`（枚举白名单：`NORMAL_SEED`、`HEADCOUNT_MISSING_ISSUES`、`RATIO_SUCCESSOR_ISSUES` 或岗位部门子集包），后端从 classpath `talent-samples/<code>/` 或配置的 `TALENT_SAMPLE_DIR` 固定文件名读取。**接口绝不接受前端传服务器文件路径字符串**。
 
@@ -1124,9 +1126,9 @@ CREATE TRIGGER trg_official_eval_append_only
 | 45001 | `INV_BATCH_NOT_FOUND` | 盘点批次不存在 | 按 id 查询 |
 | 45002 | `INV_SAMPLE_PACKAGE_UNKNOWN` | 指定的受控测试包编码不存在或不在白名单内 | `samplePackageCode` 非枚举 |
 | 45005 | `INV_IMPORT_EMPTY_OR_UNPARSEABLE` | 导入文件未解析到有效数据行，请核对模板与表头 | 文件空表/表头完全不符 |
-| 45006 | `INV_IMPORT_ROW_LIMIT_EXCEEDED` | 单表数据行数超过上限（20000 行），请拆分后再导入 | 防爆内存 |
+| 45006 | `INV_IMPORT_ROW_LIMIT_EXCEEDED` | 单表数据行数超过上限（20000 行），请拆分后再导入 | 数据行限制，内存边界见导入章节 |
 | 45010 | `INV_BATCH_LOCKED` | 当前盘点批次处于待审批、已审批或已归档锁定状态，不能修改数据 | 锁定期写操作 |
-| 45011 | `INV_FILE_PARSE_FAILED` | 盘点文件解析失败，请检查文件是否损坏或为支持的模板格式 | POI/CSV 解析异常 |
+| 45011 | `INV_FILE_PARSE_FAILED` | 盘点文件解析失败，请检查文件是否损坏或为支持的模板格式 | POI/CSV 解析异常或项目字段超长 |
 | 45012 | `INV_SCOPE_ROW_FORBIDDEN` | 文件中包含超出您管辖部门范围的数据行，已整批拒绝导入 | `R12` 部门越权（`data` 带前 50 个越权行号与部门码） |
 | 45020 | `INV_SUBMIT_PRECONDITION_FAILED` | 存在未处理的阻断问题或未说明的异常提示，暂不能提交审批 | 提交前检查（`data` 带计数） |
 | 45021 | `INV_CALIBRATION_REASON_REQUIRED` | 调整评价或保存校准项须填写校准分类、理由与依据说明（或当前未产生调整） | 校准保存校验 |
@@ -1343,7 +1345,7 @@ CREATE TRIGGER trg_official_eval_append_only
 
 | 指标项 | 目标值 / 约束 | 保障手段 |
 | --- | --- | --- |
-| 盘点导入与 12 条规则计算 | 2,000 员工行 + 200 岗位编制 + 500 后备行的 Excel，单批次导入+解析+规则+统计 P95 ≤ 8 秒（本机环境） | Apache POI SAX 流式读；批量 JDBC `batchUpdate` 插入 staging 与 issues（每批 500 条）；规则在内存一次加载本 revision 列表后纯 Java 分组计算，禁止循环内逐行查 SQL（防 N+1）；大事务边界清晰，文件网络/S3 上传在事务外完成，事务内只做 DB 写 |
+| 盘点导入与 12 条规则计算 | 2,000 员工行 + 200 岗位编制 + 500 后备行的 Excel，单批次导入+解析+规则+统计 P95 ≤ 8 秒（本机环境） | XLSX 展开量预检及 POI 工作簿读取；批量 JDBC `batchUpdate` 插入 staging 与 issues（每批 500 条）；规则在内存一次加载本 revision 列表后纯 Java 分组计算，禁止循环内逐行查 SQL（防 N+1）；大事务边界清晰，文件网络/S3 上传在事务外完成，事务内只做 DB 写 |
 | 数据范围树计算 | 单租户 ≤500 个部门，BFS 求管辖 `orgIds` <10ms | 一次查出本租户 `talent_orgs` 树在内存 BFS（无递归 N+1 SQL） |
 | 对练单轮交互延迟 | 服务端内部处理（不含用户思考）P95 目标 ≤12 秒（DeepSeek 正常响应时），超时上限 45s | 单轮仅 1 次主 LLM 调用（结构化输出）+ Milvus 本地检索（<150ms）+ Java 正则解锁（<1ms）；若超过阈值网络波动，前端保留输入可一键重试，不自动双倍扣费重发（用户手动重试复用同一 `clientTurnId`，服务端幂等保证若上次其实已入库则直接返回原轮次） |
 | AI 候选人单轮知识检索 | Top-K=5，本地 ONNX encode ~15–30ms + Milvus 查询 ~30ms | 复用现有单例 ONNX session；Milvus 客户端复用与 RLock 防并发重建（已加固） |
@@ -1496,7 +1498,7 @@ CREATE TRIGGER trg_official_eval_append_only
 - **出口门禁**：`C01–C09` 全部通过（含真实 TTS→ASR 回环、未解锁层不出现在接口/prompt、quote 逐字校验、手算总分误差 ≤0.1）；AI `test_coach_*` pytest 全绿；`UI-GJ-02/03/04` 截图与零 console 错误通过；原 M2 面试相关 E2E `e2e_m1_m2.py` 复跑无回归。
 
 #### G3（7–8 工作日，后端解析/规则可与 G2 并行）— 人才盘点闭环
-- **任务**：Apache POI SAX 解析与 CSV 解析、模板下载生成、敏感列忽略不入库、魔数/类型/行数校验、S3 原件留存；staging 只插行、`data_hash`（SHA-256 对规范化实体行排序后拼接计算，保证同内容同 hash）与 revision 递增；12 条规则处理器（每条一个独立类实现 `InventoryRule` 接口，Spring 注入 `List<InventoryRule>` 按 `ruleCode` 与配置启停执行，结构清晰可单测，**这才是真正的「可配置规则引擎」轻量实现**，比巨型 if-else 强得多）；`stats_snapshot` 与 `reconcile` 双口径、九宫格/梯队/后备矩阵计算与校准草案叠加预览；ACK、校准草稿、审批四动作与禁自审/快照 hash、批准事务建主档/写正式评价/导入已审批项目、6 张表触发器验证；AI `inventory_insight_graph` 与 `TALENT_INVENTORY_INSIGHT` Hub 任务；`AuditLogService` 第 7 源聚合；P05/P06/P07/P08 四页 + `admin-web` LogsView 增强。
+- **任务**：Apache POI 工作簿解析与 CSV 解析、模板下载生成、敏感列忽略不入库、魔数/类型/行数校验、S3 原件留存；staging 只插行、`data_hash`（SHA-256 对规范化实体行排序后拼接计算，保证同内容同 hash）与 revision 递增；12 条规则处理器（每条一个独立类实现 `InventoryRule` 接口，Spring 注入 `List<InventoryRule>` 按 `ruleCode` 与配置启停执行，结构清晰可单测，**这才是真正的「可配置规则引擎」轻量实现**，比巨型 if-else 强得多）；`stats_snapshot` 与 `reconcile` 双口径、九宫格/梯队/后备矩阵计算与校准草案叠加预览；ACK、校准草稿、审批四动作与禁自审/快照 hash、批准事务建主档/写正式评价/导入已审批项目、6 张表触发器验证；AI `inventory_insight_graph` 与 `TALENT_INVENTORY_INSIGHT` Hub 任务；`AuditLogService` 第 7 源聚合；P05/P06/P07/P08 四页 + `admin-web` LogsView 增强。
 - **出口门禁**：`I01–I12` 全过（独立脚本重算数字 100% 一致、触发器拒绝改删实测成功、并发审批只成功一次）；盘点规则单测覆盖每规则正反向边界；`UI-GJ-05/06/07` 截图全过；`e2e_m8.py`（含日志导出 CSV 与审计日志聚合）回归全绿。
 
 #### G4（5–6 工作日）— 员工发展与三环节贯通
@@ -1614,7 +1616,7 @@ guojin-talent-demo-package/
 | **D26** | 对练反馈算分方式 | LLM 只判锚点等级(1–5)与证据；Python/Java 按配置的锚点映射分与维度权重确定性加权算总分；合规扣分透明单列 | 备选：LLM 直接给 0–100 总分（不可复算、同对话多次评分漂移大，评委手算对不上会扣分），不推荐 | 待批准 |
 | **D27** | 对练人工复核与报告受众 | 面试官本人可看自己的训练反馈；复核意见只追加不改 AI 原报告；原 D8「求职者不可见报告」仅约束原招聘候选人 | 备选：把 D8 套用到对练学员身上 → 直接违背命题「面试官获得面试反馈」，明确不采用 | 待批准 |
 | **D28** | 语音与模拟边界 | ASR 转写后先给面试官确认/编辑再发送；语音不评分情绪语调；不做视频表情/非语言识别；报告与导出固定声明 | 备选：加第三方情绪/表情 API → 涉及额外计费、隐私风险与不可信标签，且违反不新增计费红线，明确不做 | 待批准 |
-| **D29** | 盘点数据导入与存储 | 主路径 `.xlsx` 多 Sheet / `.csv`（POI SAX + Commons CSV）；staging 只插不改保留原样行与行号；任何重传递增 `revision`；敏感列自动忽略不入库；正式评价表只插不改 + 触发器 | 备选：直接覆盖主表更新（导致原始统计无法复核、AI 误改难追溯），不采用 | 待批准 |
+| **D29** | 盘点数据导入与存储 | 主路径 `.xlsx` 多 Sheet / `.csv`（POI WorkbookFactory + Commons CSV）；staging 只插不改保留原样行与行号；任何重传递增 `revision`；敏感列自动忽略不入库；正式评价表只插不改 + 触发器 | 备选：直接覆盖主表更新（导致原始统计无法复核、AI 误改难追溯），不采用 | 待批准 |
 | **D30** | 人数不一致统计口径 | 默认按原始行口径展示且显示人数对账双栏（底表行数/去重数/上报数/编制数），所有百分比带分子分母；人数不一致规则默认 BLOCKER 须消除后才能提交正式审批 | 备选：系统自动以底表为准改掉上报数 → 掩盖数据问题且违背「统计与原始数据一致」，不采用 | 待批准 |
 | **D31** | 盘点审批层级 | P0 做「提交人 → 审批人」单级审批 + 禁自审 + 撤回/驳回重提；状态机预留多级扩展（若命题方确认需两级审批再在 G1 调整） | 备选：默认做两级会签（更真实但多一倍状态流转与 UI 工作量，且命题未强制要求多级） | 待批准（若命题方答复两级则改） |
 | **D32** | 员工本人发展意愿入口 | 在 `hr-web` 内提供 `/talent/my-development` 自服务页（凭 `talent_employees.bound_user_id=uid` 校验本人身份），不改 `h5-web` | 备选：让员工用 `SEEKER` 角色登 H5 → 员工不是求职者，语义混乱且要改 H5 定位，不推荐 | 待批准 |

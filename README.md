@@ -9,6 +9,8 @@ AI 驱动的智能招聘平台：招聘端 Web（PC）/ 应聘端 Web（H5）/ �
 > - [国金专项复验指南（数据口径、异常样例、离线与联调边界）](docs/guojin/专项复验指南.md)
 > - [国金验收报告（真实实测数据与截图索引）](docs/ACCEPTANCE_GUOJIN.md) · [执行台账](docs/guojin/STATUS.md)
 >
+> **复验入口**　先运行 `python3 -B scripts/e2e/run_all_gj_e2e.py --profile offline --with-ui --dry-run` 查看计划。按 [V2 隔离联调](docs/guojin/V2实施与验收.md#隔离联调) 准备两套空白环境，再分别用 `--fixture`、`--out`、`--with-ui` 和 `--require-full` 实跑。旧演示脚本会初始化数据，无法作为空白验收栈。各阶段由编排器传入本轮临时上下文。
+>
 > **分支说明**：国金改造全部在 `guojin` 分支；`main` 保持原招聘平台代码。切换分支后请按所选模式构建再启动。
 >
 > **运行与切换**（4 个脚本均为纯 ASCII，Windows PowerShell 5.1 / PowerShell 7 均可直接执行；启动前确保 `ai-service/.env` 已配 `DEEPSEEK_API_KEY`）：

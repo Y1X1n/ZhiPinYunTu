@@ -71,7 +71,7 @@
 
 ### 4.1 测试脚本与执行顺序
 
-统一入口：`scripts/e2e/run_all_gj_e2e.py`（默认顺序 `bootstrap → g1 → g3 → g4 → g2 → flow`；`g1`/`g3` 为**零 LLM 成本的确定性测试**，若失败会提前中止，避免在确定性底座出错时白烧 DeepSeek token）。盘点在线 AI 洞察单独脚本 `e2e_talent_inv_insight.py` 验证。
+历史版本统一入口：`scripts/e2e/run_all_gj_e2e.py`（默认顺序 `bootstrap → g1 → g3 → g4 → g2 → flow`；`g1`/`g3` 为**零 LLM 成本的确定性测试**，若失败会提前中止，避免在确定性底座出错时白烧 DeepSeek token）。盘点在线 AI 洞察单独脚本 `e2e_talent_inv_insight.py` 验证。
 
 ### 4.2 宿主机进程联调模式（11 Java 跑宿主机 + AI uvicorn 8200 + Vite，在线 DeepSeek）
 
@@ -240,33 +240,14 @@ Docker 首轮在线 E2E **并非直接通过**：首轮结果为 `flow` 10/10 �
 
 > 切换注意：Docker 全栈模式给 Kafka 增加了容器内监听 `kafka:19092` 并保留宿主机 `localhost:9092`；`start-local.ps1` 会按 `deploy/docker-compose.yml` 将 Kafka 重置回宿主机单监听。因此从 Docker 模式切回本地模式前，先执行 `stop-docker-demo.ps1` 再执行 `start-local.ps1`（脚本内已自动先清理宿主机进程；若先起本地模式则先 `stop-local.ps1` 再 `start-docker-demo.ps1`，`start-docker-demo.ps1` 已内置调用 `stop-local.ps1`）。
 
-### 9.2 手动复现各验收套件命令（Docker 全栈已启动时）
+### 9.2 复验本分支
+
+历史记录中的独立脚本、`--base-url` 和复用演示栈的方式已停用。见 [V2 实施与验收](guojin/V2实施与验收.md#隔离联调)。仅在获准的空白环境中运行第二条命令，每轮使用不同的环境、输出和本轮专用配置。
 
 ```powershell
-# 1. 启动 Docker 全栈（首次约 5~10 分钟构建镜像，之后增量秒级到分钟级）
-powershell -ExecutionPolicy Bypass -File scripts/guojin/start-docker-demo.ps1 -SkipBuild
-
-# 2. 一键跑国金 E2E（先零成本 g1/g3，再真实 DeepSeek g4/g2/flow）+ UI
 $py = "ai-service/.venv/Scripts/python.exe"
-& $py -X utf8 scripts/e2e/auth_sweep_guojin.py
-& $py -X utf8 scripts/e2e/run_all_gj_e2e.py --base-url http://127.0.0.1:18080
-& $py -X utf8 scripts/e2e/e2e_talent_inv_insight.py
-$env:GJ_GATEWAY_URL="http://127.0.0.1:18080"
-$env:GJ_HR_BASE="http://localhost:5173"
-$env:GJ_ADMIN_BASE="http://localhost:5175"
-node scripts/e2e/ui_check_talent.mjs
-
-# 3. 显式离线规则模式（Docker 中只切 talent 容器，其他容器不动）
-#    注：compose.app.yml 已为 ai-service 配置 env_file 读取 ../ai-service/.env，直接执行 docker compose 也会自动带 Key
-cd deploy
-$env:TALENT_OFFLINE_RULE_MODE="true"
-docker compose -f docker-compose.yml -f compose.app.yml up -d --no-deps zpy-talent-service
-cd ..
-& $py -X utf8 scripts/e2e/offline_mode_smoke.py
-# 切回在线
-cd deploy
-$env:TALENT_OFFLINE_RULE_MODE="false"
-docker compose -f docker-compose.yml -f compose.app.yml up -d --no-deps zpy-talent-service
+& $py -B -X utf8 scripts/e2e/run_all_gj_e2e.py --profile offline --with-ui --dry-run
+& $py -B -X utf8 scripts/e2e/run_all_gj_e2e.py --profile offline --with-ui --require-full --fixture $env:GJ_FIXTURE --out $env:GJ_OUT
 ```
 
 ### 9.3 方案与设计文档清单
