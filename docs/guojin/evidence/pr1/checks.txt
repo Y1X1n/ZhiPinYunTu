@@ -1,0 +1,63 @@
+Java modules with tests 12. Total 2070. Failures 0. Errors 0. Skipped 0.
+scripts2
+Ran 39 tests in 0.028s
+OK
+nomodel
+84 passed, 1 deselected in 3.88s
+mvreviewafter
+Fresh Milvus gjtest-1a804e3362e443ef-milvus network=none
+85 passed in 28.51s
+PASS two unrelated recruitment vectors unchanged
+pgfinalreview
+PASS Flyway V1 to V6 on blank PostgreSQL
+PASS H1 offline missing rule and invalid callback failed with audits, both retried, stale ignored
+PASS E04 double approval 2 responses, 1 approval, 1 audit, 120 unique evaluations; self, withdrawal, stale, hash, scope rejected
+PASS E04/E05 rollback at audit, retry, two approved sources per project, changed project rejected; projects=30
+PASS G01/G02 legacy + same-event race + conflicting completions + reopen + employee feedback: 5 rows, 5 audits, immutable draft
+PASS D03 real offline generation, 16 combinations: 12 insufficient rejected, 3 partial, 1 sufficient
+PASS D01/D03/D04 invalid ref, two writers, one conflict, confirmed unchanged original, self and unrelated views, export, summary-only
+PASS E01/E02/F03 sizes 49/50/51, 35 visible IB rows, hidden counts, old array read, large group rollback, RAW 120/119 and preview 118
+PASS H2 SELF unverified, submit unchanged, approve verified same ID, development lineage and scope
+E03 sha256=4ad55b7f23a9d71587acd220cb6bd6d36c9176f0e60127f25850f91ca1923cc9 bytes=88809 rows=2000/200/500; file and identity adapters mocked, no transport
+E03 batch=12 warmup=true ms=481 sqlCalls=30 sqlMs=91.8
+E03 batch=13 warmup=true ms=446 sqlCalls=30 sqlMs=121.5
+E03 batch=14 warmup=true ms=309 sqlCalls=30 sqlMs=86.0
+E03 batch=15 warmup=false ms=390 sqlCalls=30 sqlMs=118.0
+E03 batch=16 warmup=false ms=350 sqlCalls=30 sqlMs=89.0
+E03 batch=17 warmup=false ms=314 sqlCalls=30 sqlMs=110.5
+E03 batch=18 warmup=false ms=395 sqlCalls=30 sqlMs=110.1
+E03 batch=19 warmup=false ms=380 sqlCalls=30 sqlMs=143.0
+E03 batch=20 warmup=false ms=391 sqlCalls=30 sqlMs=153.6
+E03 batch=21 warmup=false ms=309 sqlCalls=30 sqlMs=130.2
+E03 batch=22 warmup=false ms=269 sqlCalls=30 sqlMs=92.9
+E03 batch=23 warmup=false ms=251 sqlCalls=30 sqlMs=108.0
+E03 batch=24 warmup=false ms=224 sqlCalls=30 sqlMs=84.9
+E03 batch=25 warmup=false ms=251 sqlCalls=30 sqlMs=82.0
+E03 batch=26 warmup=false ms=319 sqlCalls=30 sqlMs=121.4
+E03 batch=27 warmup=false ms=358 sqlCalls=30 sqlMs=143.8
+E03 batch=28 warmup=false ms=271 sqlCalls=30 sqlMs=115.5
+E03 batch=29 warmup=false ms=260 sqlCalls=30 sqlMs=101.4
+E03 batch=30 warmup=false ms=267 sqlCalls=30 sqlMs=90.5
+E03 batch=31 warmup=false ms=254 sqlCalls=30 sqlMs=101.2
+E03 batch=32 warmup=false ms=235 sqlCalls=30 sqlMs=85.1
+E03 batch=33 warmup=false ms=240 sqlCalls=30 sqlMs=95.2
+E03 batch=34 warmup=false ms=259 sqlCalls=30 sqlMs=105.2
+E03 measured=20 p95Ms=391 peakHeapMiB=393
+PASS E01/E02 20000 R02 / 0 inline IDs / 200 ordered pages, oversized rollback 45006, totalMs=12768 peakHeapMiB=702
+PASS B02/B03 Java DTOs + PG lookup, latest-3 blocked, exact historical sources verified, wrong revision rejected, assertions= 23
+ui
+STAR SUMMARY n=30 exact=30 targetHit=24/24 targetMissing=0 extraCases=0 controlHit=0/6
+PASS exact frozen reference and 6 invalid drawer cases
+PASS independent action statuses, deadlines, reversed history, legacy and employee isolation
+PASS RAW 120 rows / 119 eligible; exclusions visible; official disabled
+PASS DEDUP_PREVIEW 118 rows / 118 eligible; 1 duplicate and 1 blank explained
+PASS delayed draft response cannot replace RAW
+PASS coach weighted score 65 and discrepancy warning
+PASS PARTIAL warning and frozen gap visible
+PASS approved fixture: official mode displays 120 employees without inferring nomination gaps
+PASS manager and employee pages: one overdue, one done, feedback linked with no status fields
+PASS no external requests or uncaught browser exceptions
+web2
+apps/h5-web build: Done
+apps/admin-web build: Done
+apps/hr-web build: Done

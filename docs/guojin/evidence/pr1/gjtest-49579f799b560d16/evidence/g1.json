@@ -1,0 +1,41 @@
+{
+  "name": "g1",
+  "status": "PASS",
+  "exitCode": 0,
+  "cases": [
+    {
+      "id": "K01",
+      "assertions": 18,
+      "status": "PASS"
+    },
+    {
+      "id": "K02",
+      "assertions": 8,
+      "status": "PASS"
+    },
+    {
+      "id": "K03",
+      "assertions": 14,
+      "status": "PASS"
+    },
+    {
+      "id": "K04",
+      "assertions": 3,
+      "status": "PASS"
+    },
+    {
+      "id": "K05",
+      "assertions": 30,
+      "status": "PASS"
+    },
+    {
+      "id": "K06",
+      "assertions": 2,
+      "status": "PASS"
+    }
+  ],
+  "passed": 75,
+  "failed": 0,
+  "elapsedMs": 2636,
+  "runId": "gjtest-49579f799b560d16"
+}

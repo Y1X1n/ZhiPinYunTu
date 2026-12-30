@@ -1,0 +1,31 @@
+{
+  "name": "flow",
+  "status": "PASS",
+  "exitCode": 0,
+  "cases": [
+    {
+      "id": "F01",
+      "assertions": 4,
+      "status": "PASS"
+    },
+    {
+      "id": "F02",
+      "assertions": 2,
+      "status": "PASS"
+    },
+    {
+      "id": "F03",
+      "assertions": 25,
+      "status": "PASS"
+    },
+    {
+      "id": "F04",
+      "assertions": 4,
+      "status": "PASS"
+    }
+  ],
+  "passed": 35,
+  "failed": 0,
+  "elapsedMs": 842,
+  "runId": "gjtest-ab093bce4322ca31"
+}

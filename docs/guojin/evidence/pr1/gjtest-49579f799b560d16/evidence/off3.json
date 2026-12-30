@@ -1,0 +1,21 @@
+{
+  "name": "off3",
+  "status": "PASS",
+  "exitCode": 0,
+  "cases": [
+    {
+      "id": "OFF-3-DRAFT",
+      "assertions": 11,
+      "status": "PASS"
+    },
+    {
+      "id": "OFF-3-NEED",
+      "assertions": 3,
+      "status": "PASS"
+    }
+  ],
+  "passed": 14,
+  "failed": 0,
+  "elapsedMs": 338,
+  "runId": "gjtest-49579f799b560d16"
+}
