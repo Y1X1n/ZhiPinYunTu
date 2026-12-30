@@ -8,6 +8,7 @@ import com.zhipinyuntu.common.error.CommonErrorCode;
 import com.zhipinyuntu.common.trace.TraceContext;
 import com.zhipinyuntu.talent.audit.TalentAuditService;
 import com.zhipinyuntu.talent.coach.CoachConstants;
+import com.zhipinyuntu.talent.rulecfg.RuleConfigValidator;
 import com.zhipinyuntu.talent.coach.JsonSupport;
 import com.zhipinyuntu.talent.coach.domain.CoachSessionRow;
 import com.zhipinyuntu.talent.coach.repository.CoachJdbcRepository;
@@ -104,6 +105,7 @@ public class CoachInternalService {
         Map<String, Object> scenarioSnapshot = JsonSupport.parseMap(session.scenarioSnapshotJson());
         scenarioSnapshot.remove("clientRequestKey");
         scenarioSnapshot.remove("lockedScoreRule");
+        scenarioSnapshot.remove("scoreRuleVersion");
         if (!scenarioSnapshot.containsKey("scenarioName")) {
             scenarioSnapshot.put("scenarioName", scenarioSnapshot.getOrDefault("name", "对练场景"));
         }
@@ -154,16 +156,28 @@ public class CoachInternalService {
     }
 
     private Map<String, Object> loadRawRuleConfig(CoachSessionRow session) {
-        Object locked = JsonSupport.parseMap(session.scenarioSnapshotJson()).get("lockedScoreRule");
-        if (locked instanceof Map<?, ?> value) {
-            return JsonSupport.asMap(value);
+        var snapshot = JsonSupport.parseMap(session.scenarioSnapshotJson());
+        Map<String, Object> config;
+        if (snapshot.get("lockedScoreRule") instanceof Map<?, ?> value) {
+            config = JsonSupport.asMap(value);
+        } else {
+            String raw = session.ruleConfigId() == null ? null
+                    : repo.findRuleConfigJson(session.companyId(), session.ruleConfigId());
+            if (raw == null || raw.isBlank()) {
+                throw new BizException(CommonErrorCode.PARAM_INVALID, "未找到会话锁定的评分方案");
+            }
+            config = JsonSupport.parseMap(raw);
         }
-        String raw = session.ruleConfigId() == null ? null
-                : repo.findRuleConfigJson(session.companyId(), session.ruleConfigId());
-        if (raw == null || raw.isBlank()) {
-            throw new BizException(CommonErrorCode.PARAM_INVALID, "未找到会话锁定的评分方案");
+        if (!snapshot.containsKey("scoreRuleVersion")) {
+            // Before v2 only numeric top-level rates affected the metrics. Preserve that
+            // calculation on retry, without modifying the saved rule or consulting the latest one.
+            config = new LinkedHashMap<>(config);
+            for (String key : List.of("sensitiveDeductionPerHit", "promiseDeductionPerHit")) {
+                int rate = config.get(key) instanceof Number n ? Math.max(0, Math.min(100, n.intValue())) : 10;
+                config.put(key, rate);
+            }
         }
-        return JsonSupport.parseMap(raw);
+        return RuleConfigValidator.coachFields(config);
     }
 
     // ------------------------------------------------------------------

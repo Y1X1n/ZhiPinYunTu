@@ -89,12 +89,13 @@ class CoachProbeRegressionTest {
     @Test
     void anticipatedGainsAreNotRealisedOutcomes() {
         var engine = new CoachRuleEngine();
-        for (String question : List.of("原本预期提升多少", "预计提升多少", "目标是改善多少", "预期能缩短多少时间")) {
+        for (String question : List.of("原本预期提升多少", "预计提升多少", "目标是改善多少", "预期能缩短多少时间",
+                "预计上线后提升多少", "预期转化率提升多少", "上线后预计提升多少", "预计上线后转化率提升多少")) {
             assertThat(engine.matchTriggerTags(question, Map.of())).as(question).containsExactly("T_GOAL");
         }
         assertThat(engine.matchTriggerTags("实际提升了多少", Map.of())).containsExactly("R_QUANTIFIED_RESULT");
         for (String q : List.of("原本预期是多少，实际提升了多少", "原本预期提升多少，最终结果怎么样",
-                "原本预期提升多少而实际提升了多少")) {
+                "原本预期提升多少而实际提升了多少", "预计提升5%，实际提升3%", "预计上线后提升5%实际提升3%")) {
             assertThat(engine.matchTriggerTags(q, Map.of())).as(q)
                     .containsExactlyInAnyOrder("T_GOAL","R_QUANTIFIED_RESULT");
         }

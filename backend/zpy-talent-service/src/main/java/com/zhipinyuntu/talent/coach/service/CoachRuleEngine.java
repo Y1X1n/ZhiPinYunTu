@@ -29,7 +29,7 @@ public class CoachRuleEngine {
     // 触发标签匹配与解锁
     // ------------------------------------------------------------------
 
-    public static final String MATCHER_VERSION = "star-clause-4";
+    public static final String MATCHER_VERSION = "star-clause-5";
     private static final Pattern PAUSE = Pattern.compile(
             "^(?:请|我们|咱们|这次|这里)*(?:先不|暂不|暂时不|不用|不必|别|不再)(?:聊|谈|说|提|问|讨论|介绍|展开|回答|考虑|看)"
             + "|^(?:等会|待会|稍后|下一轮|以后|下次|一会儿).{0,8}(?:再|我来|我们来)"
@@ -39,7 +39,8 @@ public class CoachRuleEngine {
             "(?:最初|当初|当时).{0,8}(?:为何|缘何|为什么)|(?:处于|正值).{0,6}(?:阶段|时期|环境)");
     private static final Pattern TARGET = Pattern.compile("验收标准|交付标准|预期(?:值|目标|标准|指标)|(?:原本|最初|之前|当初)预期|约定|计划达到|考核要求|初始目标");
     private static final Pattern EXPECTED_CHANGE = Pattern.compile(
-            "(?:预期|预计|计划|目标|期望)(?:是|要|能|将|可以|能够|需要|会|有望|希望|达到|把.{1,8}){0,3}"
+            "(?:(?:上线|改造|发布|交付)后)?(?:预期|预计|计划|目标|期望)"
+            + "(?:(?!实际|最终|结果|成效|效果|已经|但|而)[一-龥a-zA-Z0-9]){0,14}?"
             + "(?:提升|提高|缩短|改善|增加|增长|降低|下降|减少|变化|上升)");
     private static final Pattern ACTION = Pattern.compile(
             "你(?:是)?(?:如何|怎样|怎么|做了哪些)(?!看|想|评价|理解|认为)|你.{0,5}(?:亲手|亲自|独立|亲身)|哪些.{0,12}由你");
@@ -519,13 +520,7 @@ public class CoachRuleEngine {
                                                        int baseAttractionDeduction) {
         Map<String, Object> cfg = rawConfigJson != null && !rawConfigJson.isBlank()
                 ? JsonSupport.parseMap(rawConfigJson) : new LinkedHashMap<>();
-        // 兼容嵌套在 coachScore 下的旧格式
-        if (cfg.get("weights") == null && cfg.get("coachScore") instanceof Map<?, ?> nested) {
-            Map<String, Object> inner = JsonSupport.asMap(nested);
-            for (Map.Entry<String, Object> e : inner.entrySet()) {
-                cfg.putIfAbsent(e.getKey(), e.getValue());
-            }
-        }
+        cfg = RuleConfigValidator.coachFields(cfg);
         Map<String, Object> weights = new LinkedHashMap<>();
         Map<String, Object> rawWeights = JsonSupport.asMap(cfg.get("weights"));
         for (String dim : CoachConstants.DIMENSION_CODES) {
@@ -570,16 +565,10 @@ public class CoachRuleEngine {
     }
 
     public int deductionParam(String rawConfigJson, String key, int defaultValue) {
-        return perHit(JsonSupport.parseMap(rawConfigJson), key, defaultValue);
+        return perHit(RuleConfigValidator.coachFields(JsonSupport.parseMap(rawConfigJson)), key, defaultValue);
     }
 
     static int perHit(Map<String, Object> cfg, String key, int defaultValue) {
-        if (!cfg.containsKey(key) && cfg.get("coachScore") instanceof Map<?, ?> nested) {
-            cfg = JsonSupport.asMap(nested);
-        }
-        if (!cfg.containsKey(key) && cfg.get("compliance") instanceof Map<?, ?> nested) {
-            cfg = JsonSupport.asMap(nested);
-        }
         var value = configured(cfg, key, defaultValue);
         if (value.compareTo(BigDecimal.valueOf(100)) > 0 || value.stripTrailingZeros().scale() > 0) {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "每次扣分应为 0–100 之间的整数");

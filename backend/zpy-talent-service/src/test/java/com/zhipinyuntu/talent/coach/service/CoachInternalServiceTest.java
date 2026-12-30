@@ -495,6 +495,8 @@ class CoachInternalServiceTest {
         assertThat(com.zhipinyuntu.talent.rulecfg.RuleConfigValidator.validate("COACH_SCORE",config)).isEmpty();
         assertThat(new com.zhipinyuntu.talent.rulecfg.CoachScoreRuleTrialRunner()
                 .trialRun(CID,0,config).get("overallScore")).isEqualTo(40.0);
+        assertThat(new com.zhipinyuntu.talent.rulecfg.CoachScoreRuleTrialRunner()
+                .trialRun(CID,0,Map.of("coachScore",config)).get("overallScore")).isEqualTo(40.0);
         config.remove("trialInput");
         when(repo.findRuleConfigJson(CID,8L)).thenReturn(JsonSupport.toJson(config));
         when(repo.updateReportResultDone(eq(SID),anyString(),any(),anyString(),anyString(),anyString(),
@@ -566,5 +568,24 @@ class CoachInternalServiceTest {
             }
         }
         verifyNoInteractions(docRepo);
+    }
+
+    @Test
+    void preUpgradeSnapshotKeepsItsOldEffectiveDeductionsWithoutReadingNewRules() {
+        for (boolean frozen : List.of(true,false)) {
+            CoachSessionRow row = spy(session(SID,"GENERATING_REPORT","PENDING",2,3,"old"));
+            var rule = Map.of("weights",CoachConstants.DEFAULT_WEIGHTS,"sensitiveDeductionPerHit",2.5,
+                    "compliance",Map.of("promiseDeductionPerHit",4.5));
+            if (frozen) {
+                doReturn(JsonSupport.toJson(Map.of("lockedScoreRule",rule))).when(row).scenarioSnapshotJson();
+            } else {
+                when(repo.findRuleConfigJson(CID,8L)).thenReturn(JsonSupport.toJson(rule));
+            }
+            when(repo.findSessionGlobal(SID)).thenReturn(row);
+            var input = service.buildEvalInput(SID,"old");
+            var snapshot = JsonSupport.asMap(input.get("ruleConfigSnapshot"));
+            assertThat(snapshot).containsEntry("sensitiveDeductionPerHit",2).containsEntry("promiseDeductionPerHit",10);
+            if (frozen) verify(repo,never()).findRuleConfigJson(anyLong(),anyLong());
+        }
     }
 }

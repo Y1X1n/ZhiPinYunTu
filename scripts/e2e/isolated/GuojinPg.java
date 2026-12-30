@@ -198,11 +198,14 @@ public final class GuojinPg {
                 INSERT INTO talent_svc.talent_coach_sessions(company_id,interviewer_user_id,scenario_id,resume_source,
                     resume_snapshot,kb_package_id,rule_config_id,scenario_snapshot,candidate_persona_snapshot,mode,status,turn_count,
                     active_report_token,report_status)
-                VALUES(2,101,:scenario,'CUSTOM','{}',1,999999,'{"lockedScoreRule":{"weights":{"COVERAGE":25}}}',
+                VALUES(2,101,:scenario,'CUSTOM','{}',1,999999,'{"lockedScoreRule":{"weights":{"COVERAGE":25},"sensitiveDeductionPerHit":2.5,"compliance":{"promiseDeductionPerHit":3.5}}}',
                     '{}','FREE','GENERATING_REPORT',2,'first','PENDING') RETURNING id
                 """).param("scenario",scenario).query(Long.class).single();
         var input=internal.buildEvalInput(online,"first");
         check(!((Map<?,?>)input.get("scenarioSnapshot")).containsKey("lockedScoreRule"),"internal snapshot excluded");
+        var legacy=(Map<?,?>)input.get("ruleConfigSnapshot");
+        check(Integer.valueOf(2).equals(legacy.get("sensitiveDeductionPerHit")) &&
+                Integer.valueOf(10).equals(legacy.get("promiseDeductionPerHit")),"legacy rates changed");
         var bad=json.valueToTree(Map.of("taskToken","first","status","DONE",
                 "dimensionScores",List.of(Map.of("dimensionCode","COVERAGE","adjustedScore",101))));
         reject(10002,()->internal.applyReportResult(online,bad));
@@ -220,7 +223,8 @@ public final class GuojinPg {
         Map<String,Object> weights=Map.of("COVERAGE"," 40 ","STAR_PROBE",15,"QUESTION_QUALITY","15",
                 "ANCHOR_FEEDBACK",15,"ATTRACTION_COMPLIANCE","15");
         db.sql("UPDATE talent_svc.talent_rule_configs SET status='PUBLISHED',config_json=CAST(:cfg AS jsonb) WHERE id=:id")
-            .param("cfg",json.writeValueAsString(Map.of("weights",weights))).param("id",rule).update();
+            .param("cfg",json.writeValueAsString(Map.of("weights",weights,
+                    "compliance",Map.of("promiseDeductionPerHit"," 7 ")))).param("id",rule).update();
         long created=id(service.createSession(Map.of("scenarioId",scenario,
                 "customResumeSnapshot",Map.of("summary","合成对练资料")),"frozen-score-check"));
         db.sql("UPDATE talent_svc.talent_rule_configs SET config_json='{}',status='ARCHIVED' WHERE id=:id")
@@ -241,7 +245,9 @@ public final class GuojinPg {
         check(!first.equals(next),"retry reused original task");
         verify(events).publishCompleted(created,next);
         check(Boolean.FALSE.equals(internal.buildEvalInput(created,first).get("applied")),"old input while new pending");
-        check(internal.buildEvalInput(created,next).containsKey("ruleConfigSnapshot"),"new input missing");
+        var fresh=internal.buildEvalInput(created,next);
+        check(Integer.valueOf(7).equals(((Map<?,?>)fresh.get("ruleConfigSnapshot")).get("promiseDeductionPerHit")),
+                "new normalized rate lost");
         check(Boolean.FALSE.equals(internal.applyReportResult(created,invalid).get("applied")),"stale error ignored");
         var good=json.createObjectNode().put("status","DONE").put("taskToken",next).put("overallScore",40);
         good.putObject("report").put("summary","模拟复盘");
@@ -263,8 +269,10 @@ public final class GuojinPg {
             check(num("SELECT count(*) FROM talent_svc.talent_audit_events WHERE target_id='"+created+
                     "' AND action='COACH_REPORT_"+action+"'")==1,"unique audit "+action);
         }
+        System.out.println("PASS H1 old rates 2/10 and new nested 7, stale input before/after DONE leaves metrics unchanged");
         // A second session loses its callback. No external service or wall-clock wait is necessary.
-        db.sql("UPDATE talent_svc.talent_rule_configs SET status='PUBLISHED' WHERE id=:id").param("id",rule).update();
+        db.sql("UPDATE talent_svc.talent_rule_configs SET status='PUBLISHED',config_json=CAST(:cfg AS jsonb) WHERE id=:id")
+                .param("cfg",json.writeValueAsString(Map.of("weights",weights))).param("id",rule).update();
         long stalled=id(service.createSession(Map.of("scenarioId",scenario,
                 "customResumeSnapshot",Map.of("summary","模拟超时")),"delivery-recovery"));
         service.startSession(stalled);

@@ -24,7 +24,7 @@ public class CoachScoreRuleTrialRunner implements RuleTrialRunner {
 
     @Override
     public Map<String, Object> trialRun(long companyId, long batchId, Map<String, Object> configJson) {
-        Map<String, Object> config = configJson == null ? DefaultRuleConfigs.coachScore() : configJson;
+        Map<String, Object> config = configJson == null ? DefaultRuleConfigs.coachScore() : RuleConfigValidator.coachFields(configJson);
         Map<String, Object> defaults = DefaultRuleConfigs.coachScore();
         Map<String, Object> weights = mapOrDefault(config.get("weights"), defaults.get("weights"));
         Map<String, Object> names = mapOrDefault(config.get("dimensionNames"), defaults.get("dimensionNames"));

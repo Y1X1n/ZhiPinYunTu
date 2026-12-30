@@ -10,6 +10,7 @@ import com.zhipinyuntu.talent.auth.TalentAccessGuard;
 import com.zhipinyuntu.talent.auth.TalentContext;
 import com.zhipinyuntu.talent.auth.TalentPermissionCatalog;
 import com.zhipinyuntu.talent.coach.CoachConstants;
+import com.zhipinyuntu.talent.rulecfg.RuleConfigValidator;
 import com.zhipinyuntu.talent.coach.JsonSupport;
 import com.zhipinyuntu.talent.coach.client.CoachAiClient;
 import com.zhipinyuntu.talent.coach.domain.CoachSessionRow;
@@ -357,6 +358,12 @@ public class CoachService {
                 throw new BizException(TalentErrorCode.TALENT_RULE_CONFIG_MISSING, "场景须绑定本企业已发布的对练评分方案");
             }
 
+            var scoreRule = RuleConfigValidator.coachFields(JsonSupport.parseMap(lockedRule));
+            var errors = RuleConfigValidator.validate("COACH_SCORE", scoreRule);
+            if (!errors.isEmpty()) {
+                throw new BizException(TalentErrorCode.TALENT_RULE_CONFIG_MISSING, "评分规则不可用，请重新发布：" + errors.get(0));
+            }
+
             Long candidateProfileId = JsonSupport.longOrNull(safeBody.get("candidateProfileId"));
             Map<String, Object> customResume = safeBody.get("customResumeSnapshot") instanceof Map<?, ?>
                     ? JsonSupport.asMap(safeBody.get("customResumeSnapshot"))
@@ -473,7 +480,8 @@ public class CoachService {
             scenarioSnapshot.put("mode", mode);
             scenarioSnapshot.put("kbPackageId", kbPackageId);
             scenarioSnapshot.put("ruleConfigId", ruleConfigId);
-            scenarioSnapshot.put("lockedScoreRule", JsonSupport.parseMap(lockedRule));
+            scenarioSnapshot.put("lockedScoreRule", scoreRule);
+            scenarioSnapshot.put("scoreRuleVersion", 2);
             scenarioSnapshot.put("matcherVersion", CoachRuleEngine.MATCHER_VERSION);
             if (requestKey != null) {
                 scenarioSnapshot.put("clientRequestKey", requestKey);
