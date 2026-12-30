@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """显式离线规则模式（TALENT_OFFLINE_RULE_MODE=true）实测：全流程可用且明确标注模板/离线来源，不伪装 LLM。
-
-前置：zpy-talent-service 以 TALENT_OFFLINE_RULE_MODE=true 启动，且 bootstrap_guojin_demo.py 已生成演示上下文。
+仅由 run_all_gj_e2e.py 在隔离栈中运行。请用 --only 选择阶段并补齐依赖。
 """
 from __future__ import annotations
 
@@ -116,4 +115,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from gj_run import run_stage
+    raise SystemExit(run_stage(main, 'off1','off2','off3'))

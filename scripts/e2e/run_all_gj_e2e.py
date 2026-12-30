@@ -3,6 +3,7 @@
 import argparse
 from datetime import datetime, timezone
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -69,6 +70,20 @@ def check_fixture(f,profile,ui):
         raise Blocked("invalid fixture employee")
 
 
+def internal_host(project, container):
+    network = project + '-isolated'
+    internal = subprocess.check_output(
+        ['docker','network','inspect','--format','{{.Internal}}',network],text=True,timeout=10).strip()
+    links = json.loads(subprocess.check_output(
+        ['docker','inspect','--format','{{json .NetworkSettings.Networks}}',container],text=True,timeout=10))
+    if internal != 'true' or set(links) != {network}:
+        raise Blocked('requires an isolated Docker network')
+    addr = ipaddress.IPv4Address(links[network]['IPAddress'])
+    if not addr.is_private or addr.is_loopback or addr.is_unspecified or addr.is_link_local:
+        raise Blocked('invalid isolated address')
+    return str(addr)
+
+
 def preflight(f,ui):
     commit = subprocess.check_output(['git','rev-parse','HEAD'],cwd=HERE,text=True).strip()
     if commit!=f['buildCommit'] or subprocess.check_output(['git','status','--porcelain'],cwd=HERE):
@@ -87,7 +102,9 @@ def preflight(f,ui):
                                          stderr=subprocess.DEVNULL,timeout=15).split()
         if fields != [project,commit,f['profile'],'healthy']:
             raise Blocked("unverified dependency: "+part)
-        if part in ('gateway','ai','hr','admin'):
+        if f.get('networkMode') == 'internal':
+            internal_host(project,name)
+        elif part in ('gateway','ai','hr','admin'):
             bindings = subprocess.check_output(['docker','port',name],text=True,timeout=10).splitlines()
             if not any(s.endswith(' -> 127.0.0.1:'+str(f[part+'Port'])) for s in bindings):
                 raise Blocked("unverified port: "+part)
@@ -108,6 +125,23 @@ def preflight(f,ui):
     if db.strip()!='t':
         raise Blocked('migrations or empty talent fixture not verified')
     return commit
+
+
+def safe_error(raw):
+    # Persist source location and exception class only, never raw HTTP payloads or credentials.
+    tail=(raw or b'')[-8192:].decode('utf8','replace')
+    frames=re.findall(r'File "([^"]+)", line (\d+)',tail)
+    kinds=re.findall(r'^([A-Za-z.]+(?:Error|Exception|Timeout|Blocked))[:\n]',tail,re.M)
+    for path,line in reversed(frames):
+        name=Path(path).name
+        if name.endswith('.py') and name in {p.name for p in HERE.glob('*.py')}:
+            return dict(file=name,line=int(line),kind=kinds[-1] if kinds else 'ChildError')
+    return {}
+
+
+def count_results(cases, failures):
+    failed=len(failures) if failures else sum(c['status']=='FAIL' for c in cases)
+    return max(0,sum(c['assertions'] for c in cases)-failed),failed
 
 
 def execute(args,steps,fixture):
@@ -135,15 +169,26 @@ def execute(args,steps,fixture):
                'PYTHONDONTWRITEBYTECODE':'1','NO_PROXY':'127.0.0.1,localhost'}
         for role in ('gateway','ai','hr','admin'):
             if role+'Port' in fixture:
-                env['GJ_'+role.upper()+'_URL']='http://127.0.0.1:'+str(fixture[role+'Port'])
+                host = '127.0.0.1'
+                if fixture.get('networkMode') == 'internal':
+                    # Resolve only after the preflight verified ownership and an empty tenant.
+                    continue
+                env['GJ_'+role.upper()+'_URL']='http://'+host+':'+str(fixture[role+'Port'])
 
         def stage(key):
             row = manifest['stages'][steps.index(key)]
             t = time.monotonic()
-            rc,cases = 0,[]
+            rc,cases,failures = 0,[],[]
             try:
                 if key=='preflight':
                     manifest['sourceCommit']=preflight(fixture,'ui' in steps)
+                    if fixture.get('networkMode') == 'internal':
+                        for role in ('gateway','ai','hr','admin'):
+                            if role+'Port' in fixture:
+                                host=internal_host(run_id,run_id+'-'+role)
+                                env['GJ_'+role.upper()+'_URL']='http://'+host+':'+str(fixture[role+'Port'])
+                    if os.getenv('GJ_FIXTURE_INTERNAL'):
+                        env['INTERNAL_TOKEN']=os.environ['GJ_FIXTURE_INTERNAL']
                     cases = [dict(id=i,status='PASS',assertions=1) for i in expected[key]]
                 else:
                     env['GJ_STAGE']=key
@@ -152,10 +197,26 @@ def execute(args,steps,fixture):
                         cmd = ['node',str(HERE/'gj_ui.mjs')]
                     else:
                         cmd = [sys.executable,str(HERE/(SCRIPTS.get(key,'offline_mode_smoke')+'.py'))]
-                    # Child output contains private synthetic session data. Retain only structured checks.
-                    proc = subprocess.run(cmd,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                    save(private/'failures.json',[])
+                    save(private/'failure.json',{})
+                    # Only emit schema-checked diagnostic data.
+                    proc = subprocess.run(cmd,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,
                                           timeout=600,cwd=HERE)
                     rc = proc.returncode
+                    if rc:
+                        diag=safe_error(getattr(proc,'stderr',None))
+                        if diag:
+                            row['error']=diag
+                        ui_error=read(private/'failure.json')
+                        if key=='ui' and isinstance(ui_error,dict) and re.fullmatch('[a-z0-9-]{1,50}',str(ui_error.get('step',''))):
+                            row['uiStep']=ui_error['step']
+                        positions=read(private/'failures.json')
+                        if not isinstance(positions,list) or not all(isinstance(f,list) and len(f)==3
+                                and all(type(v) is int and v>0 for v in f) for f in positions):
+                            raise ValueError('bad failure details')
+                        failures=positions
+                        if failures:
+                            row['failedChecks']=failures
                     reported = read(private/'cases.json')
                     if not isinstance(reported,list) or not all(
                             isinstance(c,dict) and set(c)=={'id','assertions','status'}
@@ -177,8 +238,8 @@ def execute(args,steps,fixture):
             if rc and not manifest['globalErrors']:
                 manifest['globalErrors'].append(key+':incomplete')
             row.update(status={0:'PASS',3:'BLOCKED'}.get(rc,'FAIL'),exitCode=rc,cases=cases,
-                       passed=sum(c['assertions'] for c in cases if c['status']=='PASS'),
-                       failed=sum(c['status']!='PASS' for c in cases),elapsedMs=max(1,int((time.monotonic()-t)*1000)))
+                       passed=count_results(cases,failures)[0],
+                       failed=count_results(cases,failures)[1],elapsedMs=max(1,int((time.monotonic()-t)*1000)))
             evidence = 'evidence/'+key+'.json'
             save(root/evidence,dict(row,runId=run_id))
             row.update(evidence=evidence,sha256=hashlib.sha256((root/evidence).read_bytes()).hexdigest())
@@ -213,6 +274,9 @@ def execute(args,steps,fixture):
                 rc=1
         if not rc and manifest['scope']=='PARTIAL':
             manifest['status']='PARTIAL'
+            print('PARTIAL: selected stages passed, full acceptance not established')
+            if getattr(args,'require_full',False):
+                rc=4
         save(root/'run.json',manifest)
         return rc
 
@@ -222,6 +286,7 @@ def main(argv=None):
     p.add_argument('--profile',choices=['offline','online'],default='offline')
     p.add_argument('--only')
     p.add_argument('--with-ui',action='store_true')
+    p.add_argument('--require-full',action='store_true',help='exit 4 on successful PARTIAL runs')
     p.add_argument('--dry-run',action='store_true')
     p.add_argument('--fixture',type=Path)
     p.add_argument('--out',type=Path)

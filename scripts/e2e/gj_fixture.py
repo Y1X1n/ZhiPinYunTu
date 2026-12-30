@@ -39,6 +39,6 @@ def main():
     return counter.summary('fixture')
 
 
-if __name__ == '__main__':
-    from gj_run import run_checked
-    raise SystemExit(run_checked(main))
+if __name__ == "__main__":
+    from gj_run import run_stage
+    raise SystemExit(run_stage(main, 'fixture'))

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""G3 E2E：人才盘点确定性规则、人数对账、比例与梯队、敏感列忽略、校准审批与触发器（零 LLM 成本）。"""
+"""G3 E2E：人才盘点确定性规则、人数对账、比例与梯队、敏感列忽略、校准审批与触发器（零 LLM 成本）。
+仅由 run_all_gj_e2e.py 在隔离栈中运行。请用 --only 选择阶段并补齐依赖。
+"""
 from __future__ import annotations
 
 import subprocess
@@ -394,5 +396,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    from gj_run import run_checked
-    sys.exit(run_checked(main))
+    from gj_run import run_stage
+    raise SystemExit(run_stage(main, 'g3'))

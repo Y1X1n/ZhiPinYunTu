@@ -10,6 +10,15 @@ class Blocked(RuntimeError):
     """An environmental prerequisite is unavailable."""
 
 
+def run_stage(main, *stages):
+    # Reject a missing run before reading any old demo context or performing writes.
+    if (os.getenv("GJ_STAGE") not in stages or not os.getenv("GJ_PRIVATE")
+            or not os.getenv("GJ_POSTGRES") or os.getenv("GJ_PROFILE") not in {"offline", "online"}):
+        print("BLOCKED: run via run_all_gj_e2e.py --fixture ... --out ... --only " + stages[0])
+        return 3
+    return run_checked(main)
+
+
 def run_checked(main):
     try:
         return main()
@@ -75,6 +84,7 @@ class Counter:
         self.failed = []
         self.cases = []
         self.current = ""
+        self.locations = []
 
     def section(self,name):
         self.current = name
@@ -90,6 +100,11 @@ class Counter:
         else:
             self.cases[-1]["status"] = "FAIL"
             self.failed.append(msg)
+            # Only positional diagnostics. Never persist message bodies or request data.
+            import sys
+            self.locations.append((len(self.cases), self.cases[-1]["assertions"], sys._getframe(1).f_lineno))
+            if os.getenv('GJ_PRIVATE'):
+                save(private('failures.json'), self.locations)
             print("FAIL:",self.current.split()[0],msg if not os.getenv("GJ_PRIVATE") else len(self.failed))
 
     def summary(self,script_name):

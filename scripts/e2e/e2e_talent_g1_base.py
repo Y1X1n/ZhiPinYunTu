@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""G1 E2E：权限守卫、动态撤权、知识/规则版本发布、向量检索与内外部安全边界（K01–K08）。"""
+"""G1 E2E：权限守卫、动态撤权、知识/规则版本发布、向量检索与内外部安全边界（K01–K08）。
+仅由 run_all_gj_e2e.py 在隔离栈中运行。请用 --only 选择阶段并补齐依赖。
+"""
 from __future__ import annotations
 
 import os
@@ -253,4 +255,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from gj_run import run_stage
+    raise SystemExit(run_stage(main, 'g1'))

@@ -1,5 +1,6 @@
 """Offline only: no sockets, containers or process launches."""
 import json
+import os
 from types import SimpleNamespace
 from pathlib import Path
 import tempfile
@@ -65,7 +66,29 @@ class RunnerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 record_ids(batchId=0)
             self.assertEqual(ids(),{'planId':21})
-            self.assertEqual((Path(d)/'ids.json').stat().st_mode & 0o777,0o600)
+            self.assertEqual([f.name for f in Path(d).iterdir()], ['ids.json'])
+            if os.name == 'posix':
+                self.assertEqual((Path(d)/'ids.json').stat().st_mode & 0o777,0o600)
+
+    def test_child_requires_isolation_before_loading_old_data(self):
+        from gj_run import run_stage
+        with patch.dict(os.environ,{},clear=True):
+            self.assertEqual(run_stage(lambda: self.fail("child started"),"g3"),3)
+
+    def test_failures_record_positions_not_sensitive_details(self):
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, GJ_PRIVATE=d):
+            checks=Counter()
+            checks.section("K01 test")
+            checks.check(False, "private message")
+            checks.check(True, "ok")
+            checks.check(False, "private detail")
+            entries=json.loads((Path(d)/'failures.json').read_text())
+            self.assertEqual([e[:2] for e in entries],[[1,1],[1,3]])
+            self.assertTrue(all(type(v) is int for e in entries for v in e))
+            self.assertEqual(run.count_results(checks.cases,entries),(1,2))
+            self.assertEqual(run.safe_error(b'  File "/secret/gj_fixture.py", line 23, in test\nValueError: private'),
+                             {'file':'gj_fixture.py','line':23,'kind':'ValueError'})
+
 
     def test_company_approvers_distinct_and_authorized(self):
         from guojin_checks import two_approvers

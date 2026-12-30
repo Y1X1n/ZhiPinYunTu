@@ -121,5 +121,6 @@ def main():
     return check.summary("flow")
 
 
-if __name__=="__main__":
-    raise SystemExit(run_checked(main))
+if __name__ == "__main__":
+    from gj_run import run_stage
+    raise SystemExit(run_stage(main, 'flow'))
