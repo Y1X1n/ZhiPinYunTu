@@ -107,12 +107,36 @@ try{
       });
     }
   });
-  await section('INVENTORY',()=>session('hr',async(_,visit)=>{
+  await section('INVENTORY',()=>session('hr',async(page,visit)=>{
     const batch='/talent/inventory/'+run.batchId;
     await visit('/talent/inventory',['批次'],'batches');
     await visit(batch+'/import',['对账','规则'],'import');
     await visit(batch+'/analysis',['数据事实','分析线索','待核实'],'analysis');
     await visit(batch+'/calibration',['校准','审批'],'calibration');
+    await visit('/talent/inventory/'+run.duplicateBatchId+'/import',['对账','规则'],'duplicate');
+    step='duplicate-filter';
+    await page.getByRole('tab',{name:/异常问题列表/}).click();
+    await page.locator('.filter-select-rule .el-select__wrapper').click();
+    await page.locator('.el-select-dropdown__item:visible').filter({hasText:'R02'}).first().click();
+    const issue=page.getByTestId('issues-table').locator('tr').filter({hasText:'R02_DUPLICATE_KEY'}).first();
+    await issue.getByText('查看原始行').first().click();
+    const table=page.getByTestId('related-row-page');
+    const rows=table.locator('.el-table__body tr');
+    const ids=()=>rows.evaluateAll(rr=>rr.map(r=>r.cells[2].innerText.trim()));
+    step='duplicate-first';
+    await rows.nth(49).waitFor({state:'attached'});
+    const first=await ids();
+    check(first.length===50 && new Set(first).size===50,'duplicate-first');
+    step='duplicate-next';
+    await page.locator('.el-drawer:visible .btn-next').click();
+    await rows.nth(1).waitFor({state:'detached'});
+    await rows.first().waitFor({state:'attached'});
+    const last=await ids();
+    check(last.length===1 && last[0] && !first.includes(last[0]),'duplicate-last');
+    step='duplicate-back';
+    await page.locator('.el-drawer:visible .btn-prev').click();
+    await rows.nth(49).waitFor({state:'attached'});
+    check(JSON.stringify(await ids())===JSON.stringify(first),'duplicate-back');
   }));
   await section('DEVELOPMENT',()=>session('hr',async(_,visit)=>{
     await visit('/talent/development',['正式','意愿'],'overview');

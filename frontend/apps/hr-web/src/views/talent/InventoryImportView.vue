@@ -556,14 +556,16 @@ watch([batchId, () => batch.value?.currentRevision], () => {
 });
 
 function pageRelated(page: number): void {
-  if (rawDrawerIssue.value) void openIssueRawRows(rawDrawerIssue.value, page);
+  if (rawDrawerIssue.value && page !== relatedPage.value) void openIssueRawRows(rawDrawerIssue.value, page);
 }
 
 async function openIssueRawRows(issue: InventoryIssue, page = 1): Promise<void> {
   const request = ++drawerRequest;
   relatedRows.value = [];
+  // Keep the current group's total during a page change. A transient zero
+  // makes Element Plus clamp the page to 1 and emit another current-change.
+  if (rawDrawerIssue.value?.id !== issue.id) relatedCount.value = 0;
   relatedPage.value = page;
-  relatedCount.value = 0;
   rawDrawerIssue.value = issue;
   rawDrawerTitle.value = `原始行对照 · ${issue.ruleCode}`;
   rawDrawerVisible.value = true;
@@ -1505,7 +1507,7 @@ onMounted(async () => {
           show-icon
           class="section-alert"
         >
-          <el-button size="small" type="danger" plain @click="rawDrawerIssue && openIssueRawRows(rawDrawerIssue)">重试</el-button>
+          <el-button size="small" type="danger" plain @click="rawDrawerIssue && openIssueRawRows(rawDrawerIssue, relatedPage)">重试</el-button>
         </el-alert>
 
         <el-alert

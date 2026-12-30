@@ -390,6 +390,18 @@ def main() -> int:
     counter.check(hr_insights_meta.get("code") == 0 and "dataFacts" in (hr_insights_meta.get("data") or {}),
                   "AI 解读接口的 dataFacts 由规则事实提供（即使未生成 AI 也可读）", hr_insights_meta.get("code"))
 
+    # A separate synthetic batch for UI pagination. It is never submitted.
+    roster = [["工号", "姓名", "部门编码", "岗位编码", "职级", "绩效等级", "潜力等级"]]
+    roster.extend([["GJ0003", "合成回归", "IB", "IB-EXEC", "VP", "B", "MEDIUM"] for _ in range(51)])
+    group, uploaded = upload_one(hr, "重复来源分页复核", build_xlsx([("员工底表", roster)]), "group.xlsx")
+    group_id = int(group["id"])
+    duplicates = hr.data("GET", f"/talent/inventory/batches/{group_id}/issues",
+                         params={"ruleCode": "R02_DUPLICATE_KEY", "pageSize": 100})
+    counter.check(uploaded.get("code") == 0 and duplicates["total"] == 51
+                  and all(i["relatedTruncated"] and not i["relatedRowIds"] for i in duplicates["items"]),
+                  "51 行重复组仅按页读取")
+    record_ids(duplicateBatchId=group_id)
+
     for cli in c.values():
         cli.close()
     return counter.summary("e2e_talent_g3_inventory")
