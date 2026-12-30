@@ -479,11 +479,23 @@ public class CoachJdbcRepository {
                 .list();
     }
 
+    public String findPublishedScoreRule(long companyId, long ruleConfigId) {
+        return scoreRule(companyId, ruleConfigId, true);
+    }
+
+    // Old sessions may already reference a draft. Only the session-bound ID is eligible.
     public String findRuleConfigJson(long companyId, long ruleConfigId) {
+        return scoreRule(companyId, ruleConfigId, false);
+    }
+
+    private String scoreRule(long companyId, long ruleConfigId, boolean requirePublished) {
         return jdbcClient.sql("""
                         SELECT CAST(config_json AS text) FROM talent_svc.talent_rule_configs
-                        WHERE company_id = :companyId AND id = :id AND status IN ('PUBLISHED','ARCHIVED')
+                        WHERE company_id = :companyId AND id = :id AND rule_set = 'COACH_SCORE'
+                          AND (:requirePublished = false OR status = 'PUBLISHED')
+                          AND jsonb_typeof(config_json) = 'object'
                         """)
+                .param("requirePublished", requirePublished)
                 .param("companyId", companyId)
                 .param("id", ruleConfigId)
                 .query(String.class)

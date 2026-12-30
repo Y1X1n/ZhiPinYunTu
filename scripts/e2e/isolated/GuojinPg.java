@@ -12,6 +12,10 @@ import com.zhipinyuntu.talent.audit.TalentAuditService;
 import com.zhipinyuntu.talent.auth.TalentAccessGuard;
 import com.zhipinyuntu.talent.auth.TalentContext;
 import com.zhipinyuntu.talent.config.TalentProperties;
+import com.zhipinyuntu.talent.coach.repository.*;
+import com.zhipinyuntu.talent.coach.service.*;
+import com.zhipinyuntu.talent.coach.client.CoachAiClient;
+import com.zhipinyuntu.talent.coach.event.CoachEventPublisher;
 import com.zhipinyuntu.talent.development.*;
 import com.zhipinyuntu.talent.development.repository.DevRepository;
 import com.zhipinyuntu.talent.inventory.approval.*;
@@ -155,6 +159,90 @@ public final class GuojinPg {
         } finally {
             pool.shutdown();
         }
+    }
+
+    void reportRecovery() {
+        as(101);
+        when(guard.requireAny(any(String[].class))).thenAnswer(call -> actor.get());
+        var repo = new CoachJdbcRepository(db);
+        var docs = mock(CoachSessionDocRepository.class);
+        when(docs.findOrInitDoc(anyLong(),anyLong(),anyLong())).thenReturn(Map.of("turns",List.of()));
+        var rules = new CoachRuleEngine();
+        var audit = new TalentAuditService(db,json);
+        var manager = tx.getTransactionManager();
+        var internal = new CoachInternalService(repo,docs,rules,new CoachOfflineReportGenerator(rules),audit,json,manager);
+        var props = new TalentProperties();
+        props.setOfflineRuleMode(true);
+        var service = new CoachService(guard,audit,props,repo,docs,mock(CoachAiClient.class),mock(S3StorageClient.class),
+                mock(CoachEventPublisher.class), new CoachResumeSanitizer(), rules, internal,manager);
+        long rule = db.sql("""
+                INSERT INTO talent_svc.talent_rule_configs(company_id,rule_set,version_no,config_json,created_by,status)
+                VALUES(2,'COACH_SCORE',1,'{}',1,'DRAFT') RETURNING id
+                """).query(Long.class).single();
+        check(repo.findPublishedScoreRule(2,rule)==null && repo.findRuleConfigJson(2,rule)!=null,"new vs legacy draft");
+        check(repo.findRuleConfigJson(1,rule)==null && repo.findRuleConfigJson(2,1)==null,"rule scope");
+        long scenario = db.sql("""
+                INSERT INTO talent_svc.talent_coach_scenarios(company_id,code,name,scenario_type,job_family,kb_package_id,rule_config_id)
+                VALUES(2,'RETRY','模拟','STAR_BEHAVIOR','模拟',1,:rule) RETURNING id
+                """).param("rule",rule).query(Long.class).single();
+        long sid = db.sql("""
+                INSERT INTO talent_svc.talent_coach_sessions(company_id,interviewer_user_id,scenario_id,resume_source,
+                    resume_snapshot,kb_package_id,rule_config_id,scenario_snapshot,candidate_persona_snapshot,mode,status,turn_count)
+                VALUES(2,101,:scenario,'CUSTOM','{}',1,999999,'{}','{}','FREE','IN_PROGRESS',2) RETURNING id
+                """).param("scenario",scenario).query(Long.class).single();
+        check("REPORT_FAILED".equals(service.finish(sid,Map.of()).get("status")), "missing config makes finish retryable");
+        db.sql("UPDATE talent_svc.talent_coach_sessions SET rule_config_id=:rule WHERE id=:sid")
+                .param("rule",rule).param("sid",sid).update();
+        check("COMPLETED".equals(service.retryReport(sid).get("status")), "legacy draft retry");
+        long online = db.sql("""
+                INSERT INTO talent_svc.talent_coach_sessions(company_id,interviewer_user_id,scenario_id,resume_source,
+                    resume_snapshot,kb_package_id,rule_config_id,scenario_snapshot,candidate_persona_snapshot,mode,status,turn_count,
+                    active_report_token,report_status)
+                VALUES(2,101,:scenario,'CUSTOM','{}',1,999999,'{"lockedScoreRule":{"weights":{"COVERAGE":25}}}',
+                    '{}','FREE','GENERATING_REPORT',2,'first','PENDING') RETURNING id
+                """).param("scenario",scenario).query(Long.class).single();
+        var input=internal.buildEvalInput(online);
+        check(!((Map<?,?>)input.get("scenarioSnapshot")).containsKey("lockedScoreRule"),"internal snapshot excluded");
+        var bad=json.valueToTree(Map.of("taskToken","first","status","DONE",
+                "dimensionScores",List.of(Map.of("dimensionCode","COVERAGE","adjustedScore",101))));
+        reject(10002,()->internal.applyReportResult(online,bad));
+        check("REPORT_FAILED".equals(repo.findSessionGlobal(online).status()),"callback validation failure");
+        check(repo.casRetryReport(online,"replacement")==1,"new task");
+        check(Boolean.FALSE.equals(internal.applyReportResult(online,bad).get("applied")),"old task ignored");
+        check("GENERATING_REPORT".equals(repo.findSessionGlobal(online).status()),"new task survives stale callback");
+        check(internal.completeWithOfflineReport(online,"replacement"),"snapshot retry");
+        check(num("SELECT count(*) FROM talent_svc.talent_audit_events WHERE action='COACH_REPORT_FAILED'")==2,"failure audits");
+        System.out.println("PASS H1 offline missing rule and invalid callback failed with audits, both retried, stale ignored");
+    }
+
+    void selfProject() throws Exception {
+        long original=num("SELECT id FROM talent_svc.talent_employee_projects WHERE project_code='PRJ-1'");
+        long project=db.sql("""
+                INSERT INTO talent_svc.talent_employee_projects(company_id,employee_id,project_code,project_name,project_type,
+                      role_in_project,outcome_summary,skill_tags,source_type,verification_status)
+                SELECT company_id,employee_id,'SELF-1',project_name,project_type,role_in_project,outcome_summary,skill_tags,
+                    'SELF','UNVERIFIED' FROM talent_svc.talent_employee_projects WHERE id=:p RETURNING id
+                """).param("p",original).query(Long.class).single();
+        long employee=num("SELECT employee_id FROM talent_svc.talent_employee_projects WHERE id="+project);
+        var dev=new DevRepository(db);
+        check(dev.findVerifiedProjects(2,employee).stream().noneMatch(p->p.id()==project),"unverified not evidence");
+        long batch=newBatch();
+        try (var workbook=WorkbookFactory.create(new ByteArrayInputStream(factory.buildSampleXlsx("NORMAL_SEED")));
+             var output=new ByteArrayOutputStream()) {
+            workbook.getSheet("项目经历与历练表").getRow(1).getCell(1).setCellValue("SELF-1");
+            workbook.write(output);
+            upload(batch,output.toByteArray());
+        }
+        var pending=submit(batch);
+        check(dev.findVerifiedProjects(2,employee).stream().noneMatch(p->p.id()==project),"submission cannot verify");
+        as(103);
+        approve(batch,pending);
+        check(dev.findVerifiedProjects(2,employee).stream().filter(p->p.id()==project && "SELF".equals(p.sourceType())).count()==1,
+                "approved SELF reused");
+        check(dev.approvedProjectSources(2,employee).get(project).equals(List.of(batch)),"development can read lineage");
+        check(dev.approvedProjectSources(1,employee).isEmpty(),"lineage company scope");
+        check(num("SELECT verified_by FROM talent_svc.talent_employee_projects WHERE id="+project)==103,"actual verifier");
+        System.out.println("PASS H2 SELF unverified, submit unchanged, approve verified same ID, development lineage and scope");
     }
 
     void approvals() throws Exception {
@@ -415,7 +503,10 @@ public final class GuojinPg {
         self(people[3]);
         reject(46005,()->plans.getPlanView(pid));
         var clean=details(pid);
+        String countRevs="SELECT count(*) FROM talent_svc.talent_dev_plan_revisions WHERE plan_id="+pid;
+        long revisions=num(countRevs);
         plans.confirmPlan(pid,Map.of("expectedVersion",clean.get("version"),"shareWithEmployee",true));
+        check(num(countRevs)==revisions,"confirm without edit added a revision");
         var confirmed=details(pid);
         check("CONFIRMED".equals(confirmed.get("status")),"confirmation failed");
         check(json.valueToTree(confirmed.get("aiDraft")).equals(json.valueToTree(base.get("aiDraft"))),"AI original changed");
@@ -482,6 +573,8 @@ public final class GuojinPg {
         actor.set(new TalentContext(201,2,Set.of(),Set.of(),false,List.of(),employee));
         reject(46005,()->plans.addCommunication(plan,reply));
         db.sql("UPDATE talent_svc.talent_dev_plans SET shared_with_employee=true WHERE id=:p").param("p",plan).update();
+        reject(10002,()->plans.addCommunication(plan,Map.of("actionKey","a","employeeFeedback","　 ",
+                "clientEventId","empty","confirmedRevision",1)));
         as(101);
         var first=Map.<String,Object>of("clientEventId","block","confirmedRevision",1,"actionKey","a",
                 "actionStatus","BLOCKED","ownerRole","MANAGER","managerSummary","缺少材料","nextReviewDate",due);
@@ -621,10 +714,12 @@ public final class GuojinPg {
             System.out.println("PASS Flyway V1 to V6 on blank PostgreSQL");
             var probe=new GuojinPg(ds);
             probe.seed();
+            probe.reportRecovery();
             probe.approvals();
             probe.followup();
             probe.development();
             probe.edgeGroups();
+            probe.selfProject();
             if(Arrays.asList(args).contains("--bench")) probe.benchmark();
         }
     }

@@ -69,6 +69,30 @@ class InventoryParserTest {
     }
 
     @Test
+    void projectFieldsAreValidatedBeforeAnyTruncation() {
+        String prefix = "工号,项目编码,项目名称\nGJ0001," + "𠮷".repeat(64);
+        assertThat(parser.parse("project.csv", (prefix + ",项目").getBytes(StandardCharsets.UTF_8))
+                .rows().get(0).bizKey()).isEqualTo("GJ0001|" + "𠮷".repeat(64));
+        for (String suffix : List.of("A,项目", "B,项目", "," + "名".repeat(121))) {
+            assertThatThrownBy(() -> parser.parse("project.csv", (prefix + suffix).getBytes(StandardCharsets.UTF_8)))
+                    .isInstanceOfSatisfying(InventoryParseException.class, e -> assertThat(e.code()).isEqualTo(45011));
+        }
+    }
+
+    @Test
+    void workbookWithTooManyPartsIsRejectedBeforePoi() throws java.io.IOException {
+        var buffer = new java.io.ByteArrayOutputStream();
+        try (var archive = new java.util.zip.ZipOutputStream(buffer)) {
+            for (int i = 0; i <= 2048; i++) {
+                archive.putNextEntry(new java.util.zip.ZipEntry("part-" + i));
+                archive.closeEntry();
+            }
+        }
+        assertThatThrownBy(() -> parser.parse("parts.xlsx", buffer.toByteArray()))
+                .isInstanceOfSatisfying(InventoryParseException.class, e -> assertThat(e.code()).isEqualTo(60005));
+    }
+
+    @Test
     void invalidFileTypeAndEmptyFileThrowRegisteredCodes() {
         assertThatThrownBy(() -> parser.parse("a.txt", "hello".getBytes(StandardCharsets.UTF_8)))
                 .isInstanceOf(InventoryParseException.class)

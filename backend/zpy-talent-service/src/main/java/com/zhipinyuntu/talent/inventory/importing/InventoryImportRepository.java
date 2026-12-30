@@ -716,10 +716,10 @@ public class InventoryImportRepository {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
-    public Map<String, Object> findIssueItemById(long issueId) {
+    public Map<String, Object> findIssueItemById(long issueId, boolean allScope) {
         List<Map<String, Object>> rows = jdbc.sql(ISSUE_SELECT + " WHERE id = :id")
                 .param("id", issueId).query().listOfRows();
-        return rows.isEmpty() ? null : toIssueItem(rows.get(0), false);
+        return rows.isEmpty() ? null : toIssueItem(rows.get(0), allScope);
     }
 
     public int updateIssueAck(long issueId, long userId, String handleNote) {

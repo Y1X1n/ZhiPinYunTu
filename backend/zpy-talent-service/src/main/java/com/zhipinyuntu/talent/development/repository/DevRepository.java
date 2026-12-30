@@ -264,6 +264,23 @@ public class DevRepository {
                 .list();
     }
 
+    /** Keep each approved source attached to the frozen evidence without multiplying projects. */
+    public Map<Long, List<Long>> approvedProjectSources(long companyId, long employeeId) {
+        var result = new java.util.LinkedHashMap<Long, List<Long>>();
+        jdbcClient.sql("""
+                SELECT s.project_id, s.batch_id
+                FROM talent_svc.talent_project_import_sources s
+                JOIN talent_svc.talent_employee_projects p ON p.id=s.project_id
+                JOIN talent_svc.talent_inventory_batches b ON b.id=s.batch_id AND b.company_id=p.company_id
+                WHERE p.company_id=:company AND p.employee_id=:employee AND p.verification_status='VERIFIED'
+                  AND b.current_revision=s.revision AND b.status IN ('APPROVED','ARCHIVED')
+                ORDER BY s.project_id,s.batch_id
+                """).param("company", companyId).param("employee", employeeId)
+                .query((rs, idx) -> Map.entry(rs.getLong(1), rs.getLong(2))).list()
+                .forEach(entry -> result.computeIfAbsent(entry.getKey(), k -> new java.util.ArrayList<>()).add(entry.getValue()));
+        return result;
+    }
+
     public Map<Long, Long> countVerifiedProjectsByCompany(long companyId) {
         List<Map.Entry<Long, Long>> rows = jdbcClient.sql("""
                         SELECT employee_id, COUNT(*) AS cnt

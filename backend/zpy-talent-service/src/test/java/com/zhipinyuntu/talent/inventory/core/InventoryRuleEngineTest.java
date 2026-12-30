@@ -28,6 +28,30 @@ class InventoryRuleEngineTest {
     private final InventoryParser parser = new InventoryParser();
     private final SampleWorkbookFactory factory = new SampleWorkbookFactory();
 
+    @Test
+    void projectDuplicateScopeDependsOnUnambiguousRosterOnly() {
+        var a = new RawRowRecord("EMPLOYEE","员工",2,"E",Map.of(),Map.of("employee_no","E","org_code","IB"));
+        var b = new RawRowRecord("EMPLOYEE","员工",3,"E",Map.of(),Map.of("employee_no","E","org_code","RS"));
+        var projects = Map.<String,Object>of("employee_no","E","project_code","P","org_code","FT");
+        var p = new RawRowRecord("PROJECT","项目",2,"E|P",Map.of(),projects);
+        var q = new RawRowRecord("PROJECT","项目",3,"E|P",Map.of(),projects);
+        for (var rows : List.of(List.of(a,p,q), List.of(a,b,p,q), List.of(p,q))) {
+            var issues = engine.evaluate(rows, sampleRef(), Map.of()).issues().stream()
+                    .filter(i -> i.ruleCode().equals("R02_DUPLICATE_KEY") && "E|P".equals(i.bizKey())).toList();
+            assertThat(issues).hasSize(2);
+            for (var issue : issues) assertThat(issue.orgCode()).isEqualTo(rows.size() == 3 ? "IB" : null);
+        }
+    }
+
+    @Test
+    void documentedTenureWinsAndLegacyParameterStillWorks() {
+        String rule = "R11_LOGIC_CONFLICT", current = "minReadyNowTenureMonths", old = "minLevelTenureMonthsForReadyNow";
+        for (var params : List.of(Map.of(current,18,old,6), Map.of(old,18))) {
+            var settings = RuleSettings.fromConfigJson(Map.of(rule, Map.of("params",params)));
+            assertThat(settings.get(rule).intParam(current,0)).isEqualTo(18);
+        }
+    }
+
     static InventoryRefData sampleRef() {
         List<OrgInfo> orgs = List.of(
                 new OrgInfo(1, "IB", "投行部", null), new OrgInfo(2, "RS", "研究部", null),

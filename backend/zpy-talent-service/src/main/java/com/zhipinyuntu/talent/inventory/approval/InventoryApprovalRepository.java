@@ -417,8 +417,8 @@ public class InventoryApprovalRepository {
             JOIN talent_svc.talent_employees e ON e.company_id=:company AND e.employee_no=
                 COALESCE(NULLIF(trim(s.parsed_json->>'employee_no'),''),s.parsed_json->>'employeeNo',s.biz_key)
             JOIN talent_svc.talent_employee_projects p ON p.company_id=:company AND p.employee_id=e.id
-                AND p.project_code=left(COALESCE(NULLIF(trim(s.parsed_json->>'project_code'),''),
-                    NULLIF(trim(s.parsed_json->>'projectCode'),''),'PRJ-IMP-'||s.id),64)
+                AND p.project_code=COALESCE(NULLIF(trim(s.parsed_json->>'project_code'),''),
+                    NULLIF(trim(s.parsed_json->>'projectCode'),''),'PRJ-IMP-'||s.id)
             WHERE s.batch_id=:batch AND s.revision=:rev AND s.entity_type='PROJECT'
             """;
 
@@ -426,11 +426,25 @@ public class InventoryApprovalRepository {
         return jdbcClient.sql("""
                 SELECT s.id,s.parsed_json::text,p.project_name,p.project_type,p.role_in_project,
                        p.outcome_summary,p.skill_tags::text,p.verification_status
-                """ + PROJECT_FROM)
+                """ + PROJECT_FROM + " ORDER BY p.id FOR UPDATE OF p")
                 .param("company",company).param("batch",batch).param("rev",rev)
                 .query((rs,i) -> new ProjectMatch(rs.getLong(1),parseMap(objectMapper,rs.getString(2)),
                         rs.getString(3),rs.getString(4),rs.getString(5),rs.getString(6),
                         InventoryApprovalSupport.parseList(objectMapper,rs.getString(7)),rs.getString(8))).list();
+    }
+
+    /** Called only after locking and comparing every matched row in the approval transaction. */
+    public int verifyMatchedProjects(long company, long batch, int rev, long verifier) {
+        return jdbcClient.sql("WITH matched AS (SELECT p.id " + PROJECT_FROM + """
+                )
+                UPDATE talent_svc.talent_employee_projects AS project
+                SET verification_status='VERIFIED', verified_by=:verifier, updated_at=now()
+                FROM matched
+                WHERE project.id=matched.id AND project.company_id=:company
+                  AND project.verification_status='UNVERIFIED'
+                """)
+                .param("company",company).param("batch",batch).param("rev",rev)
+                .param("verifier",verifier).update();
     }
 
     public int recordProjectSources(long company, long batch, int rev) {

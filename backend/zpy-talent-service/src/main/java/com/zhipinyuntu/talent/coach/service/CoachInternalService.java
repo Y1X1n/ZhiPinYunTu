@@ -99,6 +99,7 @@ public class CoachInternalService {
 
         Map<String, Object> scenarioSnapshot = JsonSupport.parseMap(session.scenarioSnapshotJson());
         scenarioSnapshot.remove("clientRequestKey");
+        scenarioSnapshot.remove("lockedScoreRule");
         if (!scenarioSnapshot.containsKey("scenarioName")) {
             scenarioSnapshot.put("scenarioName", scenarioSnapshot.getOrDefault("name", "对练场景"));
         }
@@ -155,6 +156,10 @@ public class CoachInternalService {
     }
 
     private Map<String, Object> loadRawRuleConfig(CoachSessionRow session) {
+        Object locked = JsonSupport.parseMap(session.scenarioSnapshotJson()).get("lockedScoreRule");
+        if (locked instanceof Map<?, ?> value) {
+            return JsonSupport.asMap(value);
+        }
         String raw = session.ruleConfigId() == null ? null
                 : repo.findRuleConfigJson(session.companyId(), session.ruleConfigId());
         if (raw == null || raw.isBlank()) {
@@ -178,11 +183,6 @@ public class CoachInternalService {
             return notApplied("SESSION_NOT_FOUND");
         }
 
-        String statusParam = safeBody.path("status").asText("").trim().toUpperCase();
-        if (!"DONE".equals(statusParam) && !"FAILED".equals(statusParam)) {
-            throw new BizException(CommonErrorCode.PARAM_INVALID, "status 须为 DONE 或 FAILED");
-        }
-
         // 迟到/旧 token 或状态不匹配：幂等忽略，HTTP 200 code=0
         if (!CoachConstants.ST_GENERATING_REPORT.equals(session.status())
                 || session.activeReportToken() == null
@@ -191,27 +191,44 @@ public class CoachInternalService {
             return notApplied("STALE_OR_STATUS_MISMATCH");
         }
 
-        if ("FAILED".equals(statusParam)) {
-            String errorMessage = sanitizeErrorMessage(safeBody.path("errorMessage").asText("报告生成失败，请稍后重试"));
-            Map<String, Object> result = transactionTemplate.execute(st -> {
-                int updated = repo.updateReportResultFailed(sessionId, taskToken, errorMessage);
-                if (updated != 1) {
-                    return notApplied("STALE_OR_STATUS_MISMATCH");
-                }
-                auditService.record(session.companyId(), null, "SYSTEM", "COACH_REPORT_FAILED",
-                        "COACH_SESSION", String.valueOf(sessionId),
-                        "对练报告生成失败回写 sessionId=" + sessionId, null);
-                Map<String, Object> ok = new LinkedHashMap<>();
-                ok.put("applied", true);
-                ok.put("id", sessionId);
-                ok.put("status", CoachConstants.ST_REPORT_FAILED);
-                ok.put("reportStatus", "FAILED");
-                return ok;
-            });
-            return result != null ? result : notApplied("STALE_OR_STATUS_MISMATCH");
+        if ("FAILED".equalsIgnoreCase(safeBody.path("status").asText("").trim())) {
+            return failReport(session, taskToken,
+                    sanitizeErrorMessage(safeBody.path("errorMessage").asText("报告生成失败，请稍后重试")));
         }
+        try {
+            if (!"DONE".equalsIgnoreCase(safeBody.path("status").asText("").trim())) {
+                throw new BizException(CommonErrorCode.PARAM_INVALID, "status 须为 DONE 或 FAILED");
+            }
+            return saveCompletedReport(session, taskToken, safeBody);
+        } catch (RuntimeException ex) {
+            // The original validation error must still reach Hub. Only the active task can fail.
+            failReport(session, taskToken, "报告校验或保存失败，请核对评分配置后重试");
+            throw ex;
+        }
+    }
 
-        // status == DONE
+    private Map<String, Object> failReport(CoachSessionRow session, String taskToken, String errorMessage) {
+        long sessionId = session.id();
+        Map<String, Object> result = transactionTemplate.execute(st -> {
+            int updated = repo.updateReportResultFailed(sessionId, taskToken, errorMessage);
+            if (updated != 1) {
+                return notApplied("STALE_OR_STATUS_MISMATCH");
+            }
+            auditService.record(session.companyId(), null, "SYSTEM", "COACH_REPORT_FAILED",
+                    "COACH_SESSION", String.valueOf(sessionId),
+                    "对练报告生成失败回写 sessionId=" + sessionId, null);
+            Map<String, Object> ok = new LinkedHashMap<>();
+            ok.put("applied", true);
+            ok.put("id", sessionId);
+            ok.put("status", CoachConstants.ST_REPORT_FAILED);
+            ok.put("reportStatus", "FAILED");
+            return ok;
+        });
+        return result != null ? result : notApplied("STALE_OR_STATUS_MISMATCH");
+    }
+
+    private Map<String, Object> saveCompletedReport(CoachSessionRow session, String taskToken, JsonNode safeBody) {
+        long sessionId = session.id();
         Map<String, Object> reportObj = extractReportObject(safeBody);
         List<Map<String, Object>> dimensionScores = extractDimensionScores(safeBody, reportObj, session);
         BigDecimal recomputed = ruleEngine.computeOverallScore(dimensionScores);
@@ -312,6 +329,17 @@ public class CoachInternalService {
                 || session.activeReportToken() == null || !session.activeReportToken().equals(reportToken)) {
             return false;
         }
+        try {
+            return saveOfflineReport(session, reportToken);
+        } catch (RuntimeException ex) {
+            log.warn("离线报告生成失败 sessionId={} exception={}", sessionId, ex.getClass().getSimpleName());
+            failReport(session, reportToken, "离线报告生成失败，请核对评分配置后重试");
+            return false;
+        }
+    }
+
+    private boolean saveOfflineReport(CoachSessionRow session, String reportToken) {
+        long sessionId = session.id();
         Map<String, Object> doc = docRepo.findOrInitDoc(sessionId, session.companyId(), session.interviewerUserId());
         List<Map<String, Object>> turns = CoachSessionDocRepository.turnsOf(doc);
         Map<String, Object> input = buildEvalInputForSession(session);
@@ -400,7 +428,7 @@ public class CoachInternalService {
                 throw new BizException(CommonErrorCode.PARAM_INVALID, "评分维度缺失、未知或重复");
             }
             BigDecimal weight = scoreNumber(weights.get(dim), "配置权重");
-            if (d.containsKey("weight") && weight.compareTo(scoreNumber(d.get("weight"), "权重")) != 0) {
+            if (d.get("weight") != null && weight.compareTo(scoreNumber(d.get("weight"), "权重")) != 0) {
                 throw new BizException(CommonErrorCode.PARAM_INVALID, "权重与会话锁定的评分方案不一致");
             }
             totalWeight = totalWeight.add(weight);
@@ -431,7 +459,7 @@ public class CoachInternalService {
 
     private static BigDecimal scoreNumber(Object value, String field) {
         try {
-            BigDecimal number = new BigDecimal(String.valueOf(value));
+            BigDecimal number = new BigDecimal(String.valueOf(value).trim());
             if (number.signum() >= 0 && number.compareTo(BigDecimal.valueOf(100)) <= 0) {
                 return number;
             }

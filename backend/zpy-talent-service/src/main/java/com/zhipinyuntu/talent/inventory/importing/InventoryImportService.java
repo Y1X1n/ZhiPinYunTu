@@ -1025,7 +1025,7 @@ public class InventoryImportService {
                 throw new BizException(CommonErrorCode.PARAM_INVALID, "异常问题不存在或不属于该批次");
             }
             if ("ACKNOWLEDGED".equals(issue.get("status"))) {
-                Map<String, Object> existing = repo.findIssueItemById(issueId);
+                Map<String, Object> existing = repo.findIssueItemById(issueId, ctx.allCompanyScope());
                 return existing != null ? existing : issue;
             }
 
@@ -1049,7 +1049,7 @@ public class InventoryImportService {
             auditService.record(cid, ctx.userId(), "USER", "INV_ISSUE_ACK", "INVENTORY_ISSUE",
                     String.valueOf(issueId), "确认异常说明 issueId=" + issueId,
                     Map.of("afterStatus", "ACKNOWLEDGED"));
-            Map<String, Object> updatedItem = repo.findIssueItemById(issueId);
+            Map<String, Object> updatedItem = repo.findIssueItemById(issueId, ctx.allCompanyScope());
             return updatedItem != null ? updatedItem : issue;
         });
         return result == null ? Map.of() : result;

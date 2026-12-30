@@ -283,6 +283,7 @@ public class DevPlanService {
             snapshot.put("officialEvaluations", evalSnapshots);
 
             List<Map<String, Object>> projectSnapshots = new ArrayList<>();
+            var sources = repository.approvedProjectSources(ctx.companyId(), employeeId);
             for (ProjectInfo p : gate.verifiedProjects()) {
                 String refId = "PROJECT:" + p.id();
                 Map<String, Object> m = new LinkedHashMap<>();
@@ -296,6 +297,7 @@ public class DevPlanService {
                 m.put("outcomeSummary", p.outcomeSummary());
                 m.put("verificationStatus", p.verificationStatus());
                 m.put("sourceType", p.sourceType());
+                m.put("approvedBatchIds", sources.getOrDefault(p.id(), List.of()));
                 m.put("startDate", DevJson.iso(p.startDate()));
                 m.put("endDate", DevJson.iso(p.endDate()));
                 projectSnapshots.add(m);
@@ -1274,8 +1276,11 @@ public class DevPlanService {
                 rawDraft == null ? storedDraft : rawDraft, plan.id(), loadForbiddenPhrases(plan),
                 extractRotationScope(plan), draftLevel, FrozenEvidence.of(plan), true);
         draftObjForCheck = manualResult.draftObj();
+        // Persist checked evidence and capped levels even without edits. Automatic
+        // enrichment (e.g. measureTitle) is not a new manager-authored revision.
+        boolean hasNewDraft = rawDraft != null && !rawDraft.equals(storedDraft)
+                && !draftObjForCheck.equals(storedDraft);
         draftJsonToStore = DevJson.toJson(draftObjForCheck);
-        boolean hasNewDraft = !draftObjForCheck.equals(storedDraft);
 
         int actionCount = countActions(draftObjForCheck);
         if (actionCount == 0 && (effectiveManagerSummary == null || effectiveManagerSummary.isBlank())) {
@@ -1459,11 +1464,11 @@ public class DevPlanService {
                     || body.get("reviewResult")!=null || body.get("previousManagerEventId")!=null) {
                 throw new BizException(CommonErrorCode.FORBIDDEN);
             }
-            if (feedback==null || feedback.length()>1000) throw new BizException(CommonErrorCode.PARAM_INVALID,"请填写本人反馈");
+            if (feedback==null || feedback.isBlank() || feedback.length()>1000) throw new BizException(CommonErrorCode.PARAM_INVALID,"请填写本人反馈");
         } else {
             var ctx = guard.require(TalentPermissionCatalog.DEV_DRAFT);
             DevAccessSupport.requireOrgScope(ctx, plan.employeeOrgId());
-            if (summary==null || summary.length()>2000 || feedback!=null) {
+            if (summary==null || summary.isBlank() || summary.length()>2000 || feedback!=null) {
                 throw new BizException(CommonErrorCode.PARAM_INVALID,"经理须填写沟通纪要，本人反馈由员工提交");
             }
         }

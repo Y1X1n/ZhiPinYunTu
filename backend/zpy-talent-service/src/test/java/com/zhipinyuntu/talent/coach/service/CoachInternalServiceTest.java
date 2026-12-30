@@ -258,7 +258,7 @@ class CoachInternalServiceTest {
         String json = """
                 {"taskToken":"tok-ok","status":"DONE","overallScore":65,
                  "dimensionScores":[
-                   {"dimensionCode":"COVERAGE","adjustedScore":80,"weight":25},
+                   {"dimensionCode":"COVERAGE","adjustedScore":" 80 ","weight":null},
                    {"dimensionCode":"STAR_PROBE","adjustedScore":60,"weight":30},
                    {"dimensionCode":"QUESTION_QUALITY","adjustedScore":40,"weight":15},
                    {"dimensionCode":"ANCHOR_FEEDBACK","adjustedScore":60,"weight":15},
@@ -437,25 +437,45 @@ class CoachInternalServiceTest {
     }
 
     @Test
-    void rejectDuplicateDimensionsInvalidScoresAndZeroTotalWeightBeforeWriting() {
-        var row = session(SID, "GENERATING_REPORT", "PENDING", 2, 3, "unit");
-        when(repo.findSessionGlobal(SID)).thenReturn(row);
+    void malformedReportFailsOnlyTheMatchingTokenAndPreservesTheValidationError() {
+        when(repo.findSessionGlobal(SID)).thenReturn(session(SID, "GENERATING_REPORT", "PENDING", 2, 3, "unit"));
+        when(repo.updateReportResultFailed(eq(SID), eq("unit"), anyString())).thenReturn(1);
         var good = Map.of("dimensionCode", "COVERAGE", "weight", 25, "adjustedScore", 50);
-        for (var scores : List.of(
-                List.of(good, good),
-                List.of(good),
-                List.of(Map.of("dimensionCode", "COVERAGE", "weight", 100, "adjustedScore", 90)),
-                List.of(Map.of("dimensionCode", "X", "weight", 1, "adjustedScore", 30)),
-                List.of(Map.of("dimensionCode", "COVERAGE", "weight", 0, "adjustedScore", 30)),
-                List.of(Map.of("dimensionCode", "COVERAGE", "weight", 1, "adjustedScore", "invalid")),
-                List.of(Map.of("dimensionCode", "COVERAGE", "weight", 1, "adjustedScore", 101)),
-                List.of(Map.of("dimensionCode", "COVERAGE", "weight", 1, "rawScore", 40, "adjustedScore", 70)))) {
-            JsonNode body = om.valueToTree(Map.of("taskToken", "unit", "status", "DONE", "overallScore", 30,
-                    "report", Map.of("summary", "test"), "dimensionScores", scores));
+        record Invalid(List<?> scores, String message) {}
+        for (var bad : List.of(
+                new Invalid(List.of(good, good), "维度缺失、未知或重复"),
+                new Invalid(List.of(good), "未完整返回"),
+                new Invalid(List.of(Map.of("dimensionCode", "X", "adjustedScore", 30)), "未知"),
+                new Invalid(List.of(Map.of("dimensionCode", "COVERAGE", "weight", 0, "adjustedScore", 30)), "权重与会话"),
+                new Invalid(List.of(Map.of("dimensionCode", "COVERAGE", "adjustedScore", "invalid")), "原始分必须"),
+                new Invalid(List.of(Map.of("dimensionCode", "COVERAGE", "rawScore", 101)), "原始分必须"),
+                new Invalid(List.of(Map.of("dimensionCode", "COVERAGE", "rawScore", 80, "adjustedScore", -1)), "调整分必须"),
+                new Invalid(List.of(Map.of("dimensionCode", "COVERAGE", "rawScore", 40, "adjustedScore", 70)), "调整分不得"))) {
+            JsonNode body = om.valueToTree(Map.of("taskToken", "unit", "status", "DONE",
+                    "report", Map.of("summary", "test"), "dimensionScores", bad.scores()));
             assertThatThrownBy(() -> service.applyReportResult(SID, body))
-                    .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002));
+                    .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(10002))
+                    .hasMessageContaining(bad.message());
         }
+        verify(repo, times(8)).updateReportResultFailed(eq(SID), eq("unit"), anyString());
         verify(repo, never()).updateReportResultDone(anyLong(), anyString(), any(), anyString(), anyString(),
                 anyString(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void missingRuleInOfflineReportFailsAndCanBeRetriedWithNewToken() {
+        var row = session(SID, "GENERATING_REPORT", "PENDING", 3, 4, "old");
+        when(repo.findSessionGlobal(SID)).thenReturn(row);
+        when(repo.findRuleConfigJson(1L, 8L)).thenReturn(null);
+        when(repo.updateReportResultFailed(eq(SID), eq("old"), anyString())).thenReturn(1);
+        assertThat(service.completeWithOfflineReport(SID, "old")).isFalse();
+        verify(repo).updateReportResultFailed(eq(SID), eq("old"), anyString());
+        when(repo.findSessionGlobal(SID)).thenReturn(copyWithState(row, "GENERATING_REPORT", "PENDING", 3, 6L, "new"));
+        when(repo.findRuleConfigJson(1L, 8L)).thenReturn("{}");
+        when(repo.updateReportResultDone(eq(SID), eq("new"), any(), anyString(), anyString(),
+                anyString(), anyString(), any(), any(), any())).thenReturn(1);
+        assertThat(service.completeWithOfflineReport(SID, "old")).isFalse();
+        assertThat(service.completeWithOfflineReport(SID, "new")).isTrue();
+        verify(repo, never()).updateReportResultFailed(eq(SID), eq("new"), anyString());
     }
 }

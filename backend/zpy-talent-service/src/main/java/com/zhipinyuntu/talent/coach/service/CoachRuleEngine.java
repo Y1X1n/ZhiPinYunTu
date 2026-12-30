@@ -26,19 +26,19 @@ public class CoachRuleEngine {
     // 触发标签匹配与解锁
     // ------------------------------------------------------------------
 
-    public static final String MATCHER_VERSION = "star-clause-2";
+    public static final String MATCHER_VERSION = "star-clause-3";
     private static final Pattern PAUSE = Pattern.compile(
             "^(?:请|我们|咱们|这次|这里)*(?:先不|暂不|暂时不|不用|不必|别|不再)(?:聊|谈|说|提|问|讨论|介绍|展开|回答|考虑|看)"
             + "|^(?:等会|待会|稍后|下一轮|以后|下次|一会儿).{0,8}(?:再|我来|我们来)"
-            + "|(?:还有|剩下?|需要)多少(?:分钟|时间|道题|个问题).{0,8}(?:面试|聊|休息|交流|提问)"
+            + "|(?:还有|剩下?|需要)(?:多少|几)(?:分钟|时间|道题|个问题).{0,8}(?:面试|聊|休息|交流|提问|结束|收尾|到点)"
             + "|^(?:我|我们|由我|让我)(?:先|来|想|会|再)*(?:介绍|说一下|讲)");
     private static final Pattern CONTEXT = Pattern.compile(
             "(?:最初|当初|当时).{0,8}(?:为何|缘何|为什么)|(?:处于|正值).{0,6}(?:阶段|时期|环境)");
-    private static final Pattern TARGET = Pattern.compile("验收标准|交付标准|预期|约定|计划达到|考核要求|初始目标");
+    private static final Pattern TARGET = Pattern.compile("验收标准|交付标准|预期(?:值|目标|标准|指标)|(?:原本|最初|之前|当初)预期|约定|计划达到|考核要求|初始目标");
     private static final Pattern ACTION = Pattern.compile(
-            "你(?:是)?(?:如何|怎样|怎么|做了哪些)|你.{0,5}(?:亲手|亲自|独立|亲身)|哪些.{0,12}由你");
+            "你(?:是)?(?:如何|怎样|怎么|做了哪些)(?!看|想|评价|理解|认为)|你.{0,5}(?:亲手|亲自|独立|亲身)|哪些.{0,12}由你");
     private static final Pattern OUTCOME = Pattern.compile(
-            "上线后|改造后|实际(?:达到|完成|值|效果)|前后|变化|(?:降|升|减|增)(?:到|至|了)|缩短|改善|提升|最终|结果|成效|效果");
+            "上线后|改造后|实际(?:达到|完成|值|效果)|(?:指标|业绩|任务).{0,5}完成(?:了|率|多少|情况)|变化|(?:降|升|减|增)(?:到|至|了)|缩短|改善|提升|最终|结果|成效|效果");
 
     public List<String> matchTriggerTags(String text, Map<String, List<Pattern>> extraPatterns) {
         if (text == null || text.isBlank()) return List.of();
@@ -49,6 +49,7 @@ public class CoachRuleEngine {
             List<String> tags = candidateTags(clause, extraPatterns);
             boolean outcome = OUTCOME.matcher(clause).find();
             boolean target = TARGET.matcher(clause).find();
+            if (clause.matches(".*(?:为什么|为何).{0,5}(?:选择|选用|选了|决定选|采用).*")) tags.add("TRADEOFF");
             if (CONTEXT.matcher(clause).find() && !tags.contains("TRADEOFF")) tags.add("S_BACKGROUND");
             if (ACTION.matcher(clause).find()) tags.add("A_PERSONAL_ACTION");
             if (target) tags.add("T_GOAL");
@@ -58,7 +59,8 @@ public class CoachRuleEngine {
                 tags.remove("R_QUANTIFIED_RESULT");
             }
             if (outcome && clause.contains("指标") && !target && !clause.contains("目标")) tags.remove("T_GOAL");
-            if (clause.matches("(?:多少|指标|团队|介绍一下|多少呢|多少啊|指标呢)")) continue;
+            // A bare noun is ambiguous. A follow-up about a KPI asks for the goal only.
+            if (clause.matches("(?:多少|指标|团队|介绍一下|多少呢|多少啊)")) continue;
             hits.addAll(tags);
         }
         return CoachConstants.TRIGGER_TAGS.stream().filter(hits::contains).toList();

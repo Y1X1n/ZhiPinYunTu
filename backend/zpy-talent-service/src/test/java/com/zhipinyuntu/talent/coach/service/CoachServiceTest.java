@@ -822,6 +822,14 @@ class CoachServiceTest {
     // ==================================================================
 
     @Test
+    void creationRejectsMissingOrDraftScoreRule() {
+        when(repo.findScenario(CID, 10L)).thenReturn(map("enabled",true,"kbPackageId",7L,"ruleConfigId",8L));
+        assertThatThrownBy(() -> service.createSession(map("scenarioId",10L,"candidateProfileId",20L), null))
+                .isInstanceOf(BizException.class).hasMessageContaining("已发布");
+        verify(repo).findPublishedScoreRule(CID, 8L);
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void createSession_locksSnapshotsAndSupportsIdempotencyKey() {
         Map<String, Object> scenario = new HashMap<>();
@@ -839,6 +847,7 @@ class CoachServiceTest {
         scenario.put("enabled", true);
         scenario.put("expectedCheckpoints", List.of(Map.of("checkpointCode", "CP1", "dimensionCode", "COVERAGE", "label", "覆盖")));
         when(repo.findScenario(CID, 10L)).thenReturn(scenario);
+        when(repo.findPublishedScoreRule(CID, 8L)).thenReturn("{\"revision\":3}");
 
         Map<String, Object> cand = new HashMap<>();
         cand.put("id", 20L);
@@ -857,7 +866,8 @@ class CoachServiceTest {
                 .thenAnswer(inv -> {
                     Map<String, Object> scSnap = inv.getArgument(9);
                     Map<String, Object> pSnap = inv.getArgument(10);
-                    assertThat(scSnap).containsKey("clientRequestKey");
+                    assertThat(scSnap).containsKey("clientRequestKey")
+                            .containsEntry("lockedScoreRule", Map.of("revision",3));
                     assertThat(JsonSupport.toJson(pSnap.get("hiddenLayers"))).contains("4.6%");
                     // 快照里公开简历不含隐藏 layerText
                     assertThat(inv.<Map<String, Object>>getArgument(6).toString()).doesNotContain("4.6%");

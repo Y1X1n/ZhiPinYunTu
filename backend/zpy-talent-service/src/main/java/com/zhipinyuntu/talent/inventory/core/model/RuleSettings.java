@@ -73,6 +73,10 @@ public record RuleSettings(boolean enabled, String severity, Map<String, Object>
             }
             Object p = rm.get("params");
             if (p instanceof Map<?, ?> pm) {
+                if ("R11_LOGIC_CONFLICT".equals(code) && pm.get("minLevelTenureMonthsForReadyNow") != null
+                        && !pm.containsKey("minReadyNowTenureMonths")) {
+                    params.put("minReadyNowTenureMonths", pm.get("minLevelTenureMonthsForReadyNow"));
+                }
                 if ("R08_RATIO_SUM_OR_SELF_REPORT_MISMATCH".equals(code)
                         && pm.get("tolerancePct") != null && !pm.containsKey("ratioTolerancePct")) {
                     params.put("ratioTolerancePct", pm.get("tolerancePct"));

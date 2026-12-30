@@ -14,6 +14,24 @@ import java.util.*;
 import java.util.regex.Pattern;
 
 class CoachProbeRegressionTest {
+    @Test
+    void reviewPhrasesDistinguishIntentAndScheduling() {
+        var engine = new CoachRuleEngine();
+        var examples = Map.of(
+                "指标完成了多少？", "R_QUANTIFIED_RESULT",
+                "还有多少分钟结束？", "",
+                "还有几分钟聊结果？", "",
+                "项目启动前后你做了什么？", "A_PERSONAL_ACTION",
+                "你怎么看这个方案？", "",
+                "结果符合预期吗？", "R_QUANTIFIED_RESULT",
+                "你当时为什么决定选A不选B？", "TRADEOFF",
+                "指标呢？", "T_GOAL");
+        examples.forEach((q,expected) -> assertThat(String.join(",",engine.matchTriggerTags(q, Map.of())))
+                .as(q).isEqualTo(expected));
+        assertThat(engine.matchTriggerTags("指标", Map.of())).isEmpty();
+        assertThat(engine.matchTriggerTags("多少", Map.of())).isEmpty();
+    }
+
     @SuppressWarnings("unchecked")
     @Test void sixCandidatesAndNegativeControls() throws Exception {
         var rules = new CoachRuleEngine();

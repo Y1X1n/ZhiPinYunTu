@@ -617,7 +617,7 @@ class InventoryImportServiceTest {
         when(repo.findIssueRow(10L, 42L, 9L)).thenReturn(new HashMap<>(Map.of(
                 "id", 9L, "severity", "WARNING", "status", "ACKNOWLEDGED")));
         Map<String, Object> item = Map.of("id", 9L, "status", "ACKNOWLEDGED");
-        when(repo.findIssueItemById(9L)).thenReturn(item);
+        when(repo.findIssueItemById(9L, true)).thenReturn(item);
 
         Map<String, Object> res = service.ackIssue(42L, 9L, Map.of("handleNote", "重复提交的旧说明", "expectedVersion", 1));
         assertEquals("ACKNOWLEDGED", res.get("status"));
@@ -634,7 +634,7 @@ class InventoryImportServiceTest {
                 "id", 9L, "severity", "WARNING", "status", "OPEN")));
         when(repo.touchBatchVersion(42L, 2L)).thenReturn(1);
         Map<String, Object> item = Map.of("id", 9L, "status", "ACKNOWLEDGED", "ruleCode", "R07_RATIO_OUT_OF_RANGE");
-        when(repo.findIssueItemById(9L)).thenReturn(item);
+        when(repo.findIssueItemById(9L, true)).thenReturn(item);
 
         Map<String, Object> res = service.ackIssue(42L, 9L, Map.of("handleNote", "已核对属于正常业务波动", "expectedVersion", 2));
         assertEquals("ACKNOWLEDGED", res.get("status"));

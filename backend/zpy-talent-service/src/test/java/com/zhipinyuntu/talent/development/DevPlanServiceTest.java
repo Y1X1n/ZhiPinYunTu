@@ -965,6 +965,7 @@ class DevPlanServiceTest {
         var cap = ArgumentCaptor.forClass(String.class);
         verify(repository).casConfirmPlan(eq(300L), eq(4L), cap.capture(), any(), eq(1L), eq(false));
         assertThat(cap.getValue()).contains("MEDIUM").doesNotContain("HIGH");
+        verify(repository, never()).maxRevisionNo(300L);
         assertThat(plan.aiDraftJson()).contains("HIGH");
     }
 

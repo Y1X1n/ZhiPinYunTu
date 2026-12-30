@@ -39,7 +39,7 @@ public class InventoryRuleEngine {
         List<RawRowRecord> emp = byEntity(safeRows, "EMPLOYEE");
         List<RawRowRecord> est = byEntity(safeRows, "ESTABLISHMENT");
         List<RawRowRecord> succ = byEntity(safeRows, "SUCCESSOR");
-        List<RawRowRecord> proj = byEntity(safeRows, "PROJECT");
+        List<RawRowRecord> proj = projectScope(byEntity(safeRows, "PROJECT"), emp);
         List<RawRowRecord> ctrl = byEntity(safeRows, "CONTROL_SUM");
 
         List<IssueDraft> out = new ArrayList<>();
@@ -296,7 +296,7 @@ public class InventoryRuleEngine {
                 empByNo.put(employee, r);
                 employeesByPosition.add(groupKey(employee, str(r.parsedMap().get("position_code"))));
             }
-            int minTenure = s.intParam("minLevelTenureMonthsForReadyNow", s.intParam("minReadyNowTenureMonths", 12));
+            int minTenure = s.intParam("minReadyNowTenureMonths", s.intParam("minLevelTenureMonthsForReadyNow", 12));
             int maxNom = s.intParam("maxConcurrentNominations", 3);
             Map<String, List<RawRowRecord>> byCand = new HashMap<>();
             for (RawRowRecord sr : succ) {
@@ -548,6 +548,25 @@ public class InventoryRuleEngine {
                         null, sum + "%", sum, target, "上报结构占比合计 " + sum + "%，应为 " + target + "%"));
             }
         }
+    }
+
+    // Project sheets have no authoritative department. Only the same revision's
+    // roster may attribute a project to a single department. Fail closed otherwise.
+    private static List<RawRowRecord> projectScope(List<RawRowRecord> projects, List<RawRowRecord> roster) {
+        if (projects.isEmpty()) return projects;
+        Map<String, String> orgByNo = new HashMap<>();
+        for (var row : roster) {
+            String no = RawRowRecord.identity("EMPLOYEE", row.parsedMap());
+            if (no != null) orgByNo.merge(no, strOrBlank(row.parsedMap().get("org_code")),
+                    (a, b) -> a.equals(b) ? a : "");
+        }
+        return projects.stream().map(row -> {
+            var fields = new LinkedHashMap<>(row.parsedMap());
+            String org = orgByNo.get(RawRowRecord.identity("EMPLOYEE", fields));
+            fields.remove("org_code");
+            if (org != null && !org.isBlank()) fields.put("org_code", org);
+            return new RawRowRecord(row.entityType(), row.sheetName(), row.rowIndex(), row.bizKey(), row.rawMap(), fields);
+        }).toList();
     }
 
     private static void checkDuplicates(List<RawRowRecord> rows, String field, String label,

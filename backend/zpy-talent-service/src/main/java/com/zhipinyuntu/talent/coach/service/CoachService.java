@@ -352,6 +352,11 @@ public class CoachService {
                 throw new BizException(TalentErrorCode.TALENT_RULE_CONFIG_MISSING, "场景未绑定锁定知识包或评分规则");
             }
 
+            String lockedRule = repo.findPublishedScoreRule(ctx.companyId(), ruleConfigId);
+            if (lockedRule == null || lockedRule.isBlank()) {
+                throw new BizException(TalentErrorCode.TALENT_RULE_CONFIG_MISSING, "场景须绑定本企业已发布的对练评分方案");
+            }
+
             Long candidateProfileId = JsonSupport.longOrNull(safeBody.get("candidateProfileId"));
             Map<String, Object> customResume = safeBody.get("customResumeSnapshot") instanceof Map<?, ?>
                     ? JsonSupport.asMap(safeBody.get("customResumeSnapshot"))
@@ -468,6 +473,7 @@ public class CoachService {
             scenarioSnapshot.put("mode", mode);
             scenarioSnapshot.put("kbPackageId", kbPackageId);
             scenarioSnapshot.put("ruleConfigId", ruleConfigId);
+            scenarioSnapshot.put("lockedScoreRule", JsonSupport.parseMap(lockedRule));
             scenarioSnapshot.put("matcherVersion", CoachRuleEngine.MATCHER_VERSION);
             if (requestKey != null) {
                 scenarioSnapshot.put("clientRequestKey", requestKey);
@@ -1670,6 +1676,9 @@ public class CoachService {
                     case "T", "T_GOAL" -> "T_GOAL";
                     case "A", "A_PERSONAL_ACTION" -> "A_PERSONAL_ACTION";
                     case "R", "R_QUANTIFIED_RESULT" -> "R_QUANTIFIED_RESULT";
+                    case "TRADEOFF", "TRADEOFF_DECISION" -> "TRADEOFF";
+                    case "MIXED" -> JsonSupport.textOrDefault(item.get("itemCode"), "").startsWith("STAR-D-")
+                            ? "TRADEOFF" : null;
                     default -> null;
                 };
                 if (tag == null) {

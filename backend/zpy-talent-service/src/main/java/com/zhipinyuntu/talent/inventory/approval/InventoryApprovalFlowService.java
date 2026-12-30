@@ -15,6 +15,7 @@ import com.zhipinyuntu.talent.inventory.approval.InventoryApprovalRepository.Cal
 import com.zhipinyuntu.talent.inventory.approval.InventoryApprovalRepository.IssueStats;
 import com.zhipinyuntu.talent.inventory.approval.InventoryApprovalRepository.PositionRef;
 import com.zhipinyuntu.talent.inventory.approval.InventoryApprovalRepository.StagingRowInfo;
+import com.zhipinyuntu.talent.inventory.core.model.ProjectFields;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -91,6 +92,7 @@ public class InventoryApprovalFlowService {
         }
 
         List<CalibrationInfo> calibrations = repository.findCalibrations(batchId, batch.currentRevision());
+        validateProjectRows(safeList(repository.findStagingRows(batchId, batch.currentRevision(), "PROJECT")));
         validateExistingProjects(repository.matchedProjects(ctx.companyId(), batchId, batch.currentRevision()));
         String submitHash = computeSubmitHash(batch.dataHash(), calibrations);
 
@@ -274,6 +276,7 @@ public class InventoryApprovalFlowService {
 
         // 项目经历同步进员工项目主档
         List<StagingRowInfo> projectRows = safeList(repository.findStagingRows(batchId, revision, "PROJECT"));
+        validateProjectRows(projectRows);
         for (StagingRowInfo row : projectRows) {
             Map<String, Object> parsed = row.parsedJson() == null ? Map.of() : row.parsedJson();
             String empNo = firstText(parsed, "employee_no", "employeeNo");
@@ -298,10 +301,10 @@ public class InventoryApprovalFlowService {
             Object tagsRaw = parsed.containsKey("skill_tags") ? parsed.get("skill_tags") : parsed.get("skillTags");
             List<Object> skillTags = normalizeSkillTags(tagsRaw);
 
-            repository.insertProject(ctx.companyId(), employeeId, truncate(projectCode, 64),
-                    truncate(strOr(projectName, "导入项目"), 120),
-                    truncate(projectType, 32), truncate(strOr(roleInProject, "参与成员"), 80),
-                    truncate(outcomeSummary, 4000), toJson(objectMapper, skillTags),
+            repository.insertProject(ctx.companyId(), employeeId, projectCode,
+                    strOr(projectName, "导入项目"),
+                    projectType, strOr(roleInProject, "参与成员"),
+                    outcomeSummary, toJson(objectMapper, skillTags),
                     batchId, ctx.userId());
         }
 
@@ -309,6 +312,10 @@ public class InventoryApprovalFlowService {
         if (!projectRows.isEmpty()) {
             var matches = repository.matchedProjects(ctx.companyId(), batchId, revision);
             validateExistingProjects(matches);
+            long unverified = matches.stream().filter(m -> "UNVERIFIED".equals(m.verification())).count();
+            if (unverified > 0 && repository.verifyMatchedProjects(ctx.companyId(), batchId, revision, ctx.userId()) != unverified) {
+                throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT);
+            }
             if (matches.size() != projectRows.size()
                     || repository.recordProjectSources(ctx.companyId(),batchId,revision) != projectRows.size()) {
                 throw new BizException(TalentErrorCode.INV_SUBMIT_PRECONDITION_FAILED, "项目经历与导入行未能一一对应");
@@ -477,6 +484,21 @@ public class InventoryApprovalFlowService {
         return list == null ? List.of() : list;
     }
 
+    private static void validateProjectRows(List<StagingRowInfo> rows) {
+        var keys = new java.util.HashSet<List<String>>();
+        for (var row : rows) {
+            Map<String,Object> parsed = row.parsedJson() == null ? Map.of() : row.parsedJson();
+            String error = ProjectFields.lengthError(parsed);
+            String employee = firstText(parsed, "employee_no", "employeeNo");
+            String code = firstText(parsed, "project_code", "projectCode");
+            if (employee != null && code != null && !keys.add(List.of(employee, code))) {
+                error = "同一员工的项目编码重复";
+            }
+            if (error != null) throw new BizException(TalentErrorCode.INV_SUBMIT_PRECONDITION_FAILED,
+                    "暂存行 " + row.id() + " " + error);
+        }
+    }
+
     static void validateExistingProjects(List<InventoryApprovalRepository.ProjectMatch> matches) {
         for (var match : matches) {
             var parsed = match.incoming();
@@ -487,7 +509,6 @@ public class InventoryApprovalFlowService {
             if (!Objects.equals(firstText(parsed,"outcome_summary","outcomeSummary"),match.outcome())) diff.add("成果");
             var tags = normalizeSkillTags(parsed.getOrDefault("skill_tags",parsed.get("skillTags")));
             if (!new java.util.HashSet<>(tags).equals(new java.util.HashSet<>(normalizeSkillTags(match.tags())))) diff.add("技能标签");
-            if (!"VERIFIED".equals(match.verification())) diff.add("核验状态");
             if (!diff.isEmpty()) throw new BizException(TalentErrorCode.INV_SUBMIT_PRECONDITION_FAILED,
                     "暂存行 " + match.rowId() + " 与同编码项目的" + String.join("、",diff) + "不一致，请核实后重新导入");
         }

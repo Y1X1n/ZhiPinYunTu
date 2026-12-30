@@ -1,6 +1,9 @@
 package com.zhipinyuntu.talent.inventory.core.parser;
 
 import com.zhipinyuntu.talent.inventory.core.model.RawRowRecord;
+import com.zhipinyuntu.talent.inventory.core.model.ProjectFields;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipEntry;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
@@ -88,6 +91,7 @@ public class InventoryParser {
 
     private void parseXlsx(byte[] data, List<RawRowRecord> allRows, Map<String, Integer> rowCounts,
                            List<String> ignoredColumns, int[] ignoredCells) throws Exception {
+        checkExpandedSize(data);
         DataFormatter fmt = new DataFormatter(Locale.CHINA);
         try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(data))) {
             for (int s = 0; s < wb.getNumberOfSheets(); s++) {
@@ -230,6 +234,27 @@ public class InventoryParser {
             }
             allRows.addAll(csvRecords);
             rowCounts.merge(entity == null ? "EMPLOYEE" : entity, csvRecords.size(), Integer::sum);
+        }
+    }
+
+    // Bound work before constructing the POI object graph. Do not change process-wide POI settings.
+    static void checkExpandedSize(byte[] data) throws java.io.IOException {
+        final long mib = 1024L * 1024;
+        byte[] buffer = new byte[16384];
+        long total = 0;
+        int parts = 0;
+        try (var zip = new ZipInputStream(new ByteArrayInputStream(data))) {
+            for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
+                if (++parts > 2048) throw new InventoryParseException(60005, "工作簿组件过多，请拆分导入");
+                long size = 0;
+                for (int n; (n = zip.read(buffer)) != -1; ) {
+                    size += n;
+                    total += n;
+                    if (size > 24 * mib || total > 48 * mib) {
+                        throw new InventoryParseException(60005, "工作簿展开后过大，请拆分导入");
+                    }
+                }
+            }
         }
     }
 
@@ -394,6 +419,10 @@ public class InventoryParser {
     }
 
     private static String buildBizKey(String entityType, Map<String, Object> p) {
+        if ("PROJECT".equals(entityType)) {
+            String error = ProjectFields.lengthError(p);
+            if (error != null) throw new InventoryParseException(45011, error);
+        }
         switch (entityType) {
             case "EMPLOYEE", "ESTABLISHMENT", "PROJECT" -> {
                 return RawRowRecord.identity(entityType, p);

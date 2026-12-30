@@ -445,6 +445,9 @@ class InventoryApprovalFlowServiceTest {
         var ok = new InventoryApprovalRepository.ProjectMatch(11L,incoming,"系统演练",null,"参与成员","已完成",
                 List.of("复核","开发"),"VERIFIED");
         InventoryApprovalFlowService.validateExistingProjects(List.of(ok));
+        var self = new InventoryApprovalRepository.ProjectMatch(12L,incoming,"系统演练",null,"参与成员","已完成",
+                List.of("复核","开发"),"UNVERIFIED");
+        InventoryApprovalFlowService.validateExistingProjects(List.of(self));
         var bad = new InventoryApprovalRepository.ProjectMatch(11L,incoming,"系统演练",null,"参与成员","不同",
                 List.of("复核","开发"),"VERIFIED");
         org.junit.jupiter.api.Assertions.assertThrows(BizException.class,
