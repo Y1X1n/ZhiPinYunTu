@@ -377,6 +377,19 @@ public class CoachJdbcRepository {
                 .update();
     }
 
+    public record PendingReport(long id, String taskToken) {}
+
+    public List<PendingReport> expiredReports() {
+        // The three entry points all update updated_at as they reserve a new task.
+        return jdbcClient.sql("""
+                        SELECT id, active_report_token FROM talent_svc.talent_coach_sessions
+                        WHERE status = 'GENERATING_REPORT' AND active_report_token IS NOT NULL
+                          AND updated_at < now() - interval '15 minutes'
+                        ORDER BY updated_at, id LIMIT 100
+                        """)
+                .query((rs, i) -> new PendingReport(rs.getLong(1), rs.getString(2))).list();
+    }
+
     public int updateReportResultFailed(long id, String token, String errorMessage) {
         return jdbcClient.sql("""
                         UPDATE talent_svc.talent_coach_sessions

@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 
 import java.time.OffsetDateTime;
+import java.util.concurrent.CompletableFuture;
 import java.util.UUID;
 
 /**
@@ -51,6 +52,11 @@ public class EventPublisher {
      * @param payload   业务负载（Jackson 序列化为 JSON）
      */
     public void publish(String topic, String eventType, Object payload) {
+        publishWithReceipt(topic, eventType, payload);
+    }
+
+    /** Broker acknowledgement only. Business completion is tracked separately by the caller. */
+    public CompletableFuture<Void> publishWithReceipt(String topic, String eventType, Object payload) {
         if (topic == null || topic.isBlank()) {
             throw new IllegalArgumentException("topic 不能为空");
         }
@@ -71,16 +77,17 @@ public class EventPublisher {
             throw new IllegalStateException("Kafka 事件序列化失败: eventType=" + eventType, ex);
         }
         try {
-            kafkaTemplate.send(topic, eventId, json).whenComplete((result, ex) -> {
+            return kafkaTemplate.send(topic, eventId, json).whenComplete((result, ex) -> {
                 if (ex != null) {
                     log.error("Kafka 事件发送失败 topic={} eventType={} eventId={}",
                             topic, eventType, eventId, ex);
                 } else {
                     log.debug("Kafka 事件已发送 topic={} eventType={} eventId={}", topic, eventType, eventId);
                 }
-            });
+            }).thenApply(result -> (Void) null);
         } catch (RuntimeException ex) {
             log.error("Kafka 事件发送异常 topic={} eventType={} eventId={}", topic, eventType, eventId, ex);
+            return CompletableFuture.failedFuture(ex);
         }
     }
 

@@ -15,6 +15,7 @@ import com.zhipinyuntu.talent.coach.repository.CoachSessionDocRepository;
 import com.zhipinyuntu.talent.error.TalentErrorCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -198,6 +199,33 @@ public class CoachInternalService {
             // The original validation error must still reach Hub. Only the active task can fail.
             failReport(session, taskToken, "报告校验或保存失败，请核对评分配置后重试");
             throw ex;
+        }
+    }
+
+    public void deliveryFailed(long sessionId, String taskToken) {
+        recoverTask(sessionId, taskToken, "报告任务发送失败，请重试");
+    }
+
+    // Covers lost callbacks and process exits between reservation and publishing.
+    // A timeout makes the task retryable, but never starts another paid job.
+    @Scheduled(initialDelay = 60_000, fixedDelay = 60_000)
+    public void recoverExpiredReports() {
+        for (var task : repo.expiredReports()) {
+            recoverTask(task.id(), task.taskToken(), "报告任务等待超时，请重试");
+        }
+    }
+
+    private void recoverTask(long sessionId, String token, String reason) {
+        try {
+            CoachSessionRow session = repo.findSessionGlobal(sessionId);
+            if (session != null && token != null && token.equals(session.activeReportToken())
+                    && CoachConstants.ST_GENERATING_REPORT.equals(session.status())) {
+                // Guard the UPDATE as well: a DONE callback can win after this read.
+                failReport(session, token, reason);
+            }
+        } catch (RuntimeException error) {
+            // Preserve the pending task for the next sweep if audit or storage is temporarily unavailable.
+            log.error("报告任务恢复失败 sessionId={} exception={}", sessionId, error.getClass().getSimpleName());
         }
     }
 

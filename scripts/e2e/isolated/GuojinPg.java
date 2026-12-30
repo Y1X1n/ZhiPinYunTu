@@ -257,6 +257,32 @@ public final class GuojinPg {
             check(num("SELECT count(*) FROM talent_svc.talent_audit_events WHERE target_id='"+created+
                     "' AND action='COACH_REPORT_"+action+"'")==1,"unique audit "+action);
         }
+        // A second session loses its callback. No external service or wall-clock wait is necessary.
+        db.sql("UPDATE talent_svc.talent_rule_configs SET status='PUBLISHED' WHERE id=:id").param("id",rule).update();
+        long stalled=id(service.createSession(Map.of("scenarioId",scenario,
+                "customResumeSnapshot",Map.of("summary","模拟超时")),"delivery-recovery"));
+        service.startSession(stalled);
+        check(repo.casApplyTurn(stalled,0,repo.findSessionGlobal(stalled).version(),false,null,"{}")==1,"synthetic turn");
+        check(repo.casApplyTurn(stalled,1,repo.findSessionGlobal(stalled).version(),true,"auto","{}")==1,"synthetic max");
+        internal.recoverExpiredReports();
+        check("GENERATING_REPORT".equals(repo.findSessionGlobal(stalled).status()),"premature timeout");
+        db.sql("UPDATE talent_svc.talent_coach_sessions SET updated_at=now()-interval '16 minutes' WHERE id=:sid")
+                .param("sid",stalled).update();
+        race(()->{internal.recoverExpiredReports();return true;},()->{internal.recoverExpiredReports();return true;});
+        check("REPORT_FAILED".equals(repo.findSessionGlobal(stalled).status()),"timeout was not retryable");
+        service.retryReport(stalled);
+        String retry=repo.findSessionGlobal(stalled).activeReportToken();
+        internal.deliveryFailed(stalled,"auto");
+        internal.recoverExpiredReports();
+        check("GENERATING_REPORT".equals(repo.findSessionGlobal(stalled).status()),"previous error affected retry");
+        internal.deliveryFailed(stalled,retry);
+        internal.deliveryFailed(stalled,retry);
+        check("REPORT_FAILED".equals(repo.findSessionGlobal(stalled).status()),"broker failure not recorded");
+        check(num("SELECT count(*) FROM talent_svc.talent_audit_events WHERE target_id='"+stalled+
+                "' AND action='COACH_REPORT_FAILED'")==2,"duplicate timeout or failed-delivery audit");
+        internal.deliveryFailed(created,next);
+        check("COMPLETED".equals(repo.findSessionGlobal(created).status()),"late failure overwrote DONE");
+        System.out.println("PASS H1 timeout race, fresh and retried tasks protected, failed-delivery audit once, DONE protected");
         System.out.println("PASS H1 created session with mixed weights, rule changed, bad callback, retry, stale ignored, DONE 40.0, unique audits");
         System.out.println("PASS H1 offline missing rule and invalid callback failed with audits, both retried, stale ignored");
     }
