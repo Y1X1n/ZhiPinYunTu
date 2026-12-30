@@ -161,7 +161,7 @@ public final class GuojinPg {
         }
     }
 
-    void reportRecovery() {
+    void reportRecovery() throws Exception {
         as(101);
         when(guard.requireAny(any(String[].class))).thenAnswer(call -> actor.get());
         var repo = new CoachJdbcRepository(db);
@@ -212,15 +212,63 @@ public final class GuojinPg {
         check("GENERATING_REPORT".equals(repo.findSessionGlobal(online).status()),"new task survives stale callback");
         check(internal.completeWithOfflineReport(online,"replacement"),"snapshot retry");
         check(num("SELECT count(*) FROM talent_svc.talent_audit_events WHERE action='COACH_REPORT_FAILED'")==2,"failure audits");
+        // A real create/finish/retry with local event and document adapters. Rule changes do not reprice it.
+        props.setOfflineRuleMode(false);
+        var events=mock(CoachEventPublisher.class);
+        service=new CoachService(guard,audit,props,repo,docs,mock(CoachAiClient.class),mock(S3StorageClient.class),
+                events,new CoachResumeSanitizer(),rules,internal,manager);
+        Map<String,Object> weights=Map.of("COVERAGE"," 40 ","STAR_PROBE",15,"QUESTION_QUALITY","15",
+                "ANCHOR_FEEDBACK",15,"ATTRACTION_COMPLIANCE","15");
+        db.sql("UPDATE talent_svc.talent_rule_configs SET status='PUBLISHED',config_json=CAST(:cfg AS jsonb) WHERE id=:id")
+            .param("cfg",json.writeValueAsString(Map.of("weights",weights))).param("id",rule).update();
+        long created=id(service.createSession(Map.of("scenarioId",scenario,
+                "customResumeSnapshot",Map.of("summary","合成对练资料")),"frozen-score-check"));
+        db.sql("UPDATE talent_svc.talent_rule_configs SET config_json='{}',status='ARCHIVED' WHERE id=:id")
+                .param("id",rule).update();
+        service.startSession(created);
+        for(int n=0;n<2;n++) check(repo.casApplyTurn(created,n,repo.findSessionGlobal(created).version(),false,null,"{}")==1,
+                "synthetic turn");
+        service.finish(created,Map.of());
+        String first=repo.findSessionGlobal(created).activeReportToken();
+        verify(events).publishCompleted(created,first);
+        var invalid=json.createObjectNode().put("status","DONE").put("taskToken",first);
+        invalid.putObject("report").put("summary","模拟");
+        invalid.putArray("dimensionScores").addObject().put("dimensionCode","COVERAGE").put("adjustedScore",100).put("weight",25);
+        reject(10002,()->internal.applyReportResult(created,invalid));
+        check("REPORT_FAILED".equals(repo.findSessionGlobal(created).status()),"wrong weight retryable");
+        service.retryReport(created);
+        String next=repo.findSessionGlobal(created).activeReportToken();
+        check(!first.equals(next),"retry reused original task");
+        verify(events).publishCompleted(created,next);
+        check(Boolean.FALSE.equals(internal.applyReportResult(created,invalid).get("applied")),"stale error ignored");
+        var good=json.createObjectNode().put("status","DONE").put("taskToken",next).put("overallScore",40);
+        good.putObject("report").put("summary","模拟复盘");
+        var scores=good.putArray("dimensionScores");
+        for(String dim:weights.keySet()) {
+            scores.addObject().put("dimensionCode",dim).put("weight",dim.equals("COVERAGE")?40:15)
+                    .put("adjustedScore",dim.equals("COVERAGE")?100:0);
+        }
+        check(Boolean.TRUE.equals(internal.applyReportResult(created,good).get("applied")),"retry did not complete");
+        check(Boolean.FALSE.equals(internal.applyReportResult(created,good).get("applied")),"repeated completion");
+        var result=repo.findSessionGlobal(created);
+        check("COMPLETED".equals(result.status()) && result.overallScore().compareTo(java.math.BigDecimal.valueOf(40))==0,
+                "frozen score lost");
+        for(String action:List.of("FAILED","RETRY","COMPLETED")) {
+            check(num("SELECT count(*) FROM talent_svc.talent_audit_events WHERE target_id='"+created+
+                    "' AND action='COACH_REPORT_"+action+"'")==1,"unique audit "+action);
+        }
+        System.out.println("PASS H1 created session with mixed weights, rule changed, bad callback, retry, stale ignored, DONE 40.0, unique audits");
         System.out.println("PASS H1 offline missing rule and invalid callback failed with audits, both retried, stale ignored");
     }
 
     void selfProject() throws Exception {
         long original=num("SELECT id FROM talent_svc.talent_employee_projects WHERE project_code='PRJ-1'");
+        check(num("SELECT count(*) FROM talent_svc.talent_employee_projects WHERE id="+original+
+                " AND start_date=DATE '2025-01-10' AND end_date=DATE '2025-11-20'")==1,"imported dates");
         long project=db.sql("""
                 INSERT INTO talent_svc.talent_employee_projects(company_id,employee_id,project_code,project_name,project_type,
-                      role_in_project,outcome_summary,skill_tags,source_type,verification_status)
-                SELECT company_id,employee_id,'SELF-1',project_name,project_type,role_in_project,outcome_summary,skill_tags,
+                      role_in_project,start_date,end_date,outcome_summary,skill_tags,source_type,verification_status)
+                SELECT company_id,employee_id,'SELF-1',project_name,project_type,role_in_project,start_date,end_date,outcome_summary,skill_tags,
                     'SELF','UNVERIFIED' FROM talent_svc.talent_employee_projects WHERE id=:p RETURNING id
                 """).param("p",original).query(Long.class).single();
         long employee=num("SELECT employee_id FROM talent_svc.talent_employee_projects WHERE id="+project);
@@ -233,15 +281,47 @@ public final class GuojinPg {
             workbook.write(output);
             upload(batch,output.toByteArray());
         }
+        String master = "UPDATE talent_svc.talent_employee_projects SET ";
+        String where = " WHERE id="+project;
+        for (String change : List.of("start_date=DATE '2025-01-11'", "end_date=DATE '2025-11-21'", "end_date=NULL")) {
+            db.sql(master+change+where).update();
+            reject(45020,()->submit(batch));
+            db.sql(master+"start_date=DATE '2025-01-10', end_date=DATE '2025-11-20'"+where).update();
+        }
         var pending=submit(batch);
         check(dev.findVerifiedProjects(2,employee).stream().noneMatch(p->p.id()==project),"submission cannot verify");
         as(103);
+        db.sql(master+"start_date=NULL"+where).update();
+        reject(45020,()->approve(batch,pending));
+        check(num("SELECT count(*) FROM talent_svc.talent_project_import_sources WHERE batch_id="+batch)==0,
+                "rejected batch has no project sources");
+        check(num("SELECT count(*) FROM talent_svc.talent_official_evaluations WHERE batch_id="+batch)==0,
+                "rejected batch has no evaluations");
+        check(num("SELECT count(*) FROM talent_svc.talent_employee_projects"+where+
+                " AND verification_status='UNVERIFIED' AND verified_by IS NULL AND start_date IS NULL")==1,
+                "approval must not verify or overwrite changed project");
+        db.sql(master+"start_date=DATE '2025-01-10'"+where).update();
         approve(batch,pending);
         check(dev.findVerifiedProjects(2,employee).stream().filter(p->p.id()==project && "SELF".equals(p.sourceType())).count()==1,
                 "approved SELF reused");
         check(dev.approvedProjectSources(2,employee).get(project).equals(List.of(batch)),"development can read lineage");
         check(dev.approvedProjectSources(1,employee).isEmpty(),"lineage company scope");
         check(num("SELECT verified_by FROM talent_svc.talent_employee_projects WHERE id="+project)==103,"actual verifier");
+        as(101);
+        long covered=num("SELECT id FROM talent_svc.talent_positions WHERE position_code='IB-EXEC'");
+        long pid=id(plans.createPlan(Map.of("employeeId",employee,"targetPositionId",covered),"date-evidence"));
+        var projects=json.valueToTree(details(pid).get("evidenceSnapshot")).path("projects");
+        int found=0;
+        for(var item : projects) {
+            if(item.path("projectId").asLong()!=project) continue;
+            found++;
+            check("SELF".equals(item.path("sourceType").asText())
+                && item.path("approvedBatchIds").size()==1 && item.path("approvedBatchIds").get(0).asLong()==batch
+                && "2025-01-10".equals(item.path("startDate").asText())
+                && "2025-11-20".equals(item.path("endDate").asText()), "plan dates and approved lineage");
+        }
+        check(found==1,"expected one frozen self project");
+        System.out.println("PASS H2 dates on insert, conflict and missing date rejected, locked recheck rolls back, plan snapshots dates and approvedBatchIds");
         System.out.println("PASS H2 SELF unverified, submit unchanged, approve verified same ID, development lineage and scope");
     }
 
@@ -316,6 +396,35 @@ public final class GuojinPg {
         long ib=num("SELECT id FROM talent_svc.talent_orgs WHERE org_code='IB'");
         long other=num("SELECT id FROM talent_svc.talent_orgs WHERE org_code='RS'");
         var department=new TalentContext(104,2,Set.of(),Set.of(),false,List.of(ib),null);
+        for (String mode : List.of("unique","ambiguous","missing")) {
+            long batch=newBatch();
+            try (var book=WorkbookFactory.create(new ByteArrayInputStream(factory.buildSampleXlsx("NORMAL_SEED")));
+                 var buf=new ByteArrayOutputStream()) {
+                var projects=book.getSheet("项目经历与历练表");
+                var roster=book.getSheet("员工底表");
+                String no="missing".equals(mode) ? "NO-ROSTER" : "GJ0001";
+                if ("ambiguous".equals(mode)) roster.getRow(36).getCell(0).setCellValue(no);
+                for(int i=1;i<=2;i++) {
+                    projects.getRow(i).getCell(0).setCellValue(no);
+                    projects.getRow(i).getCell(1).setCellValue("DUP-PROJECT");
+                }
+                book.write(buf);
+                upload(batch,buf.toByteArray());
+            }
+            String filter=" FROM talent_svc.talent_inventory_issues WHERE rule_code='R02_DUPLICATE_KEY' AND batch_id="+batch+
+                    " AND sheet_name='项目经历与历练表'";
+            check(num("SELECT count(*)"+filter)==2,mode+" two project issues");
+            long issue=num("SELECT min(id)"+filter);
+            boolean unique="unique".equals(mode);
+            check(num("SELECT count(*)"+filter+(unique?" AND org_id="+ib:" AND org_id IS NULL"))==2,mode+" attribution");
+            check(((Number)inventory.relatedRows(batch,issue,1,1,50).get("total")).longValue()==2,mode+" company view");
+            actor.set(department);
+            if(unique) check(((Number)inventory.relatedRows(batch,issue,1,1,50).get("total")).longValue()==2,"IB project pair");
+            else reject(45001,()->inventory.relatedRows(batch,issue,1,1,50));
+            actor.set(new TalentContext(105,2,Set.of(),Set.of(),false,List.of(other),null));
+            reject(45001,()->inventory.relatedRows(batch,issue,1,1,50));
+        }
+        System.out.println("PASS L6 project groups with unique, conflicting and absent roster departments");
         for(int size:List.of(49,50,51)) {
             long batch=newBatch();
             try(var book=WorkbookFactory.create(new ByteArrayInputStream(factory.buildSampleXlsx("NORMAL_SEED")));
