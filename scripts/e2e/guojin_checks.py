@@ -5,6 +5,34 @@ from decimal import Decimal, DecimalException, ROUND_HALF_UP
 DIMENSIONS = dict(COVERAGE=25,STAR_PROBE=30,QUESTION_QUALITY=15,ANCHOR_FEEDBACK=15,ATTRACTION_COMPLIANCE=15)
 
 
+def frozen_score_matches(session):
+    """核对版本及来源，按建场时的字段优先级独立展开兼容格式。"""
+    source, frozen = session.get('config_json'), session.get('frozen_rule')
+    rule_id = session.get('rule_config_id')
+    if (not isinstance(source, dict) or not isinstance(frozen, dict)
+            or session.get('score_rule_version') != 2 or type(rule_id) is not int
+            or rule_id <= 0 or session.get('snapshot_rule_id') != rule_id):
+        return False
+    nested = source.get('coachScore')
+    nested = nested if isinstance(nested, dict) else {}
+    expected = dict(source)
+    if expected.get('weights') is None:
+        for key, value in nested.items():
+            if expected.get(key) is None:
+                expected[key] = value
+    for key in ('sensitiveDeductionPerHit','promiseDeductionPerHit'):
+        for scope in (source,nested):
+            if key in scope:
+                expected[key] = scope[key]
+                break
+            compliance = scope.get('compliance')
+            if isinstance(compliance,dict) and key in compliance:
+                expected[key] = compliance[key]
+                break
+    weights = expected.get('weights')
+    return isinstance(weights,dict) and set(weights)==set(DIMENSIONS) and frozen==expected
+
+
 def score_matches(report,weights):
     """按 Java 的十进制规则独立复算，拒绝重复维度和非法评分。"""
     seen = set()

@@ -1,7 +1,7 @@
 """仅使用合成数据，可独立运行，不创建连接。"""
 import unittest
 
-from guojin_checks import evaluation_sql, approval_pair_valid, score_matches, verify_development
+from guojin_checks import frozen_score_matches, evaluation_sql, approval_pair_valid, score_matches, verify_development
 
 
 class ReadOnlyChecks(unittest.TestCase):
@@ -38,6 +38,18 @@ class ReadOnlyChecks(unittest.TestCase):
     def check(self, cond, message):
         if not cond:
             self.failures.append(message)
+
+    def test_locked_rule_accepts_normalized_alias_and_checks_identity(self):
+        weights = dict(COVERAGE=40,STAR_PROBE=15,QUESTION_QUALITY=15,ANCHOR_FEEDBACK=15,ATTRACTION_COMPLIANCE=15)
+        source = dict(weights=weights,compliance=dict(promiseDeductionPerHit=" 7 "))
+        frozen = dict(source,promiseDeductionPerHit=" 7 ")
+        row = dict(config_json=source,frozen_rule=frozen,rule_config_id=8,snapshot_rule_id=8,score_rule_version=2)
+        self.assertTrue(frozen_score_matches(row))
+        for invalid in [dict(snapshot_rule_id=7),dict(score_rule_version=1),dict(frozen_rule=source),
+                        dict(frozen_rule=dict(frozen,promiseDeductionPerHit=9))]:
+            self.assertFalse(frozen_score_matches(dict(row,**invalid)))
+        wrapped = dict(coachScore=source)
+        self.assertTrue(frozen_score_matches(dict(row,config_json=wrapped,frozen_rule=dict(wrapped,**frozen))))
 
     def test_score_decimal_and_bounds(self):
         row = {"dimensionCode": "COVERAGE", "weight": 1, "rawScore": 70, "adjustedScore": "62.25"}
