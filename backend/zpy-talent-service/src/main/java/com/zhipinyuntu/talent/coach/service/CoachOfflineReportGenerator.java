@@ -42,7 +42,11 @@ public class CoachOfflineReportGenerator {
 
         List<Map<String, Object>> checkpoints = new ArrayList<>();
         for (Map<String, Object> r : rubricItems) {
-            checkpoints.add(assessCheckpoint(r, turns));
+            var checkpoint = assessCheckpoint(r, turns);
+            BigDecimal score = "MISSING".equals(checkpoint.get("coverageStatus"))
+                    ? BigDecimal.ZERO : anchorScores.get(String.valueOf(checkpoint.get("anchorLevel")));
+            checkpoint.put("anchorScore", score);
+            checkpoints.add(checkpoint);
         }
 
         List<Map<String, Object>> dimensionScores = new ArrayList<>();
@@ -50,12 +54,7 @@ public class CoachOfflineReportGenerator {
             List<BigDecimal> itemScores = new ArrayList<>();
             for (Map<String, Object> cp : checkpoints) {
                 if (dim.equals(cp.get("dimensionCode"))) {
-                    if ("MISSING".equals(cp.get("coverageStatus"))) {
-                        itemScores.add(BigDecimal.ZERO);
-                    } else {
-                        itemScores.add(anchorScores.getOrDefault(String.valueOf(cp.get("anchorLevel")),
-                                new BigDecimal("20")));
-                    }
+                    itemScores.add((BigDecimal) cp.get("anchorScore"));
                 }
             }
             BigDecimal rawScore = averageOneDecimal(itemScores);
@@ -259,7 +258,6 @@ public class CoachOfflineReportGenerator {
         out.put("label", label);
         out.put("coverageStatus", status);
         out.put("anchorLevel", level);
-        out.put("anchorScore", "MISSING".equals(status) ? 0 : level * 20);
         out.put("insufficientEvidence", "MISSING".equals(status));
         List<String> strengths = new ArrayList<>();
         List<String> gaps = new ArrayList<>();

@@ -541,4 +541,21 @@ class CoachInternalServiceTest {
         assertThat(deductions.get("STAR_PROBE").toString()).isEqualTo("1.5");
         assertThat(ruleEngine.deductionParam(raw,"sensitiveDeductionPerHit",10)).isEqualTo(7);
     }
+
+    @Test
+    void offlineCheckpointAndSummaryUseTheSameFrozenAnchor() {
+        var generator = new CoachOfflineReportGenerator(ruleEngine);
+        var cfg = ruleEngine.buildRuleConfigSnapshot(JsonSupport.toJson(Map.of(
+                "anchorLevelScores", Map.of("2"," 42.5 "),
+                "dimensionDeductions", Map.of("COVERAGE","2.5"))), null, 0);
+        var report = generator.generate(List.of(Map.of("turnNo",1,"text","项目背景如何")),
+                List.of(Map.of("checkpointCode","sample","dimensionCode","COVERAGE","label","项目背景")),
+                cfg, List.of());
+        var cp = JsonSupport.asListOfMaps(report.get("checkpoints")).get(0);
+        assertThat(cp.get("anchorLevel")).isEqualTo(2);
+        assertThat(cp.get("anchorScore").toString()).isEqualTo("42.5");
+        var summary = JsonSupport.asListOfMaps(report.get("dimensionScores")).get(0);
+        assertThat(summary.get("rawScore").toString()).isEqualTo("42.5");
+        assertThat(summary.get("adjustedScore").toString()).isEqualTo("40.0");
+    }
 }
