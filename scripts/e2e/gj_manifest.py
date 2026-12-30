@@ -59,7 +59,9 @@ def check_manifest(data, folder=None):
     for step in data['stages']:
         name = step['name']
         require(step['status'] == 'PASS' and positive(step['passed'])
-                and step['failed'] == 0 and positive(step['elapsedMs']), name + ' status/count')
+                and step['failed'] == 0 and positive(step['elapsedMs'])
+                and step.get('executionErrors', 0)==0 and step.get('failedSections', 0)==0,
+                name + ' status/count')
         cases = step['cases']
         require(type(step['exitCode']) is int and step['exitCode'] == 0, name + ' exit code')
         require([case['id'] for case in cases] == required[name], name + ' missing/repeated case')
@@ -73,6 +75,8 @@ def check_manifest(data, folder=None):
             require(hashlib.sha256(path.read_bytes()).hexdigest() == step['sha256'], name + ' digest')
             facts = read(path)
             require(facts['runId'] == data['runId'] and facts['name'] == name, name + ' wrong run')
+            for counter in ('executionErrors','failedSections'):
+                require(facts.get(counter)==step.get(counter), name + ' counters')
             require(all(facts[k] == step[k] for k in ('passed', 'failed', 'status', 'exitCode', 'cases')), name + ' counts')
 
     ids = data['objects']

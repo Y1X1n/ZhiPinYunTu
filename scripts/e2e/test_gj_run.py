@@ -178,6 +178,27 @@ class RunnerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'digest'):
                 run.check_manifest(data,root)
 
+    def test_ui_exception_does_not_turn_a_success_into_a_failed_assertion(self):
+        for n, checks, expected_counts in [(0, [], (0,0,1)), (3, [], (3,0,1)), (3, [[1,3]], (2,1,0))]:
+            def child(cmd,env,**kw):
+                dest=Path(env['GJ_PRIVATE'])
+                save(dest/'cases.json',[dict(id='COACH',status='FAIL',assertions=n)])
+                save(dest/'failure.json',dict(step='demo-login',kind='AssertionError' if checks else 'TimeoutError'))
+                save(dest/'failures.json',checks)
+                return SimpleNamespace(returncode=1)
+            with self.subTest(n=n,checks=checks), tempfile.TemporaryDirectory() as d, \
+                    patch.object(run,'preflight',return_value='a'*40), patch('subprocess.run',side_effect=child), \
+                    redirect_stdout(StringIO()):
+                args=SimpleNamespace(out=Path(d),profile='offline')
+                fixture=dict(environment='gjtest-uicount',fixtureVersion='v2',secondEmployeeNo='E002',seed=1,buildCommit='a'*40)
+                self.assertEqual(run.execute(args,['preflight','ui'],fixture),1)
+                data=json.loads((Path(d)/fixture['environment']/'run.json').read_text())
+                row=data['stages'][1]
+                self.assertEqual(data['status'],'FAIL')
+                self.assertEqual((row['passed'],row['failed'],row['executionErrors']),expected_counts)
+                self.assertEqual(row['failedSections'],1)
+                self.assertEqual(row['uiStep'],'demo-login')
+
     def test_strict_partial_is_not_full_acceptance(self):
         with tempfile.TemporaryDirectory() as d, patch.object(run, 'preflight', return_value='a'*40), redirect_stdout(StringIO()):
             args=SimpleNamespace(out=Path(d),profile='offline',require_full=True,only='preflight')

@@ -140,7 +140,8 @@ def safe_error(raw):
 
 
 def count_results(cases, failures):
-    failed=len(failures) if failures else sum(c['status']=='FAIL' for c in cases)
+    # FAIL also describes interrupted sections. Only a recorded check is a failed assertion.
+    failed=len(failures)
     return max(0,sum(c['assertions'] for c in cases)-failed),failed
 
 
@@ -179,6 +180,7 @@ def execute(args,steps,fixture):
             row = manifest['stages'][steps.index(key)]
             t = time.monotonic()
             rc,cases,failures = 0,[],[]
+            execution_error = False
             try:
                 if key=='preflight':
                     manifest['sourceCommit']=preflight(fixture,'ui' in steps)
@@ -215,7 +217,8 @@ def execute(args,steps,fixture):
                         if key=='ui' and isinstance(ui_error,dict) and re.fullmatch('[a-z0-9-]{1,50}',str(ui_error.get('step',''))):
                             row['uiStep']=ui_error['step']
                         positions=read(private/'failures.json')
-                        if not isinstance(positions,list) or not all(isinstance(f,list) and len(f)==3
+                        width = 2 if key=='ui' else 3
+                        if not isinstance(positions,list) or not all(isinstance(f,list) and len(f)==width
                                 and all(type(v) is int and v>0 for v in f) for f in positions):
                             raise ValueError('bad failure details')
                         failures=positions
@@ -237,13 +240,17 @@ def execute(args,steps,fixture):
                 if not validate_stage(cases,expected[key]) and not rc:
                     rc = 1
             except (Blocked,subprocess.SubprocessError,OSError,ValueError,KeyError,TypeError) as ex:
+                execution_error = True
                 rc = 3 if key=='preflight' or isinstance(ex,Blocked) else 1
                 manifest['globalErrors'].append(key+':'+type(ex).__name__)
             if rc and not manifest['globalErrors']:
                 manifest['globalErrors'].append(key+':incomplete')
+            passed, failed = count_results(cases, failures)
             row.update(status={0:'PASS',3:'BLOCKED'}.get(rc,'FAIL'),exitCode=rc,cases=cases,
-                       passed=count_results(cases,failures)[0],
-                       failed=count_results(cases,failures)[1],elapsedMs=max(1,int((time.monotonic()-t)*1000)))
+                       passed=passed, failed=failed,
+                       failedSections=sum(c['status']=='FAIL' for c in cases),
+                       executionErrors=int(execution_error or (rc != 0 and not failures)),
+                       elapsedMs=max(1,int((time.monotonic()-t)*1000)))
             evidence = 'evidence/'+key+'.json'
             save(root/evidence,dict(row,runId=run_id))
             row.update(evidence=evidence,sha256=hashlib.sha256((root/evidence).read_bytes()).hexdigest())

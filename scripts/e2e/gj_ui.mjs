@@ -13,7 +13,12 @@ let current, step;
 function check(value, name) {
   step=name;
   current.assertions++;
-  assert.ok(value, name);
+  if (!value) {
+    // Record an assertion only when check() actually failed. A Playwright timeout
+    // elsewhere in this section is an execution error, not a failed check.
+    fs.writeFileSync(dir+'/failures.json',JSON.stringify([[cases.length,current.assertions]]),{mode:0o600});
+    assert.fail(name);
+  }
 }
 async function session(role, work) {
   const base=role==='admin'?admin:hr;
