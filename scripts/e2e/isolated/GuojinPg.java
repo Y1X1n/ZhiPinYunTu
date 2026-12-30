@@ -166,7 +166,17 @@ public final class GuojinPg {
         when(guard.requireAny(any(String[].class))).thenAnswer(call -> actor.get());
         var repo = new CoachJdbcRepository(db);
         var docs = mock(CoachSessionDocRepository.class);
-        when(docs.findOrInitDoc(anyLong(),anyLong(),anyLong())).thenReturn(Map.of("turns",List.of()));
+        var available = new java.util.concurrent.atomic.AtomicInteger(2);
+        when(docs.findDoc(anyLong())).thenAnswer(call -> {
+            int count = available.get();
+            if (count < 0) return null;
+            long id = call.getArgument(0);
+            var turns = new ArrayList<Map<String,Object>>();
+            for (int i=1; i<=count; i++) {
+                turns.add(Map.of("sessionId",id,"turnNo",i,"text","合成问题"+i,"candidateText","合成回答"+i));
+            }
+            return Map.of("sessionId",id,"companyId",2L,"interviewerUserId",101L,"turnCount",count,"turns",turns);
+        });
         var rules = new CoachRuleEngine();
         var audit = new TalentAuditService(db,json);
         var manager = tx.getTransactionManager();
@@ -296,6 +306,24 @@ public final class GuojinPg {
                 "' AND action='COACH_REPORT_FAILED'")==2,"duplicate timeout or failed-delivery audit");
         internal.deliveryFailed(created,next);
         check("COMPLETED".equals(repo.findSessionGlobal(created).status()),"late failure overwrote DONE");
+        clearInvocations(docs); // Exclude create/start, which also load the interactive session view.
+        // PG says two turns. A missing or truncated document must never yield an empty report.
+        service.retryReport(stalled);
+        String missing = repo.findSessionGlobal(stalled).activeReportToken();
+        available.set(-1);
+        reject(44006, () -> internal.buildEvalInput(stalled, missing));
+        check("GENERATING_REPORT".equals(repo.findSessionGlobal(stalled).status()),"GET mutated task");
+        internal.applyReportResult(stalled,json.valueToTree(Map.of("taskToken",missing,"status","FAILED")));
+        available.set(1);
+        props.setOfflineRuleMode(true);
+        check("REPORT_FAILED".equals(service.retryReport(stalled).get("status")), "partial transcript scored");
+        check(repo.findSessionGlobal(stalled).overallScore()==null,"score without evidence");
+        available.set(2);
+        check("COMPLETED".equals(service.retryReport(stalled).get("status")), "restored turns did not score");
+        verify(docs,never()).findOrInitDoc(anyLong(),anyLong(),anyLong());
+        check(num("SELECT count(*) FROM talent_svc.talent_audit_events WHERE target_id='"+stalled+
+                "' AND action='COACH_REPORT_COMPLETED'")==1,"transcript recovery completion audit");
+        System.out.println("PASS H1 missing/partial transcript rejected, no score, restored two turns and completed once");
         System.out.println("PASS H1 timeout race, fresh and retried tasks protected, failed-delivery audit once, DONE protected");
         System.out.println("PASS H1 created session with mixed weights, rule changed, bad callback, retry, stale ignored, DONE 40.0, unique audits");
         System.out.println("PASS H1 offline missing rule and invalid callback failed with audits, both retried, stale ignored");

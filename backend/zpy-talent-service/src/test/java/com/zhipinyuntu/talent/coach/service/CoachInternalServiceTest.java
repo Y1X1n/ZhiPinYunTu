@@ -59,7 +59,14 @@ class CoachInternalServiceTest {
                 new CoachOfflineReportGenerator(ruleEngine), auditService, om, txManager);
         lenient().when(repo.findRuleConfigJson(1L, 8L)).thenReturn("{}");
         lenient().when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
-        lenient().when(docRepo.findOrInitDoc(eq(SID), anyLong(), anyLong())).thenReturn(defaultDoc());
+        lenient().when(docRepo.findDoc(SID)).thenReturn(defaultDoc());
+    }
+
+    private Map<String, Object> scoringDoc(List<Map<String, Object>> turns) {
+        var doc = mongoDoc(SID, turns.size(), turns, List.of("F_R"), List.of("F_R"));
+        doc.put("companyId", CID);
+        doc.put("interviewerUserId", 100L);
+        return doc;
     }
 
     private Map<String, Object> defaultDoc() {
@@ -68,7 +75,7 @@ class CoachInternalServiceTest {
         Map<String, Object> t2 = turn(2, "ct2", "你具体做了什么，占比多少", "占比 4.6%", List.of("F_R"), List.of("A_PERSONAL_ACTION", "R_QUANTIFIED_RESULT"));
         Map<String, Object> t3 = turn(3, "ct3", "你结婚了吗什么时候生孩子", "这不方便回答", List.of(), List.of());
         t3.put("complianceHits", List.of("敏感提问：婚育与家庭计划"));
-        return mongoDoc(SID, 3, List.of(t1, t2, t3), List.of("F_R"), List.of("F_R"));
+        return scoringDoc(List.of(t1, t2, t3));
     }
 
     // ==================================================================
@@ -155,14 +162,14 @@ class CoachInternalServiceTest {
     @Test
     @SuppressWarnings("unchecked")
     void evalInput_computesAttractionComplianceDeductionFromJavaSensitiveHitsAndRecordsRuleMetrics() {
-        CoachSessionRow row = session(SID, "GENERATING_REPORT", "PENDING", 3, 4, "tok-1");
+        CoachSessionRow row = session(SID, "GENERATING_REPORT", "PENDING", 2, 4, "tok-1");
         when(repo.findSessionGlobal(SID)).thenReturn(row);
         Map<String, Object> t1 = turn(1, "ct1", "你结婚了吗，生孩子计划？", "回避", List.of(), List.of());
         t1.put("complianceHits", List.of("敏感提问：婚育与家庭计划", "敏感提问：恋爱与婚姻状况"));
         Map<String, Object> t2 = turn(2, "ct2", "来了保证三年晋升，承诺年薪百万", "回避", List.of(), List.of());
         t2.put("complianceHits", List.of("过度承诺风险"));
-        when(docRepo.findOrInitDoc(eq(SID), anyLong(), anyLong()))
-                .thenReturn(mongoDoc(SID, 2, List.of(t1, t2), List.of(), List.of()));
+        when(docRepo.findDoc(SID))
+                .thenReturn(scoringDoc(List.of(t1, t2)));
 
         Map<String, Object> data = service.buildEvalInput(SID, "tok-1");
         Map<String, Object> ruleSnap = (Map<String, Object>) data.get("ruleConfigSnapshot");
@@ -217,7 +224,7 @@ class CoachInternalServiceTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings={"60.1","60.2","missing"})
     void reportResult_lockedWeightsAndStrictWarningBoundary(String input) throws Exception {
-        when(repo.findSessionGlobal(SID)).thenReturn(session(SID,"GENERATING_REPORT","RUNNING",2,3,"tok-score"));
+        when(repo.findSessionGlobal(SID)).thenReturn(session(SID,"GENERATING_REPORT","RUNNING",3,3,"tok-score"));
         when(repo.updateReportResultDone(eq(SID),eq("tok-score"),any(),anyString(),anyString(),anyString(),
                 anyString(),anyString(),anyString(),anyString())).thenReturn(1);
         var body = om.createObjectNode().put("taskToken","tok-score").put("status","DONE");
@@ -245,7 +252,7 @@ class CoachInternalServiceTest {
 
     @Test
     void reportResult_doneConsistentScorePersistsReportAndMarksCompleted() throws Exception {
-        CoachSessionRow row = session(SID, "GENERATING_REPORT", "RUNNING", 2, 3, "tok-ok");
+        CoachSessionRow row = session(SID, "GENERATING_REPORT", "RUNNING", 3, 3, "tok-ok");
         when(repo.findSessionGlobal(SID)).thenReturn(row);
         when(repo.updateReportResultDone(eq(SID), eq("tok-ok"), any(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(1);
@@ -288,7 +295,7 @@ class CoachInternalServiceTest {
 
     @Test
     void reportResult_doneMismatchedOverallScoreOverriddenByRecomputedAndWarningRecorded() throws Exception {
-        CoachSessionRow row = session(SID, "GENERATING_REPORT", "PENDING", 2, 3, "tok-diff");
+        CoachSessionRow row = session(SID, "GENERATING_REPORT", "PENDING", 3, 3, "tok-diff");
         when(repo.findSessionGlobal(SID)).thenReturn(row);
         when(repo.updateReportResultDone(eq(SID), eq("tok-diff"), any(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(1);
@@ -314,7 +321,7 @@ class CoachInternalServiceTest {
     @Test
     void reportResult_recomputeBigDecimalHalfUpOneDecimalPrecision() throws Exception {
         when(repo.findRuleConfigJson(1L, 8L)).thenReturn("{\"weights\": {\"COVERAGE\": 10, \"STAR_PROBE\": 20, \"QUESTION_QUALITY\": 30, \"ANCHOR_FEEDBACK\": 40, \"ATTRACTION_COMPLIANCE\": 50}}");
-        CoachSessionRow row = session(SID, "GENERATING_REPORT", "PENDING", 2, 3, "tok-prec");
+        CoachSessionRow row = session(SID, "GENERATING_REPORT", "PENDING", 3, 3, "tok-prec");
         when(repo.findSessionGlobal(SID)).thenReturn(row);
         when(repo.updateReportResultDone(eq(SID), eq("tok-prec"), any(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(1);
@@ -377,7 +384,7 @@ class CoachInternalServiceTest {
     @Test
     @SuppressWarnings("unchecked")
     void reportResult_casUpdateCountZeroReturnsAppliedFalseConcurrently() throws Exception {
-        CoachSessionRow row = session(SID, "GENERATING_REPORT", "PENDING", 2, 3, "tok-race");
+        CoachSessionRow row = session(SID, "GENERATING_REPORT", "PENDING", 3, 3, "tok-race");
         when(repo.findSessionGlobal(SID)).thenReturn(row);
         when(repo.updateReportResultDone(eq(SID), eq("tok-race"), any(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(0); // 模拟并发被先一个回调改掉状态
@@ -398,6 +405,7 @@ class CoachInternalServiceTest {
 
         boolean ok = service.completeWithOfflineReport(SID, "off-tok");
         assertThat(ok).isTrue();
+        verify(docRepo).findDoc(SID);
 
         ArgumentCaptor<BigDecimal> scoreCap = ArgumentCaptor.forClass(BigDecimal.class);
         ArgumentCaptor<String> dsCap = ArgumentCaptor.forClass(String.class);
@@ -434,7 +442,7 @@ class CoachInternalServiceTest {
 
     @Test
     void malformedReportFailsOnlyTheMatchingTokenAndPreservesTheValidationError() {
-        when(repo.findSessionGlobal(SID)).thenReturn(session(SID, "GENERATING_REPORT", "PENDING", 2, 3, "unit"));
+        when(repo.findSessionGlobal(SID)).thenReturn(session(SID, "GENERATING_REPORT", "PENDING", 3, 3, "unit"));
         when(repo.updateReportResultFailed(eq(SID), eq("unit"), anyString())).thenReturn(1);
         var good = Map.of("dimensionCode", "COVERAGE", "weight", 25, "adjustedScore", 50);
         record Invalid(List<?> scores, String message) {}
@@ -504,7 +512,7 @@ class CoachInternalServiceTest {
         for (boolean frozen : List.of(true,false)) {
             for (boolean explicit : List.of(false,true)) {
                 String task = "score-" + frozen + "-" + explicit;
-                CoachSessionRow row = session(SID,"GENERATING_REPORT","PENDING",2,3,task);
+                CoachSessionRow row = session(SID,"GENERATING_REPORT","PENDING",3,3,task);
                 if (frozen) {
                     row = spy(row);
                     doReturn(JsonSupport.toJson(Map.of("lockedScoreRule",config))).when(row).scenarioSnapshotJson();
@@ -561,6 +569,8 @@ class CoachInternalServiceTest {
     void pendingOrCompletedReplacementDoesNotExposeInputToAnOldTask() {
         for (String state: List.of("GENERATING_REPORT","COMPLETED","REPORT_FAILED")) {
             when(repo.findSessionGlobal(SID)).thenReturn(session(SID,state,"PENDING",3,4,"new"));
+            assertThat(service.isCurrentReportTask(SID,"old")).isFalse();
+            assertThat(service.isCurrentReportTask(SID,"new")).isEqualTo("GENERATING_REPORT".equals(state));
             assertThat(service.buildEvalInput(SID,"old")).containsOnlyKeys("applied","reason")
                     .containsEntry("applied",false);
             if (!"GENERATING_REPORT".equals(state)) {
@@ -573,7 +583,7 @@ class CoachInternalServiceTest {
     @Test
     void preUpgradeSnapshotKeepsItsOldEffectiveDeductionsWithoutReadingNewRules() {
         for (boolean frozen : List.of(true,false)) {
-            CoachSessionRow row = spy(session(SID,"GENERATING_REPORT","PENDING",2,3,"old"));
+            CoachSessionRow row = spy(session(SID,"GENERATING_REPORT","PENDING",3,3,"old"));
             var rule = Map.of("weights",CoachConstants.DEFAULT_WEIGHTS,"sensitiveDeductionPerHit",2.5,
                     "compliance",Map.of("promiseDeductionPerHit",4.5));
             if (frozen) {
@@ -587,5 +597,48 @@ class CoachInternalServiceTest {
             assertThat(snapshot).containsEntry("sensitiveDeductionPerHit",2).containsEntry("promiseDeductionPerHit",10);
             if (frozen) verify(repo,never()).findRuleConfigJson(anyLong(),anyLong());
         }
+    }
+
+    @Test
+    void scoringReadNeverInitializesMissingOrInconsistentEvidence() {
+        when(repo.findSessionGlobal(SID)).thenReturn(session(SID, "GENERATING_REPORT", "PENDING", 3, 4, "current"));
+        var turns = CoachSessionDocRepository.turnsOf(defaultDoc());
+        var one = scoringDoc(turns.subList(0,1));
+        var duplicate = scoringDoc(List.of(turns.get(0),turns.get(0),turns.get(2)));
+        var wrongCount = defaultDoc();
+        wrongCount.put("turnCount", 1);
+        var unrelated = defaultDoc();
+        unrelated.put("companyId", CID + 1);
+        var blankTurns = CoachSessionDocRepository.turnsOf(defaultDoc());
+        blankTurns.get(0).put("candidateText","  ");
+        var blank = scoringDoc(blankTurns);
+        var invalid = new ArrayList<>(List.of(one,duplicate,wrongCount,unrelated,blank));
+        invalid.add(null);
+        for (var bad : invalid) {
+            doReturn(bad).when(docRepo).findDoc(SID);
+            assertThatThrownBy(() -> service.buildEvalInput(SID, "current"))
+                    .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(44006));
+        }
+        verify(docRepo,never()).findOrInitDoc(anyLong(),anyLong(),anyLong());
+        verify(docRepo,never()).ensureSessionDoc(anyLong(),anyLong(),anyLong());
+        verifyNoInteractions(auditService);
+    }
+
+    @Test
+    void offlineReportUsesOneValidatedReadAndRecoversAfterDocumentRestoration() {
+        var pending = session(SID, "GENERATING_REPORT", "PENDING", 3, 4, "lost");
+        var retry = session(SID, "GENERATING_REPORT", "PENDING", 3, 6, "retry");
+        when(repo.findSessionGlobal(SID)).thenReturn(pending, retry);
+        when(docRepo.findDoc(SID)).thenReturn(null,defaultDoc());
+        when(repo.updateReportResultFailed(eq(SID),eq("lost"),anyString())).thenReturn(1);
+        when(repo.updateReportResultDone(eq(SID),eq("retry"),any(),anyString(),anyString(),anyString(),
+                anyString(),anyString(),anyString(),anyString())).thenReturn(1);
+        assertThat(service.completeWithOfflineReport(SID,"lost")).isFalse();
+        verify(repo).updateReportResultFailed(eq(SID),eq("lost"),anyString());
+        verify(repo,never()).updateReportResultDone(anyLong(),anyString(),any(),anyString(),anyString(),anyString(),
+                anyString(),anyString(),anyString(),anyString());
+        assertThat(service.completeWithOfflineReport(SID,"retry")).isTrue();
+        verify(docRepo,times(2)).findDoc(SID);
+        verifyNoMoreInteractions(docRepo);
     }
 }

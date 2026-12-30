@@ -86,6 +86,17 @@ public class TalentHubClient {
         return getInput("/api/talent/internal/coach-sessions/" + sessionId + "/eval-input", traceId, taskToken);
     }
 
+    /** Check just the active report attempt after waiting for a model permit. */
+    public boolean isCurrentCoachTask(long sessionId, String taskToken, String traceId) {
+        if (taskToken == null || taskToken.isBlank()) throw new IllegalArgumentException("missing coach task");
+        var data = getInput("/api/talent/internal/coach-sessions/" + sessionId + "/eval-input?checkOnly=true",
+                traceId, taskToken);
+        if (!data.path("applied").isBoolean()) {
+            throw new TalentHubException("未能确认当前对练任务", false, null);
+        }
+        return data.get("applied").booleanValue();
+    }
+
     /** 拉取盘点洞察 AI 输入：{@code GET /api/talent/internal/inventory-batches/{batchId}/insight-input}。 */
     public ObjectNode fetchInventoryInput(long batchId, String traceId) {
         return getInput("/api/talent/internal/inventory-batches/" + batchId + "/insight-input", traceId);

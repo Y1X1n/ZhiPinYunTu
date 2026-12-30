@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
@@ -30,7 +31,11 @@ public class CoachInternalController {
 
     @GetMapping("/{id}/eval-input")
     public Result<Map<String, Object>> evalInput(@PathVariable("id") long id,
-            @RequestHeader("X-Coach-Report-Task") String taskToken) {
+            @RequestHeader("X-Coach-Report-Task") String taskToken,
+            @RequestParam(name = "checkOnly", defaultValue = "false") boolean checkOnly) {
+        if (checkOnly) {
+            return Result.ok(Map.of("applied", internalService.isCurrentReportTask(id, taskToken)));
+        }
         return Result.ok(internalService.buildEvalInput(id, taskToken));
     }
 

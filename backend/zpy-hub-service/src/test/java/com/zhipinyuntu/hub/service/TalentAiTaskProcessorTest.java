@@ -64,6 +64,7 @@ class TalentAiTaskProcessorTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(talentHubClient.isCurrentCoachTask(anyLong(),anyString(),anyString())).thenReturn(true);
         processor = new TalentAiTaskProcessor(hubTaskRepository, talentHubClient, realQuotaGate,
                 objectMapper, sleeps::add);
     }
@@ -937,6 +938,45 @@ class TalentAiTaskProcessorTest {
             verify(talentHubClient,times(1)).postCoachReportResult(anyLong(),any(),anyString());
         } finally {
             release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void taskSupersededDuringQuotaWaitReleasesPermitAndSkipsModelAndCallback() throws Exception {
+        var worker = new TalentAiTaskProcessor(hubTaskRepository,talentHubClient,mockQuotaGate,objectMapper,sleeps::add);
+        var queued = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        var active = new java.util.concurrent.atomic.AtomicReference<>("a");
+        when(hubTaskRepository.insertIfAbsent(anyString(),anyString(),anyString(),anyString(),anyString()))
+                .thenReturn(Optional.of(105L),Optional.of(106L));
+        when(talentHubClient.fetchCoachInput(eq(1001L),anyString(),anyString())).thenReturn(coachInput());
+        lenient().when(talentHubClient.isCurrentCoachTask(eq(1001L),anyString(),anyString()))
+                .thenAnswer(call->active.get().equals(call.getArgument(1)));
+        when(mockQuotaGate.acquireTimeoutMs()).thenReturn(5000L);
+        when(mockQuotaGate.acquire(true,5000L)).thenAnswer(call->{
+            if (queued.getCount()==0) return true;
+            queued.countDown();
+            return resume.await(5,TimeUnit.SECONDS);
+        });
+        when(talentHubClient.coachEvaluate(any(),anyString())).thenReturn(coachAiResult());
+        var pool = Executors.newSingleThreadExecutor();
+        try {
+            var old=pool.submit(()->worker.handleCoachCompleted(coachEnvelope("evt-A","late",1001,"a")));
+            assertThat(queued.await(3,TimeUnit.SECONDS)).isTrue();
+            active.set("b");
+            worker.handleCoachCompleted(coachEnvelope("evt-B","retry",1001,"b"));
+            resume.countDown();
+            old.get(5,TimeUnit.SECONDS);
+            verify(mockQuotaGate,times(2)).release(true);
+            verify(talentHubClient,never()).coachEvaluate(any(),eq("late"));
+            verify(talentHubClient,never()).postCoachReportResult(anyLong(),any(),eq("late"));
+            verify(talentHubClient).coachEvaluate(any(),eq("retry"));
+            verify(talentHubClient).postCoachReportResult(eq(1001L),any(),eq("retry"));
+            verify(hubTaskRepository).markFailed(eq(105L),contains("失效"));
+            verify(hubTaskRepository).markDone(eq(106L),anyString());
+        } finally {
+            resume.countDown();
             pool.shutdownNow();
         }
     }

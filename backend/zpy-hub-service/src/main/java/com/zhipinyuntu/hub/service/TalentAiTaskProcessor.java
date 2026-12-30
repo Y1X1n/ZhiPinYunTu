@@ -201,7 +201,23 @@ public class TalentAiTaskProcessor {
                 }
             }
             try {
-                aiResult = callAiWithQuota(kind, aiInput, traceId);
+                if (!aiQuotaGate.acquire(kind.highPriority, aiQuotaGate.acquireTimeoutMs())) {
+                    throw new TalentHubException("等待 AI 配额超时", true, null);
+                }
+                try {
+                    // The previous check predates a potentially long permit wait.
+                    if (kind == TaskKind.COACH && !talentHubClient.isCurrentCoachTask(bizId, taskToken, traceId)) {
+                        markHubFailedQuietly(taskId, "对练任务已失效", kind, bizId, traceId);
+                        return;
+                    }
+                    aiResult = switch (kind) {
+                        case COACH -> talentHubClient.coachEvaluate(aiInput, traceId);
+                        case INVENTORY -> talentHubClient.inventoryInsight(aiInput, traceId);
+                        case DEV -> talentHubClient.devPlan(aiInput, traceId);
+                    };
+                } finally {
+                    aiQuotaGate.release(kind.highPriority);
+                }
                 if (aiResult == null || !aiResult.isObject()) {
                     throw new TalentHubException("AI 返回非合法 JSON 对象", false, null);
                 }
@@ -260,22 +276,6 @@ public class TalentAiTaskProcessor {
             case INVENTORY -> talentHubClient.fetchInventoryInput(bizId, traceId);
             case DEV -> talentHubClient.fetchDevPlanInput(bizId, traceId);
         };
-    }
-
-    private JsonNode callAiWithQuota(TaskKind kind, ObjectNode aiInput, String traceId) {
-        boolean highPriority = kind.highPriority;
-        if (!aiQuotaGate.acquire(highPriority, aiQuotaGate.acquireTimeoutMs())) {
-            throw new TalentHubException("等待 AI 配额超时", true, null);
-        }
-        try {
-            return switch (kind) {
-                case COACH -> talentHubClient.coachEvaluate(aiInput, traceId);
-                case INVENTORY -> talentHubClient.inventoryInsight(aiInput, traceId);
-                case DEV -> talentHubClient.devPlan(aiInput, traceId);
-            };
-        } finally {
-            aiQuotaGate.release(highPriority);
-        }
     }
 
     private void postCallback(TaskKind kind, long bizId, ObjectNode body, String traceId) {

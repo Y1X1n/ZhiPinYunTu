@@ -65,6 +65,9 @@ class TalentHubClientTest {
                     respond(exchange, 503, "{\"code\":50300,\"message\":\"暂不可用\"}");
                 } else if (path.contains("/2005/")) {
                     respond(exchange, 200, "not-json");
+                } else if ("checkOnly=true".equals(exchange.getRequestURI().getQuery()) && path.contains("/1001/")) {
+                    boolean match = "current".equals(exchange.getRequestHeaders().getFirst("X-Coach-Report-Task"));
+                    respond(exchange, 200, "{\"code\":0,\"data\":{\"applied\":"+match+"}}");
                 } else if (path.endsWith("/1001/eval-input")) {
                     respond(exchange, 200, "{\"code\":0,\"message\":\"ok\",\"data\":{\"sessionId\":1001,\"turns\":[{\"turnNo\":1}]}}");
                 } else if (path.endsWith("/1002/eval-input")) {
@@ -385,5 +388,15 @@ class TalentHubClientTest {
         } catch (Exception ex) {
             throw new IllegalStateException(ex);
         }
+    }
+
+    @Test
+    void coachTaskCheckRequiresAnExplicitResultAndCarriesAttemptOnlyInHeader() {
+        var client = new TalentHubClient(objectMapper, properties);
+        assertThat(client.isCurrentCoachTask(1001L,"current","gate")).isTrue();
+        assertThat(client.isCurrentCoachTask(1001L,"previous","gate")).isFalse();
+        assertThatThrownBy(() -> client.isCurrentCoachTask(1002L,"current","gate"))
+                .isInstanceOf(TalentHubException.class);
+        assertThat(requests.peek().path()).doesNotContain("current");
     }
 }

@@ -67,30 +67,70 @@ public class CoachInternalService {
     // GET /{id}/eval-input
     // ------------------------------------------------------------------
 
+    public boolean isCurrentReportTask(long sessionId, String taskToken) {
+        return isCurrentReportTask(repo.findSessionGlobal(sessionId), taskToken);
+    }
+
+    private static boolean isCurrentReportTask(CoachSessionRow session, String token) {
+        return session != null && token != null && !token.isBlank()
+                && token.equals(session.activeReportToken())
+                && CoachConstants.ST_GENERATING_REPORT.equals(session.status());
+    }
+
     public Map<String, Object> buildEvalInput(long sessionId, String taskToken) {
         CoachSessionRow session = repo.findSessionGlobal(sessionId);
         if (session == null) {
             throw new BizException(TalentErrorCode.COACH_SESSION_NOT_FOUND);
         }
-        if (taskToken == null || taskToken.isBlank() || !taskToken.equals(session.activeReportToken())
-                || !CoachConstants.ST_GENERATING_REPORT.equals(session.status())) {
+        if (!isCurrentReportTask(session, taskToken)) {
             return notApplied("STALE_OR_STATUS_MISMATCH");
         }
         // Only the conditional report completion may persist recomputed metrics.
-        return buildEvalInputForSession(session);
+        return buildEvalInputForSession(session, scoringTurns(session));
     }
 
-    /**
-     * 组装 AI `/api/ai/coach/evaluate` 完整请求体（同时把 ruleMetrics 放在 data.ruleMetrics 便于审计展示）。
-     */
-    public Map<String, Object> buildEvalInputForSession(CoachSessionRow session) {
-        Map<String, Object> doc = docRepo.findOrInitDoc(session.id(), session.companyId(), session.interviewerUserId());
-        List<Map<String, Object>> mongoTurns = new ArrayList<>(CoachSessionDocRepository.turnsOf(doc));
-        mongoTurns.sort(Comparator.comparingInt(t -> {
-            Integer n = JsonSupport.intOrNull(t.get("turnNo"));
-            return n == null ? Integer.MAX_VALUE : n;
-        }));
+    /** Read an existing, complete transcript once. Scoring must never initialize or repair a document. */
+    private List<Map<String, Object>> scoringTurns(CoachSessionRow session) {
+        var doc = docRepo.findDoc(session.id());
+        int expected = session.turnCount() == null ? 0 : session.turnCount();
+        if (expected < 2 || doc == null || !sameNumber(doc.get("sessionId"), session.id())
+                || !sameNumber(doc.get("companyId"), session.companyId())
+                || !sameNumber(doc.get("interviewerUserId"), session.interviewerUserId())
+                || !sameNumber(doc.get("turnCount"), expected)
+                || !(doc.get("turns") instanceof List<?> raw) || raw.size() != expected) {
+            throw incompleteTranscript();
+        }
+        var turns = CoachSessionDocRepository.turnsOf(doc);
+        if (turns.size() != expected) throw incompleteTranscript();
+        turns.sort(Comparator.comparingInt(t -> t.get("turnNo") instanceof Number n ? n.intValue() : 0));
+        for (int index = 0; index < turns.size(); index++) {
+            var turn = turns.get(index);
+            if (!sameNumber(turn.get("turnNo"), index + 1)
+                    || !sameNumber(turn.get("sessionId"), session.id())
+                    || !(turn.get("text") instanceof String question) || question.isBlank()
+                    || !(turn.get("candidateText") instanceof String answer) || answer.isBlank()) {
+                throw incompleteTranscript();
+            }
+        }
+        return turns;
+    }
 
+    private static boolean sameNumber(Object actual, Number expected) {
+        return actual instanceof Number && expected != null && expected.toString().equals(actual.toString());
+    }
+
+    private static final String MISSING_TRANSCRIPT = "对练记录缺失或轮次不一致，请核对并恢复后重试";
+
+    private static String reportFailureMessage(RuntimeException failure, String fallback) {
+        return failure instanceof BizException biz && biz.getCode() == TalentErrorCode.COACH_TURNS_INSUFFICIENT.code()
+                ? MISSING_TRANSCRIPT : fallback;
+    }
+
+    private static BizException incompleteTranscript() {
+        return new BizException(TalentErrorCode.COACH_TURNS_INSUFFICIENT, MISSING_TRANSCRIPT);
+    }
+
+    private Map<String, Object> buildEvalInputForSession(CoachSessionRow session, List<Map<String, Object>> mongoTurns) {
         List<Map<String, Object>> turnsForAi = new ArrayList<>();
         for (Map<String, Object> t : mongoTurns) {
             Map<String, Object> item = new LinkedHashMap<>();
@@ -214,7 +254,7 @@ public class CoachInternalService {
             return saveCompletedReport(session, taskToken, safeBody);
         } catch (RuntimeException ex) {
             // The original validation error must still reach Hub. Only the active task can fail.
-            failReport(session, taskToken, "报告校验或保存失败，请核对评分配置后重试");
+            failReport(session, taskToken, reportFailureMessage(ex, "报告校验或保存失败，请核对评分配置后重试"));
             throw ex;
         }
     }
@@ -320,7 +360,7 @@ public class CoachInternalService {
         reportObj.put("dimensionScores", dimensionScores);
         reportObj.put("boundaryNotice", CoachConstants.BOUNDARY_NOTICE);
 
-        Map<String, Object> inputMeta = buildEvalInputForSession(session);
+        Map<String, Object> inputMeta = buildEvalInputForSession(session, scoringTurns(session));
         Map<String, Object> ruleMetrics = JsonSupport.asMap(inputMeta.get("ruleMetrics"));
         if (reported != null) {
             ruleMetrics.put("reportedOverallScore", reported);
@@ -364,24 +404,22 @@ public class CoachInternalService {
      */
     public boolean completeWithOfflineReport(long sessionId, String reportToken) {
         CoachSessionRow session = repo.findSessionGlobal(sessionId);
-        if (session == null || !CoachConstants.ST_GENERATING_REPORT.equals(session.status())
-                || session.activeReportToken() == null || !session.activeReportToken().equals(reportToken)) {
+        if (!isCurrentReportTask(session, reportToken)) {
             return false;
         }
         try {
             return saveOfflineReport(session, reportToken);
         } catch (RuntimeException ex) {
             log.warn("离线报告生成失败 sessionId={} exception={}", sessionId, ex.getClass().getSimpleName());
-            failReport(session, reportToken, "离线报告生成失败，请核对评分配置后重试");
+            failReport(session, reportToken, reportFailureMessage(ex, "离线报告生成失败，请核对评分配置后重试"));
             return false;
         }
     }
 
     private boolean saveOfflineReport(CoachSessionRow session, String reportToken) {
         long sessionId = session.id();
-        Map<String, Object> doc = docRepo.findOrInitDoc(sessionId, session.companyId(), session.interviewerUserId());
-        List<Map<String, Object>> turns = CoachSessionDocRepository.turnsOf(doc);
-        Map<String, Object> input = buildEvalInputForSession(session);
+        var turns = scoringTurns(session);
+        Map<String, Object> input = buildEvalInputForSession(session, turns);
         Map<String, Object> report = offlineReportGenerator.generate(turns,
                 JsonSupport.asListOfMaps(input.get("rubricItems")),
                 JsonSupport.asMap(input.get("ruleConfigSnapshot")),

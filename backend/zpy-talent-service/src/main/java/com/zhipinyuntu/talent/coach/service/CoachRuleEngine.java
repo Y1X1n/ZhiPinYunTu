@@ -29,7 +29,7 @@ public class CoachRuleEngine {
     // 触发标签匹配与解锁
     // ------------------------------------------------------------------
 
-    public static final String MATCHER_VERSION = "star-clause-5";
+    public static final String MATCHER_VERSION = "star-clause-6";
     private static final Pattern PAUSE = Pattern.compile(
             "^(?:请|我们|咱们|这次|这里)*(?:先不|暂不|暂时不|不用|不必|别|不再)(?:聊|谈|说|提|问|讨论|介绍|展开|回答|考虑|看)"
             + "|^(?:等会|待会|稍后|下一轮|以后|下次|一会儿).{0,8}(?:再|我来|我们来)"
@@ -40,8 +40,8 @@ public class CoachRuleEngine {
     private static final Pattern TARGET = Pattern.compile("验收标准|交付标准|预期(?:值|目标|标准|指标)|(?:原本|最初|之前|当初)预期|约定|计划达到|考核要求|初始目标");
     private static final Pattern EXPECTED_CHANGE = Pattern.compile(
             "(?:(?:上线|改造|发布|交付)后)?(?:预期|预计|计划|目标|期望)"
-            + "(?:(?!实际|最终|结果|成效|效果|已经|但|而)[一-龥a-zA-Z0-9]){0,14}?"
-            + "(?:提升|提高|缩短|改善|增加|增长|降低|下降|减少|变化|上升)");
+            + "(?:(?!实际|最终|结果|成效|效果|已经|但|而)[\\p{IsHan}a-zA-Z0-9\\s]){0,20}?"
+            + "(?:提升|提高|缩短|改善|增加|增长|降低|下降|减少|变化|上升|效果|成效|结果)");
     private static final Pattern ACTION = Pattern.compile(
             "你(?:是)?(?:如何|怎样|怎么|做了哪些)(?!看|想|评价|理解|认为)|你.{0,5}(?:亲手|亲自|独立|亲身)|哪些.{0,12}由你");
     private static final Pattern OUTCOME = Pattern.compile(
