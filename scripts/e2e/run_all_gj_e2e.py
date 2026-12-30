@@ -194,6 +194,10 @@ def execute(args,steps,fixture):
                     env['GJ_STAGE']=key
                     save(private/'cases.json',[])
                     if key=='ui':
+                        if getattr(args,'screenshots',False):
+                            dest=root/'screens'
+                            dest.mkdir(mode=0o700)
+                            env['GJ_SCREENSHOTS']=str(dest.resolve())
                         cmd = ['node',str(HERE/'gj_ui.mjs')]
                     else:
                         cmd = [sys.executable,str(HERE/(SCRIPTS.get(key,'offline_mode_smoke')+'.py'))]
@@ -286,6 +290,7 @@ def main(argv=None):
     p.add_argument('--profile',choices=['offline','online'],default='offline')
     p.add_argument('--only')
     p.add_argument('--with-ui',action='store_true')
+    p.add_argument('--screenshots',action='store_true',help='save four synthetic UI views when UI is selected')
     p.add_argument('--require-full',action='store_true',help='exit 4 on successful PARTIAL runs')
     p.add_argument('--dry-run',action='store_true')
     p.add_argument('--fixture',type=Path)

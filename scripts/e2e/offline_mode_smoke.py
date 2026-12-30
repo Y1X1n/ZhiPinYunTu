@@ -104,9 +104,21 @@ def main() -> int:
             edited=cli.data("GET",path)
             counter.check(edited["aiDraft"]==plan["aiDraft"] and edited["currentDraft"]!=plan["currentDraft"],"修改与原稿区分")
             counter.check(itv.raw("GET",path).json().get("code") in (20003,46001,46005),"草稿不共享")
+            outside=c["bizApprover"]
+            for reader in (itv,outside):
+                counter.check(reader.raw("GET",path+"/export").status_code==403,"未共享时本人及范围外经理不可导出")
             cli.data("POST",path+"/confirm",body={"expectedVersion":edited["version"],"shareWithEmployee":True})
             shared=itv.data("GET",path)
             counter.check(shared.get("currentDraft") and not shared.get("guardReport"),"确认后本人只见裁剪稿")
+            counter.check(outside.raw("GET",path).json().get("code") in (20003,46001,46005)
+                          and outside.raw("GET",path+"/export").status_code==403,"共享后范围外经理仍不可读或导出")
+            for reader in (cli,itv):
+                download=reader.raw("GET",path+"/export")
+                counter.check(download.status_code==200 and "text/markdown" in download.headers.get("content-type","")
+                              and len(download.content)>100,"经理和员工分别可导出")
+                if reader is itv:
+                    counter.check(all(k not in str(shared) and k not in download.text
+                                      for k in ("EVAL:","PROJECT:","WISH:")),"本人页面及导出无内部引用 ID")
     else:
         return 2
     for cli in c.values():

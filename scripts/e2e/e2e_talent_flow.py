@@ -32,7 +32,8 @@ def main():
     proof = dict(objects=obj)
     check.section("F01 本次面试官与会话规则")
     rep = itv.data("GET",f"/talent/coach/sessions/{sid}/report")
-    session = one(f"""SELECT s.interviewer_user_id,s.rule_config_id,s.kb_package_id,s.scenario_id,r.config_json
+    session = one(f"""SELECT s.interviewer_user_id,s.rule_config_id,s.kb_package_id,s.scenario_id,r.config_json,
+                             s.scenario_snapshot->'lockedScoreRule' AS frozen_rule
                       FROM talent_svc.talent_coach_sessions s JOIN talent_svc.talent_rule_configs r
                       ON r.company_id=s.company_id AND r.id=s.rule_config_id
                       WHERE s.company_id={company} AND s.id={sid} AND s.created_at>='{start}'
@@ -42,7 +43,8 @@ def main():
                 and detail.get('ruleConfigId')==session['rule_config_id']
                 and detail.get('kbPackageId')==session['kb_package_id']
                 and detail.get('scenarioId')==session['scenario_id'], "同一面试官、场景与锁定版本")
-    config = session['config_json']
+    config = session['frozen_rule']
+    check.check(isinstance(config,dict) and config==session['config_json'],"会话已冻结创建时的评分规则")
     raw = config.get('weights',config.get('coachScore',{}).get('weights',{}))
     weights = {k:raw.get(k,v) for k,v in DIMENSIONS.items()}
     check.check(rep.get('sessionId')==sid and rep.get('reportStatus')=='DONE' and rep.get('boundaryNotice')

@@ -48,6 +48,12 @@ async function session(role, work) {
       }
       check(new URL(page.url()).pathname===route,label+'-route');
       check(!(await page.locator('body').innerText()).includes('页面建设中'),label+'-placeholder');
+      if (process.env.GJ_SCREENSHOTS && ['report','analysis','evidence','personal'].includes(label)) {
+        step=label+'-screenshot';
+        await page.locator('.el-loading-mask:visible').first().waitFor({state:'hidden'});
+        await page.screenshot({path:process.env.GJ_SCREENSHOTS+'/'+label+'.png',animations:'disabled',
+          mask:[page.locator('input,textarea,.layout-header,.user-name')],fullPage:false});
+      }
     }
     await work(page,visit);
     check(errors.length===0,(role||'login')+'-page-errors');
@@ -74,6 +80,11 @@ try{
       await cards.first().click();
       check(await page.getByPlaceholder('请输入手机号').evaluate(e=>e.value.length===11),'demo-phone');
       check(await page.getByPlaceholder('请输入密码（至少 8 位）').evaluate(e=>e.value.length>=8),'demo-password');
+      step='real-login';
+      await page.locator('.login-submit').click();
+      await page.waitForURL(u=>u.pathname==='/talent/dashboard');
+      await page.locator('.layout-menu').getByText('人才管理工作台',{exact:true}).first().waitFor({state:'visible'});
+      check(new URL(page.url()).pathname==='/talent/dashboard','real-login');
     });
     for(const [role,must,forbidden] of menus){
       await session(role,async(page,visit)=>{
