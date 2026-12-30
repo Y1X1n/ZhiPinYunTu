@@ -478,4 +478,67 @@ class CoachInternalServiceTest {
         assertThat(service.completeWithOfflineReport(SID, "new")).isTrue();
         verify(repo, never()).updateReportResultFailed(eq(SID), eq("new"), anyString());
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"number", "text", "padded", "mixed"})
+    void nonDefaultWeightsAgreeWithTrialAndCallback(String format) {
+        var weights = new HashMap<String, Object>();
+        for (String dim : CoachConstants.DIMENSION_CODES) {
+            int value = dim.equals("COVERAGE") ? 40 : 15;
+            Object encoded = switch (format) {
+                case "number" -> value;
+                case "text" -> String.valueOf(value);
+                case "padded" -> " " + value + " ";
+                default -> value == 40 ? (Object) value : String.valueOf(value);
+            };
+            weights.put(dim, encoded);
+        }
+        var config = new HashMap<String,Object>();
+        config.put("weights", weights);
+        config.put("trialInput", Map.of("checkpoints", List.of(Map.of("dimensionCode","COVERAGE","anchorLevel",5))));
+        assertThat(com.zhipinyuntu.talent.rulecfg.RuleConfigValidator.validate("COACH_SCORE",config)).isEmpty();
+        assertThat(new com.zhipinyuntu.talent.rulecfg.CoachScoreRuleTrialRunner()
+                .trialRun(CID,0,config).get("overallScore")).isEqualTo(40.0);
+        config.remove("trialInput");
+        when(repo.findRuleConfigJson(CID,8L)).thenReturn(JsonSupport.toJson(config));
+        when(repo.updateReportResultDone(eq(SID),anyString(),any(),anyString(),anyString(),anyString(),
+                anyString(),anyString(),anyString(),anyString())).thenReturn(1);
+        for (boolean frozen : List.of(true,false)) {
+            for (boolean explicit : List.of(false,true)) {
+                String task = "score-" + frozen + "-" + explicit;
+                CoachSessionRow row = session(SID,"GENERATING_REPORT","PENDING",2,3,task);
+                if (frozen) {
+                    row = spy(row);
+                    doReturn(JsonSupport.toJson(Map.of("lockedScoreRule",config))).when(row).scenarioSnapshotJson();
+                    when(repo.findRuleConfigJson(CID,8L)).thenReturn(null);
+                } else {
+                    when(repo.findRuleConfigJson(CID,8L)).thenReturn(JsonSupport.toJson(config));
+                }
+                when(repo.findSessionGlobal(SID)).thenReturn(row);
+                var body = om.createObjectNode().put("status","DONE").put("taskToken",task);
+                body.putObject("report").put("summary","演示");
+                var scores = body.putArray("dimensionScores");
+                for (String dim: CoachConstants.DIMENSION_CODES) {
+                    var item = scores.addObject().put("dimensionCode",dim)
+                            .put("adjustedScore",dim.equals("COVERAGE") ? 100 : 0);
+                    if (explicit) item.put("weight",dim.equals("COVERAGE") ? 40 : 15);
+                }
+                assertThat(service.applyReportResult(SID,body).get("overallScore"))
+                        .as(task).isEqualTo(new BigDecimal("40.0"));
+            }
+        }
+    }
+
+    @Test
+    void stringAnchorsAndFractionalDeductionsAreNotDefaultedOrTruncated() {
+        String raw = JsonSupport.toJson(Map.of("anchorLevelScores",Map.of("3"," 72.5 "),
+                "dimensionDeductions",Map.of("COVERAGE"," 2.5 ","STAR_PROBE",1.5),
+                "sensitiveDeductionPerHit"," 7 "));
+        var cfg = ruleEngine.buildRuleConfigSnapshot(raw, null, 0);
+        assertThat(JsonSupport.asMap(cfg.get("anchorLevelScores")).get("3").toString()).isEqualTo("72.5");
+        var deductions = JsonSupport.asMap(cfg.get("dimensionDeductions"));
+        assertThat(deductions.get("COVERAGE").toString()).isEqualTo("2.5");
+        assertThat(deductions.get("STAR_PROBE").toString()).isEqualTo("1.5");
+        assertThat(ruleEngine.deductionParam(raw,"sensitiveDeductionPerHit",10)).isEqualTo(7);
+    }
 }

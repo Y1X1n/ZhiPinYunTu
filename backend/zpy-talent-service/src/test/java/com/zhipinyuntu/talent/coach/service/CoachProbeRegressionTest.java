@@ -85,4 +85,18 @@ class CoachProbeRegressionTest {
                 .containsExactly("R_QUANTIFIED_RESULT");
         assertThat(engine.matchTriggerTags("你是说系统上线了，对吧？",Map.of())).isEmpty();
     }
+
+    @Test
+    void anticipatedGainsAreNotRealisedOutcomes() {
+        var engine = new CoachRuleEngine();
+        for (String question : List.of("原本预期提升多少", "预计提升多少", "目标是改善多少", "预期能缩短多少时间")) {
+            assertThat(engine.matchTriggerTags(question, Map.of())).as(question).containsExactly("T_GOAL");
+        }
+        assertThat(engine.matchTriggerTags("实际提升了多少", Map.of())).containsExactly("R_QUANTIFIED_RESULT");
+        for (String q : List.of("原本预期是多少，实际提升了多少", "原本预期提升多少，最终结果怎么样",
+                "原本预期提升多少而实际提升了多少")) {
+            assertThat(engine.matchTriggerTags(q, Map.of())).as(q)
+                    .containsExactlyInAnyOrder("T_GOAL","R_QUANTIFIED_RESULT");
+        }
+    }
 }

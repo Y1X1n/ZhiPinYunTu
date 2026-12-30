@@ -66,6 +66,14 @@ public final class RuleConfigValidator {
             }
         }
         validateAnchorScores(config.get("anchorLevelScores"), errors);
+        for (String key : List.of("sensitiveDeductionPerHit", "promiseDeductionPerHit")) {
+            if (!config.containsKey(key)) continue;
+            BigDecimal value = decimal(config.get(key));
+            if (value == null || value.signum() < 0 || value.compareTo(BigDecimal.valueOf(100)) > 0
+                    || value.stripTrailingZeros().scale() > 0) {
+                errors.add(key + " 必须为 0–100 之间的整数");
+            }
+        }
         validateNonNegativeMap(config.get("dimensionDeductions"), "dimensionDeductions", errors);
         validatePhrases(config.get("forbiddenLabelPhrases"), errors);
     }

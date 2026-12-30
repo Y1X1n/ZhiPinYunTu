@@ -105,14 +105,8 @@ public class CoachInternalService {
         }
 
         Map<String, Object> ruleConfigJsonMap = loadRawRuleConfig(session);
-        int perSensitive = 10;
-        int perPromise = 10;
-        if (ruleConfigJsonMap.get("sensitiveDeductionPerHit") instanceof Number n) {
-            perSensitive = Math.max(0, Math.min(100, n.intValue()));
-        }
-        if (ruleConfigJsonMap.get("promiseDeductionPerHit") instanceof Number n) {
-            perPromise = Math.max(0, Math.min(100, n.intValue()));
-        }
+        int perSensitive = CoachRuleEngine.perHit(ruleConfigJsonMap, "sensitiveDeductionPerHit", 10);
+        int perPromise = CoachRuleEngine.perHit(ruleConfigJsonMap, "promiseDeductionPerHit", 10);
         Map<String, Object> ruleMetrics = ruleEngine.computeRuleMetrics(mongoTurns, perSensitive, perPromise);
         ruleMetrics.put("sensitiveLexiconNote", "Java 确定性本地禁问正则 + 锁定 ATTRACTION 禁承诺正则统计");
 
