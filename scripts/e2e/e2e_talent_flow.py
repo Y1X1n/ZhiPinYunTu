@@ -5,7 +5,7 @@ import os
 from datetime import datetime
 from gj_common import AssertCounter, clients_from_context, load_demo_context
 from gj_run import ids, private, save, scalar, run_checked
-from guojin_checks import approval_pair_valid, score_matches, verify_development, DIMENSIONS
+from guojin_checks import evaluation_sql, approval_pair_valid, score_matches, verify_development, DIMENSIONS
 
 
 def rows(query):
@@ -74,11 +74,7 @@ def main():
 
     check.section("F03 冻结证据与生效稿")
     def lookup(evid):
-        result=rows(f"""SELECT id AS "evalId",batch_id AS "batchId",batch_revision AS "batchRevision",
-            period_label AS "periodLabel",performance_rating AS "performanceRating",
-            potential_level AS "potentialLevel",successor_readiness AS "successorReadiness"
-            FROM talent_svc.talent_official_evaluations WHERE id={int(evid)}
-            AND company_id={company} AND employee_id={eid}""")
+        result=rows(evaluation_sql(company,eid,evid))
         return result[0] if len(result)==1 else None
     plan, ev, refs = verify_development(hr,check,obj,lookup)
     if not ev:

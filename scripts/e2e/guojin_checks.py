@@ -65,6 +65,17 @@ def action_refs(draft, allowed, levels, manual, counter):
     return used
 
 
+def evaluation_sql(company, eid, evid):
+    """Read the exact frozen evaluation, even when it is older than the latest three."""
+    if not all(type(i) is int and i > 0 for i in (company,eid,evid)):
+        raise ValueError("invalid evaluation identity")
+    return f"""SELECT id AS "evalId",batch_id AS "batchId",batch_revision AS "batchRevision",
+            period_label AS "periodLabel",performance_rating AS "performanceRating",
+            potential_level AS "potentialLevel",successor_readiness AS "successorReadiness"
+            FROM talent_svc.talent_official_evaluations WHERE id={int(evid)}
+            AND company_id={company} AND employee_id={eid}"""
+
+
 def verify_development(hr, counter, ids, lookup=None):
     from gj_run import Blocked
     pid, eid = ids["planId"], ids["employeeId"]

@@ -1,7 +1,7 @@
 """仅使用合成数据，可独立运行，不创建连接。"""
 import unittest
 
-from guojin_checks import approval_pair_valid, score_matches, verify_development
+from guojin_checks import evaluation_sql, approval_pair_valid, score_matches, verify_development
 
 
 class ReadOnlyChecks(unittest.TestCase):
@@ -120,6 +120,14 @@ class ReadOnlyChecks(unittest.TestCase):
         self.ids['planId']=22
         self.assert_rejected("可找到")
         self.assertNotIn('/talent/dev/plans/21',self.requested)
+
+    def test_lookup_requires_positive_company_employee_and_evaluation_ids(self):
+        stmt=evaluation_sql(2,3,16)
+        self.assertIn('company_id=2 AND employee_id=3',stmt)
+        self.assertIn('WHERE id=16',stmt)
+        for args in [(None,3,16),(2,0,16),(2,3,True),(2,3,-1),(2,3,'16')]:
+            with self.assertRaises(ValueError):
+                evaluation_sql(*args)
 
     def test_history(self):
         from gj_run import Blocked
