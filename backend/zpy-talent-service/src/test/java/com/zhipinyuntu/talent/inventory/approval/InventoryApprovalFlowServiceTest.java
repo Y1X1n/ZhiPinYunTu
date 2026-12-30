@@ -278,7 +278,7 @@ class InventoryApprovalFlowServiceTest {
         when(repository.findBatchForUpdate(1L, 10L)).thenReturn(Optional.of(batch("PENDING_APPROVAL", 6L, 7L, HASH64)));
 
         when(repository.matchedProjects(1L,10L,1)).thenReturn(List.of(
-                new InventoryApprovalRepository.ProjectMatch(201L, Map.of(), "导入项目",null,"参与成员",null,List.of(),"VERIFIED")));
+                new InventoryApprovalRepository.ProjectMatch(201L, Map.of(), "导入项目",null,"参与成员",null,List.of(),"VERIFIED",null,null)));
         when(repository.recordProjectSources(1L,10L,1)).thenReturn(1);
         Map<String, Object> p1 = new java.util.LinkedHashMap<>();
         p1.put("employee_no", "E001");
@@ -336,7 +336,7 @@ class InventoryApprovalFlowServiceTest {
         verify(repository, times(1)).insertOfficialEvaluation(eq(1L), eq(12L), eq(10L), eq(1),
                 eq("2026H2"), eq("B"), eq("MEDIUM"), isNull(), anyString(), isNull(), eq(8L), isNull());
         verify(repository).insertProject(eq(1L), eq(11L), eq("PRJ-IMP-201"), eq("核心债承项目"),
-                isNull(), eq("现场负责人"), isNull(), eq("[]"), eq(10L), eq(8L));
+                isNull(), eq("现场负责人"), isNull(), isNull(), isNull(), eq("[]"), eq(10L), eq(8L));
         verify(repository).insertApproval(eq(1L), eq(10L), eq(1), eq("APPROVE"),
                 eq("PENDING_APPROVAL"), eq("APPROVED"), eq(8L), anyString(), eq("复核通过"), eq(HASH64));
         verify(auditService).record(eq(1L), eq("INV_APPROVED"), eq("INVENTORY_BATCH"), eq("10"), anyString());
@@ -443,14 +443,43 @@ class InventoryApprovalFlowServiceTest {
     void identicalProjectCanBeReusedButChangedResultsCannot() {
         var incoming = Map.<String,Object>of("project_name","系统演练","outcome_summary","已完成","skill_tags","开发、复核");
         var ok = new InventoryApprovalRepository.ProjectMatch(11L,incoming,"系统演练",null,"参与成员","已完成",
-                List.of("复核","开发"),"VERIFIED");
+                List.of("复核","开发"),"VERIFIED",null,null);
         InventoryApprovalFlowService.validateExistingProjects(List.of(ok));
         var self = new InventoryApprovalRepository.ProjectMatch(12L,incoming,"系统演练",null,"参与成员","已完成",
-                List.of("复核","开发"),"UNVERIFIED");
+                List.of("复核","开发"),"UNVERIFIED",null,null);
         InventoryApprovalFlowService.validateExistingProjects(List.of(self));
         var bad = new InventoryApprovalRepository.ProjectMatch(11L,incoming,"系统演练",null,"参与成员","不同",
-                List.of("复核","开发"),"VERIFIED");
+                List.of("复核","开发"),"VERIFIED",null,null);
         org.junit.jupiter.api.Assertions.assertThrows(BizException.class,
                 () -> InventoryApprovalFlowService.validateExistingProjects(List.of(bad)));
+    }
+
+    @Test
+    void existingProjectWithoutDatesCannotBeSilentlyVerifiedByDatedImport() {
+        var incoming = Map.<String,Object>of("project_name","项目","start_date","2025-01-10","end_date","2025-11-20");
+        var legacy = new InventoryApprovalRepository.ProjectMatch(1L,incoming,"项目",null,"参与成员",null,List.of(),"UNVERIFIED",null,null);
+        var conflict = org.junit.jupiter.api.Assertions.assertThrows(BizException.class,
+                () -> InventoryApprovalFlowService.validateExistingProjects(List.of(legacy)));
+        assertThat(conflict.getCode()).isEqualTo(45020);
+    }
+
+    @Test
+    void datesAreComparedIndividuallyIncludingNullAndCamelCase() {
+        var start = java.time.LocalDate.of(2025,1,10);
+        var end = java.time.LocalDate.of(2025,11,20);
+        var input = Map.<String,Object>of("startDate",start.toString(),"endDate",end.toString());
+        for (var state : List.of("VERIFIED","UNVERIFIED")) {
+            var matched = new InventoryApprovalRepository.ProjectMatch(1L,input,"导入项目",null,"参与成员",
+                    null,List.of(),state,start,end);
+            InventoryApprovalFlowService.validateExistingProjects(List.of(matched));
+            for (var other : new java.time.LocalDate[][] {{start.plusDays(1),end}, {start,end.plusDays(1)},
+                    {start,null}, {null,end}}) {
+                var changed = new InventoryApprovalRepository.ProjectMatch(1L,input,"导入项目",null,"参与成员",
+                        null,List.of(),state,other[0],other[1]);
+                var error = org.junit.jupiter.api.Assertions.assertThrows(BizException.class,
+                        () -> InventoryApprovalFlowService.validateExistingProjects(List.of(changed)));
+                assertThat(error.getCode()).isEqualTo(45020);
+            }
+        }
     }
 }

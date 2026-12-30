@@ -4,6 +4,7 @@ import com.zhipinyuntu.talent.inventory.core.model.InventoryRefData;
 import com.zhipinyuntu.talent.inventory.core.model.IssueDraft;
 import com.zhipinyuntu.talent.inventory.core.model.LevelInfo;
 import com.zhipinyuntu.talent.inventory.core.model.PositionInfo;
+import com.zhipinyuntu.talent.inventory.core.model.ProjectFields;
 import com.zhipinyuntu.talent.inventory.core.model.RawRowRecord;
 import com.zhipinyuntu.talent.inventory.core.model.RuleSettings;
 import com.zhipinyuntu.talent.inventory.core.parser.InventoryParser;
@@ -424,9 +425,8 @@ public class InventoryRuleEngine {
 
     private static LocalDate checkDate(RawRowRecord r, String field, RuleSettings rule, List<IssueDraft> out) {
         String date = strOrBlank(r.parsedMap().get(field));
-        if (date.isEmpty()) return null;
         try {
-            return LocalDate.parse(date);
+            return ProjectFields.date(r.parsedMap(), field, "start_date".equals(field) ? "startDate" : "endDate");
         } catch (java.time.format.DateTimeParseException ex) {
             out.add(issue(rule, "R03_TYPE_OR_ENUM_INVALID", "FORMAT", r.entityType(), r, field,
                     r.bizKey(), null, date, null, null, fieldLabel(field) + "须为有效日期 YYYY-MM-DD"));

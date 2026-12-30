@@ -1,5 +1,7 @@
 package com.zhipinyuntu.talent.inventory.core.model;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.Map;
 
 /** Never shorten a business key or silently discard project evidence. */
@@ -26,5 +28,16 @@ public final class ProjectFields {
             }
         }
         return null;
+    }
+
+    public static LocalDate date(Map<String, ?> fields, String key, String alias) {
+        Object raw = fields.get(key);
+        if (raw == null || raw.toString().isBlank()) raw = fields.get(alias);
+        if (raw == null || raw.toString().isBlank()) return null;
+        String text = raw.toString().strip();
+        if (text.length() != 10 || text.startsWith("0000")) {
+            throw new DateTimeParseException("日期须为 YYYY-MM-DD", text, 0);
+        }
+        return LocalDate.parse(text);
     }
 }

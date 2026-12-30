@@ -304,6 +304,8 @@ public class InventoryApprovalFlowService {
             repository.insertProject(ctx.companyId(), employeeId, projectCode,
                     strOr(projectName, "导入项目"),
                     projectType, strOr(roleInProject, "参与成员"),
+                    ProjectFields.date(parsed, "start_date", "startDate"),
+                    ProjectFields.date(parsed, "end_date", "endDate"),
                     outcomeSummary, toJson(objectMapper, skillTags),
                     batchId, ctx.userId());
         }
@@ -489,6 +491,13 @@ public class InventoryApprovalFlowService {
         for (var row : rows) {
             Map<String,Object> parsed = row.parsedJson() == null ? Map.of() : row.parsedJson();
             String error = ProjectFields.lengthError(parsed);
+            try {
+                var start = ProjectFields.date(parsed, "start_date", "startDate");
+                var end = ProjectFields.date(parsed, "end_date", "endDate");
+                if (start != null && end != null && end.isBefore(start)) error = "项目结束日期早于开始日期";
+            } catch (java.time.format.DateTimeParseException invalid) {
+                error = "请核对项目日期，格式为 YYYY-MM-DD";
+            }
             String employee = firstText(parsed, "employee_no", "employeeNo");
             String code = firstText(parsed, "project_code", "projectCode");
             if (employee != null && code != null && !keys.add(List.of(employee, code))) {
@@ -507,6 +516,9 @@ public class InventoryApprovalFlowService {
             if (!Objects.equals(firstText(parsed,"project_type","projectType"),match.type())) diff.add("类型");
             if (!Objects.equals(strOr(firstText(parsed,"role_in_project","roleInProject"),"参与成员"),match.role())) diff.add("角色");
             if (!Objects.equals(firstText(parsed,"outcome_summary","outcomeSummary"),match.outcome())) diff.add("成果");
+            // Missing on just one side is a conflict, including legacy rows without imported dates.
+            if (!Objects.equals(ProjectFields.date(parsed, "start_date", "startDate"), match.startDate())) diff.add("开始日期");
+            if (!Objects.equals(ProjectFields.date(parsed, "end_date", "endDate"), match.endDate())) diff.add("结束日期");
             var tags = normalizeSkillTags(parsed.getOrDefault("skill_tags",parsed.get("skillTags")));
             if (!new java.util.HashSet<>(tags).equals(new java.util.HashSet<>(normalizeSkillTags(match.tags())))) diff.add("技能标签");
             if (!diff.isEmpty()) throw new BizException(TalentErrorCode.INV_SUBMIT_PRECONDITION_FAILED,
