@@ -1,0 +1,485 @@
+{
+  "kind": "RUN",
+  "schemaVersion": 1,
+  "runId": "gjtest-eb0802cd3d8663b6",
+  "profile": "offline",
+  "environment": "gjtest-eb0802cd3d8663b6",
+  "seed": 42,
+  "fixtureVersion": "pr1",
+  "buildCommit": "7e110690075a4492e653a1d0bd3b402ae83cc5ef",
+  "startedAt": "2026-12-30T15:25:09.596813+00:00",
+  "globalErrors": [],
+  "scope": "FULL",
+  "requested": null,
+  "resolved": [
+    "preflight",
+    "bootstrap",
+    "g1",
+    "g3",
+    "fixture",
+    "off1",
+    "off2",
+    "off3",
+    "flow",
+    "ui"
+  ],
+  "stages": [
+    {
+      "name": "preflight",
+      "status": "PASS",
+      "exitCode": 0,
+      "cases": [
+        {
+          "id": "READY",
+          "status": "PASS",
+          "assertions": 1
+        },
+        {
+          "id": "BUILD",
+          "status": "PASS",
+          "assertions": 1
+        },
+        {
+          "id": "SCOPE",
+          "status": "PASS",
+          "assertions": 1
+        },
+        {
+          "id": "MODE",
+          "status": "PASS",
+          "assertions": 1
+        }
+      ],
+      "passed": 4,
+      "failed": 0,
+      "failedSections": 0,
+      "executionErrors": 0,
+      "elapsedMs": 471,
+      "evidence": "evidence/preflight.json",
+      "sha256": "cebb4b6fa1cb7eb7c6dd5c0973e1e1cd05b3fbeb1603106785f90c33c39926b3"
+    },
+    {
+      "name": "bootstrap",
+      "status": "PASS",
+      "exitCode": 0,
+      "cases": [
+        {
+          "id": "ISOLATED",
+          "assertions": 6,
+          "status": "PASS"
+        }
+      ],
+      "passed": 6,
+      "failed": 0,
+      "failedSections": 0,
+      "executionErrors": 0,
+      "elapsedMs": 15068,
+      "evidence": "evidence/bootstrap.json",
+      "sha256": "0b734b6ab5132a36126a2372874ecdc3afc75e79cf793a7cd6ade6d69ecc6a05"
+    },
+    {
+      "name": "g1",
+      "status": "PASS",
+      "exitCode": 0,
+      "cases": [
+        {
+          "id": "K01",
+          "assertions": 18,
+          "status": "PASS"
+        },
+        {
+          "id": "K02",
+          "assertions": 8,
+          "status": "PASS"
+        },
+        {
+          "id": "K03",
+          "assertions": 14,
+          "status": "PASS"
+        },
+        {
+          "id": "K04",
+          "assertions": 3,
+          "status": "PASS"
+        },
+        {
+          "id": "K05",
+          "assertions": 30,
+          "status": "PASS"
+        },
+        {
+          "id": "K06",
+          "assertions": 2,
+          "status": "PASS"
+        }
+      ],
+      "passed": 75,
+      "failed": 0,
+      "failedSections": 0,
+      "executionErrors": 0,
+      "elapsedMs": 3529,
+      "evidence": "evidence/g1.json",
+      "sha256": "40fd201ec1a226f0fe9dbe7656f07f78de1fe837aa93a2959d1df1883587afa1"
+    },
+    {
+      "name": "g3",
+      "status": "PASS",
+      "exitCode": 0,
+      "cases": [
+        {
+          "id": "I01",
+          "assertions": 6,
+          "status": "PASS"
+        },
+        {
+          "id": "I02",
+          "assertions": 11,
+          "status": "PASS"
+        },
+        {
+          "id": "I03",
+          "assertions": 13,
+          "status": "PASS"
+        },
+        {
+          "id": "I04",
+          "assertions": 2,
+          "status": "PASS"
+        },
+        {
+          "id": "I05",
+          "assertions": 5,
+          "status": "PASS"
+        },
+        {
+          "id": "I06",
+          "assertions": 17,
+          "status": "PASS"
+        },
+        {
+          "id": "I07",
+          "assertions": 12,
+          "status": "PASS"
+        }
+      ],
+      "passed": 66,
+      "failed": 0,
+      "failedSections": 0,
+      "executionErrors": 0,
+      "elapsedMs": 3438,
+      "evidence": "evidence/g3.json",
+      "sha256": "607c4bea4615d634ba641e1d7f5cc34603e71f790e03c46f62e181733a7ae757"
+    },
+    {
+      "name": "fixture",
+      "status": "PASS",
+      "exitCode": 0,
+      "cases": [
+        {
+          "id": "WISH_VALID",
+          "assertions": 1,
+          "status": "PASS"
+        },
+        {
+          "id": "WISH_ABSENT",
+          "assertions": 1,
+          "status": "PASS"
+        }
+      ],
+      "passed": 2,
+      "failed": 0,
+      "failedSections": 0,
+      "executionErrors": 0,
+      "elapsedMs": 384,
+      "evidence": "evidence/fixture.json",
+      "sha256": "5687b576cd9568c84b95020c9853af8bce3b1715a247e18e234bd7eecf7d50cf"
+    },
+    {
+      "name": "off1",
+      "status": "PASS",
+      "exitCode": 0,
+      "cases": [
+        {
+          "id": "OFF-1",
+          "assertions": 9,
+          "status": "PASS"
+        }
+      ],
+      "passed": 9,
+      "failed": 0,
+      "failedSections": 0,
+      "executionErrors": 0,
+      "elapsedMs": 1597,
+      "evidence": "evidence/off1.json",
+      "sha256": "d0941bc1b08697a99848db78e8857874378d8e3a2d299e7547db2aaa102566bb"
+    },
+    {
+      "name": "off2",
+      "status": "PASS",
+      "exitCode": 0,
+      "cases": [
+        {
+          "id": "OFF-2",
+          "assertions": 4,
+          "status": "PASS"
+        }
+      ],
+      "passed": 4,
+      "failed": 0,
+      "failedSections": 0,
+      "executionErrors": 0,
+      "elapsedMs": 185,
+      "evidence": "evidence/off2.json",
+      "sha256": "0ef6e9802b861b5e11649e5f3d47e255a6f9716c5e45609a06557bad06d8bea4"
+    },
+    {
+      "name": "off3",
+      "status": "PASS",
+      "exitCode": 0,
+      "cases": [
+        {
+          "id": "OFF-3-DRAFT",
+          "assertions": 11,
+          "status": "PASS"
+        },
+        {
+          "id": "OFF-3-NEED",
+          "assertions": 3,
+          "status": "PASS"
+        }
+      ],
+      "passed": 14,
+      "failed": 0,
+      "failedSections": 0,
+      "executionErrors": 0,
+      "elapsedMs": 324,
+      "evidence": "evidence/off3.json",
+      "sha256": "c745880c2d78be30715226bd0bab70606dca2144a4bbec23f79558987ed7bdbb"
+    },
+    {
+      "name": "flow",
+      "status": "PASS",
+      "exitCode": 0,
+      "cases": [
+        {
+          "id": "F01",
+          "assertions": 4,
+          "status": "PASS"
+        },
+        {
+          "id": "F02",
+          "assertions": 2,
+          "status": "PASS"
+        },
+        {
+          "id": "F03",
+          "assertions": 25,
+          "status": "PASS"
+        },
+        {
+          "id": "F04",
+          "assertions": 4,
+          "status": "PASS"
+        }
+      ],
+      "passed": 35,
+      "failed": 0,
+      "failedSections": 0,
+      "executionErrors": 0,
+      "elapsedMs": 874,
+      "evidence": "evidence/flow.json",
+      "sha256": "8f7a3406a3a0726c43dca046fe67d9855231ec954b260084d26c81d2df52fc4b"
+    },
+    {
+      "name": "ui",
+      "status": "PASS",
+      "exitCode": 0,
+      "cases": [
+        {
+          "id": "COACH",
+          "assertions": 60,
+          "status": "PASS"
+        },
+        {
+          "id": "INVENTORY",
+          "assertions": 26,
+          "status": "PASS"
+        },
+        {
+          "id": "DEVELOPMENT",
+          "assertions": 23,
+          "status": "PASS"
+        },
+        {
+          "id": "AUDIT",
+          "assertions": 7,
+          "status": "PASS"
+        }
+      ],
+      "passed": 116,
+      "failed": 0,
+      "failedSections": 0,
+      "executionErrors": 0,
+      "elapsedMs": 8468,
+      "evidence": "evidence/ui.json",
+      "sha256": "bc32c6012b804e44b5cc9155eb3b2bd853b9abc54557f2bc58a468c85f8f3aac"
+    }
+  ],
+  "sourceCommit": "7e110690075a4492e653a1d0bd3b402ae83cc5ef",
+  "objects": {
+    "companyId": 1,
+    "batchId": 6,
+    "revision": 1,
+    "duplicateBatchId": 8,
+    "employeeId": 3,
+    "insufficientEmployeeId": 2,
+    "wishId": 1,
+    "sessionId": 1,
+    "planId": 1,
+    "insufficientPlanId": 2,
+    "evalId": 3,
+    "confirmedRevision": 2
+  },
+  "coach": {
+    "sessionId": 1,
+    "ruleConfigId": 2,
+    "model": "OFFLINE_RULE_ENGINE",
+    "weights": {
+      "COVERAGE": 25,
+      "STAR_PROBE": 30,
+      "ANCHOR_FEEDBACK": 15,
+      "QUESTION_QUALITY": 15,
+      "ATTRACTION_COMPLIANCE": 15
+    },
+    "overallScore": 36.0,
+    "adjusted": {
+      "COVERAGE": 0.0,
+      "STAR_PROBE": 80.0,
+      "QUESTION_QUALITY": 0.0,
+      "ANCHOR_FEEDBACK": 40.0,
+      "ATTRACTION_COMPLIANCE": 40.0
+    }
+  },
+  "approval": {
+    "companyId": 1,
+    "batchId": 6,
+    "revision": 1,
+    "status": "APPROVED",
+    "submittedBy": 2,
+    "approvedBy": 5,
+    "approveCount": 1,
+    "submitSnapshotHash": "2ba2e88e715b421d98061b8f89beee428b337dd1a7152c546788a535745c8fde",
+    "approvedSnapshotHash": "2ba2e88e715b421d98061b8f89beee428b337dd1a7152c546788a535745c8fde"
+  },
+  "evaluation": {
+    "companyId": 1,
+    "employeeId": 3,
+    "evalId": 3,
+    "batchId": 6,
+    "batchRevision": 1
+  },
+  "plan": {
+    "planId": 1,
+    "employeeId": 3,
+    "wishId": 1,
+    "level": "SUFFICIENT",
+    "status": "CONFIRMED",
+    "generationStatus": "DONE",
+    "confirmedRevision": 2,
+    "allowed": [
+      "COMPETENCY:CP-IB-COM",
+      "COMPETENCY:CP-IB-FIN",
+      "COMPETENCY:CP-IB-STAR",
+      "EVAL:123",
+      "EVAL:3",
+      "PROJECT:43",
+      "PROJECT:5",
+      "PROJECT:6",
+      "WISH:1"
+    ],
+    "frozen": [
+      "COMPETENCY:CP-IB-COM",
+      "COMPETENCY:CP-IB-FIN",
+      "COMPETENCY:CP-IB-STAR",
+      "EVAL:123",
+      "EVAL:3",
+      "PROJECT:43",
+      "PROJECT:5",
+      "PROJECT:6",
+      "WISH:1"
+    ],
+    "aiRefs": [
+      "COMPETENCY:CP-IB-COM",
+      "WISH:1",
+      "EVAL:123",
+      "COMPETENCY:CP-IB-STAR",
+      "COMPETENCY:CP-IB-COM",
+      "WISH:1",
+      "EVAL:123",
+      "COMPETENCY:CP-IB-STAR",
+      "WISH:1",
+      "EVAL:123",
+      "COMPETENCY:CP-IB-FIN",
+      "WISH:1",
+      "EVAL:123",
+      "PROJECT:6",
+      "COMPETENCY:CP-IB-COM",
+      "WISH:1",
+      "EVAL:123",
+      "COMPETENCY:CP-IB-STAR",
+      "COMPETENCY:CP-IB-COM",
+      "WISH:1",
+      "EVAL:123"
+    ],
+    "currentRefs": [
+      "COMPETENCY:CP-IB-COM",
+      "WISH:1",
+      "EVAL:123",
+      "COMPETENCY:CP-IB-STAR",
+      "COMPETENCY:CP-IB-COM",
+      "WISH:1",
+      "EVAL:123",
+      "COMPETENCY:CP-IB-STAR",
+      "WISH:1",
+      "EVAL:123",
+      "COMPETENCY:CP-IB-FIN",
+      "WISH:1",
+      "EVAL:123",
+      "PROJECT:6",
+      "COMPETENCY:CP-IB-COM",
+      "WISH:1",
+      "EVAL:123",
+      "COMPETENCY:CP-IB-STAR",
+      "COMPETENCY:CP-IB-COM",
+      "WISH:1",
+      "EVAL:123"
+    ]
+  },
+  "insufficient": {
+    "planId": 2,
+    "employeeId": 2,
+    "status": "NEED_MORE_EVIDENCE",
+    "actionCount": 0
+  },
+  "audit": [
+    {
+      "companyId": 1,
+      "action": "INV_APPROVED",
+      "targetType": "INVENTORY_BATCH",
+      "targetId": 6,
+      "operatorId": 5,
+      "timestamp": "2026-12-30T15:25:31.366456+00:00"
+    },
+    {
+      "companyId": 1,
+      "action": "DEV_PLAN_CONFIRM",
+      "targetType": "DEV_PLAN",
+      "targetId": 1,
+      "operatorId": 3,
+      "timestamp": "2026-12-30T15:25:34.517105+00:00"
+    }
+  ],
+  "externalModelCalls": 0,
+  "finishedAt": "2026-12-30T15:25:43.990734+00:00",
+  "status": "PASS"
+}

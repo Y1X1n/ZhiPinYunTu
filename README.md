@@ -5,6 +5,7 @@ AI 驱动的智能招聘平台：招聘端 Web（PC）/ 应聘端 Web（H5）/ �
 > **国金证券「识人 · 盘点 · 发展」命题改造**：在原招聘底座上新增独立 `zpy-talent-service`（8110 / `talent_svc`）与 AI 模拟候选人对练、人才盘点规则引擎、证据门禁发展建议，以及 4 张真实 LangGraph 编排图。专项文档：
 > - [国金改造 PRD（范围/边界/25 表/页面/排期）](docs/PRD_GUOJIN_ADAPTATION.md) · [跨模块契约](docs/TALENT_CONTRACTS.md) · [项目实施方案](docs/guojin/实施方案.md)
 > - [规则与数据字典手册](docs/guojin/规则与数据字典手册.md) · [语音/情绪/非语言表达边界说明](docs/guojin/语音情绪与非语言表达边界说明.md) · [演示逐字稿与评委问答](docs/guojin/演示逐字稿与评委问答QA.md)
+> - [PR #1 第二轮复核、兼容处理与隔离证据](docs/guojin/PR1第二轮复核.md)
 > - [PR #1 评审修复、两轮隔离验收与回退记录](docs/guojin/PR1复核.md)
 > - [国金 V2 实施与验收（离线检查、增量接口、迁移与回退）](docs/guojin/V2实施与验收.md)
 > - [国金专项复验指南（数据口径、异常样例、离线与联调边界）](docs/guojin/专项复验指南.md)

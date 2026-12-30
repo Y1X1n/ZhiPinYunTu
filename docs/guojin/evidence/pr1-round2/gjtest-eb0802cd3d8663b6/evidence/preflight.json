@@ -1,0 +1,33 @@
+{
+  "name": "preflight",
+  "status": "PASS",
+  "exitCode": 0,
+  "cases": [
+    {
+      "id": "READY",
+      "status": "PASS",
+      "assertions": 1
+    },
+    {
+      "id": "BUILD",
+      "status": "PASS",
+      "assertions": 1
+    },
+    {
+      "id": "SCOPE",
+      "status": "PASS",
+      "assertions": 1
+    },
+    {
+      "id": "MODE",
+      "status": "PASS",
+      "assertions": 1
+    }
+  ],
+  "passed": 4,
+  "failed": 0,
+  "failedSections": 0,
+  "executionErrors": 0,
+  "elapsedMs": 471,
+  "runId": "gjtest-eb0802cd3d8663b6"
+}
