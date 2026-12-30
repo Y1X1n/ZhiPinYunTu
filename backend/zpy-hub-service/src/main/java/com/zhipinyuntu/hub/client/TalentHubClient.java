@@ -81,8 +81,9 @@ public class TalentHubClient {
     // ------------------------------------------------------------------
 
     /** 拉取对练报告 AI 输入：{@code GET /api/talent/internal/coach-sessions/{sessionId}/eval-input}。 */
-    public ObjectNode fetchCoachInput(long sessionId, String traceId) {
-        return getInput("/api/talent/internal/coach-sessions/" + sessionId + "/eval-input", traceId);
+    public ObjectNode fetchCoachInput(long sessionId, String taskToken, String traceId) {
+        if (taskToken == null || taskToken.isBlank()) throw new IllegalArgumentException("missing coach task");
+        return getInput("/api/talent/internal/coach-sessions/" + sessionId + "/eval-input", traceId, taskToken);
     }
 
     /** 拉取盘点洞察 AI 输入：{@code GET /api/talent/internal/inventory-batches/{batchId}/insight-input}。 */
@@ -141,11 +142,15 @@ public class TalentHubClient {
     // ------------------------------------------------------------------
 
     private ObjectNode getInput(String path, String traceId) {
+        return getInput(path, traceId, null);
+    }
+
+    private ObjectNode getInput(String path, String traceId, String coachTask) {
         String label = "talent-service 拉取输入快照";
         try {
-            HttpRequest request = baseBuilder(talentBaseUrl + path, traceId, INPUT_TIMEOUT)
-                    .GET()
-                    .build();
+            var builder = baseBuilder(talentBaseUrl + path, traceId, INPUT_TIMEOUT);
+            if (coachTask != null) builder.header("X-Coach-Report-Task", coachTask);
+            HttpRequest request = builder.GET().build();
             HttpResponse<String> response = freshClient().send(request,
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             int status = response.statusCode();

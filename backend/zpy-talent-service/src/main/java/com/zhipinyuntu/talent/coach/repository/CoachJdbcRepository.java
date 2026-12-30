@@ -403,17 +403,6 @@ public class CoachJdbcRepository {
                 .update();
     }
 
-    public void updateRuleMetrics(long id, String ruleMetricsJson) {
-        jdbcClient.sql("""
-                        UPDATE talent_svc.talent_coach_sessions
-                        SET rule_metrics_json = CAST(:ruleMetrics AS jsonb)
-                        WHERE id = :id
-                        """)
-                .param("id", id)
-                .param("ruleMetrics", ruleMetricsJson)
-                .update();
-    }
-
     // ------------------------------------------------------------------
     // KB 条目、规则配置、岗位、组织（只读 SELECT）
     // ------------------------------------------------------------------

@@ -129,7 +129,7 @@
   - `dimensionScores` 中维度码须存在于本次配置且互异。原始分、调整分、权重均为 0–100 的数值，调整分不得超过原始分，权重合计必须大于零。权重缺失时取规则配置。缺少总分按复算结果落库并告警。
   - `status` 参数 `"DONE"`：校验 `report` 非空、重算 `overallScore`（公式：`dimensionScores` 数组各项 `adjustedScore * weight` 之和除以 `weight` 之和，`BigDecimal` 1 位小数 `HALF_UP`；若与传入 `overallScore` 差 >0.1 则用重算值覆盖并记 `guard_report` warning，保证数字一定对得上）→ 更新 `status='COMPLETED', report_status='DONE', overall_score, dimension_scores, report_json, guard_report, completed_at=now(), ai_model, prompt_version, trace_id`。
   - `"FAILED"`：更新 `status='REPORT_FAILED', report_status='FAILED', error_message`。
-- 内部 `GET /api/talent/internal/coach-sessions/{id}/eval-input`：返回 `Result.ok(data)`，`data` 为 §5 AI `/api/ai/coach/evaluate` 的**完整请求体 JSON**（见 §5.2），从 PG 锁定快照与 Mongo `turns` 组装。
+- 内部 `GET /api/talent/internal/coach-sessions/{id}/eval-input` 必带请求头 `X-Coach-Report-Task`，值为事件的 `taskToken`。仅当状态为生成中且当前任务匹配时返回 `Result.ok(data)`，`data` 为 §5 AI `/api/ai/coach/evaluate` 的**完整请求体 JSON**（见 §5.2），从 PG 锁定快照与 Mongo `turns` 组装。该请求只读。旧任务返回 `data.applied=false`，Hub 结束旧任务，不申请配额、不调用模型、不回写。任务标识只用于内部核对，不能传给模型。
 - 对练单轮在 `TALENT_OFFLINE_RULE_MODE=true` 时：不调 AI `/coach/turn`，直接用刚解锁的新层 `layerText` 拼接成自然中文回答（无新层时从固定 4 条通用追问引导句按 `turnCount%4` 选），`candidateQuestion` 在 `turnCount==2` 且场景含吸引时给一条顾虑反问，返回字段照常且 Mongo 该轮 `channel="RULE_TEMPLATE"`；报告若离线模式被触发（可由本地规则同步生成报告而无需 Kafka/AI，或发 Kafka 由 Hub 调 AI——离线模式下在 `finish` 同步用 Java 规则生成简单报告落库更可靠：**离线模式 finish 直接本地生成规则报告置 `COMPLETED`**，报告内标 `model="OFFLINE_RULE_ENGINE"`）。
 
 ## 2. 对外 REST 响应 `data` 字段速查（前端页面与 E2E 统一按此字段名读写）
@@ -246,10 +246,10 @@
 - 幂等与并发：
   - 解析信封 `eventId` 缺失则忽略；`payload` 必须含对应 `sessionId/batchId/planId` 与 `taskToken`（缺则忽略并记 warn）。
   - `biz_id` 传 `String.valueOf(id)`（`hub_tasks.biz_id` 是 VARCHAR），`insertIfAbsent(taskType, bizId, eventId, inputJson, traceId)` 去重；已存在直接返回。
-  - JVM 进程内防并发锁：`ConcurrentHashMap<String, Boolean>`（`putIfAbsent("taskType:bizId", TRUE)` 已存在则直接返回并记 info，在 `finally` 中 remove）——单实例 Hub 下防重投递/并发重复执行。
+  - JVM 进程内防并发锁：`ConcurrentHashMap<String, Boolean>`（`putIfAbsent(key, TRUE)` 已存在则直接返回并记 info，在 `finally` 中 remove）。对练使用 `taskType:bizId:taskToken`，以便新一轮重试独立执行。其他任务沿用 `taskType:bizId`。
 - 执行步骤（严格按此顺序，HTTP 客户端可写在 `hub/client/TalentHubClient.java`）：
   1. 更新 `hub_tasks` 状态 `RUNNING`（复用 `HubTaskRepository` 现有状态更新方法，先读该类方法签名，不重复造 SQL 表结构）。
-  2. GET 拉输入快照：`{baseUrl}/api/talent/internal/...`（见下表 URL），请求头 `X-Internal-Token`，超时 connect 3s / read 15s，校验 HTTP 2xx 且 JSON `code == 0`，取 `data` 作为发给 AI 的请求 JSON 对象；若为 null 视为失败。若 `data` 里没有 `traceId` 或 `traceId` 为空，Hub 把信封 `traceId` 填入 `data.traceId` 后发给 AI。
+  2. GET 拉输入快照：`{baseUrl}/api/talent/internal/...`（见下表 URL），请求头 `X-Internal-Token`，超时 connect 3s / read 15s，校验 HTTP 2xx 且 JSON `code == 0`，取 `data` 作为发给 AI 的请求 JSON 对象；若为 null 视为失败。对练每次尝试（含退避后）均带上前述任务头重新获取输入，过期时按 前述约定终止。若 `data` 里没有 `traceId` 或 `traceId` 为空，Hub 把信封 `traceId` 填入 `data.traceId` 后发给 AI。
   3. 经 `AiQuotaGate` 配额闸（先读 `AiQuotaGate` 源码按其公开方法签名调用，别猜参数；用高优先级/批量语义参照现有 Processor 用法）调 AI 接口（POST 裸 JSON，带 `X-Internal-Token` 与 `Content-Type: application/json`，connect timeout 3s，read timeout：`coach/evaluate` 150s、`talent-insight/*` 120s）。**失败重试**：对网络异常/超时/5xx（含 AI 502/504）最多共尝试 3 次（退避 2s、4s）；对 403（Token 配错）不重试直接失败。
   4. 成功（AI 2xx 且返回合法 JSON 对象）→ 组装回写 body POST 到回调 URL（超时 15s），回写 HTTP 2xx 且 body `code==0` → 更新 `hub_tasks` `DONE`（output 存摘要如 `{overallScore}` 或 `{outcomeType}`，非大段正文）。
   5. 任何终失败 → 尽最大努力向对应回调 URL 发一次 `status="FAILED"` 回调（`taskToken` 原样、`errorMessage` 截断 ≤300 字），并更新 `hub_tasks` `FAILED` 记录 `error_msg`；**业务回调若返回 `code!=0` 只记 warn，不反复重发轰炸**。

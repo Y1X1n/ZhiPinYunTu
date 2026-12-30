@@ -66,14 +66,17 @@ public class CoachInternalService {
     // GET /{id}/eval-input
     // ------------------------------------------------------------------
 
-    public Map<String, Object> buildEvalInput(long sessionId) {
+    public Map<String, Object> buildEvalInput(long sessionId, String taskToken) {
         CoachSessionRow session = repo.findSessionGlobal(sessionId);
         if (session == null) {
             throw new BizException(TalentErrorCode.COACH_SESSION_NOT_FOUND);
         }
-        Map<String, Object> data = buildEvalInputForSession(session);
-        repo.updateRuleMetrics(sessionId, JsonSupport.toJson(data.get("ruleMetrics")));
-        return data;
+        if (taskToken == null || taskToken.isBlank() || !taskToken.equals(session.activeReportToken())
+                || !CoachConstants.ST_GENERATING_REPORT.equals(session.status())) {
+            return notApplied("STALE_OR_STATUS_MISMATCH");
+        }
+        // Only the conditional report completion may persist recomputed metrics.
+        return buildEvalInputForSession(session);
     }
 
     /**

@@ -201,7 +201,7 @@ public final class GuojinPg {
                 VALUES(2,101,:scenario,'CUSTOM','{}',1,999999,'{"lockedScoreRule":{"weights":{"COVERAGE":25}}}',
                     '{}','FREE','GENERATING_REPORT',2,'first','PENDING') RETURNING id
                 """).param("scenario",scenario).query(Long.class).single();
-        var input=internal.buildEvalInput(online);
+        var input=internal.buildEvalInput(online,"first");
         check(!((Map<?,?>)input.get("scenarioSnapshot")).containsKey("lockedScoreRule"),"internal snapshot excluded");
         var bad=json.valueToTree(Map.of("taskToken","first","status","DONE",
                 "dimensionScores",List.of(Map.of("dimensionCode","COVERAGE","adjustedScore",101))));
@@ -240,6 +240,8 @@ public final class GuojinPg {
         String next=repo.findSessionGlobal(created).activeReportToken();
         check(!first.equals(next),"retry reused original task");
         verify(events).publishCompleted(created,next);
+        check(Boolean.FALSE.equals(internal.buildEvalInput(created,first).get("applied")),"old input while new pending");
+        check(internal.buildEvalInput(created,next).containsKey("ruleConfigSnapshot"),"new input missing");
         check(Boolean.FALSE.equals(internal.applyReportResult(created,invalid).get("applied")),"stale error ignored");
         var good=json.createObjectNode().put("status","DONE").put("taskToken",next).put("overallScore",40);
         good.putObject("report").put("summary","模拟复盘");
@@ -253,6 +255,10 @@ public final class GuojinPg {
         var result=repo.findSessionGlobal(created);
         check("COMPLETED".equals(result.status()) && result.overallScore().compareTo(java.math.BigDecimal.valueOf(40))==0,
                 "frozen score lost");
+        check(Boolean.FALSE.equals(internal.buildEvalInput(created,first).get("applied")),"old input after new DONE");
+        check(Boolean.FALSE.equals(internal.buildEvalInput(created,next).get("applied")),"completed task got input");
+        check(result.ruleMetricsJson().contains("recomputedOverallScore") &&
+                result.ruleMetricsJson().equals(repo.findSessionGlobal(created).ruleMetricsJson()),"final metrics overwritten");
         for(String action:List.of("FAILED","RETRY","COMPLETED")) {
             check(num("SELECT count(*) FROM talent_svc.talent_audit_events WHERE target_id='"+created+
                     "' AND action='COACH_REPORT_"+action+"'")==1,"unique audit "+action);

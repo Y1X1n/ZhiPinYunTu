@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -28,8 +29,9 @@ public class CoachInternalController {
     }
 
     @GetMapping("/{id}/eval-input")
-    public Result<Map<String, Object>> evalInput(@PathVariable("id") long id) {
-        return Result.ok(internalService.buildEvalInput(id));
+    public Result<Map<String, Object>> evalInput(@PathVariable("id") long id,
+            @RequestHeader("X-Coach-Report-Task") String taskToken) {
+        return Result.ok(internalService.buildEvalInput(id, taskToken));
     }
 
     @PostMapping("/{id}/report-result")

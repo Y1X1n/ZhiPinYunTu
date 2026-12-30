@@ -81,7 +81,7 @@ class CoachInternalServiceTest {
         CoachSessionRow row = session(SID, "GENERATING_REPORT", "PENDING", 3, 4, "tok-1");
         when(repo.findSessionGlobal(SID)).thenReturn(row);
 
-        Map<String, Object> data = service.buildEvalInput(SID);
+        Map<String, Object> data = service.buildEvalInput(SID, "tok-1");
         assertThat(data).containsKeys("traceId", "sessionId", "kbPackageId", "turns", "scenarioSnapshot",
                 "rubricItems", "ruleConfigSnapshot");
         assertThat(data.get("sessionId")).isEqualTo(SID);
@@ -105,8 +105,6 @@ class CoachInternalServiceTest {
         assertThat(weights.values().stream().mapToInt(v -> ((Number) v).intValue()).sum()).isEqualTo(100);
         assertThat(ruleSnap).containsKeys("dimensionNames", "anchorLevelScores", "dimensionDeductions", "forbiddenLabelPhrases");
 
-        // 持久化 rule_metrics
-        verify(repo).updateRuleMetrics(eq(SID), anyString());
     }
 
     @Test
@@ -126,7 +124,7 @@ class CoachInternalServiceTest {
         anchor.put("structured", Map.of("levels", levels));
         when(repo.findKbItems(eq(CID), eq(7L), eq(List.of("ANCHOR")), eq(true))).thenReturn(List.of(anchor));
 
-        Map<String, Object> data = service.buildEvalInput(SID);
+        Map<String, Object> data = service.buildEvalInput(SID, "tok-1");
         List<Map<String, Object>> rubrics = (List<Map<String, Object>>) data.get("rubricItems");
         assertFiveDimsAndAnchors(rubrics);
         for (Map<String, Object> r : rubrics) {
@@ -166,15 +164,13 @@ class CoachInternalServiceTest {
         when(docRepo.findOrInitDoc(eq(SID), anyLong(), anyLong()))
                 .thenReturn(mongoDoc(SID, 2, List.of(t1, t2), List.of(), List.of()));
 
-        Map<String, Object> data = service.buildEvalInput(SID);
+        Map<String, Object> data = service.buildEvalInput(SID, "tok-1");
         Map<String, Object> ruleSnap = (Map<String, Object>) data.get("ruleConfigSnapshot");
         Map<String, Object> deductions = (Map<String, Object>) ruleSnap.get("dimensionDeductions");
         // 2 个敏感提问类别 * 10 + 1 个过度承诺 * 10 = 30
         assertThat(((Number) deductions.get("ATTRACTION_COMPLIANCE")).intValue()).isEqualTo(30);
 
-        ArgumentCaptor<String> rmCaptor = ArgumentCaptor.forClass(String.class);
-        verify(repo).updateRuleMetrics(eq(SID), rmCaptor.capture());
-        Map<String, Object> savedMetrics = JsonSupport.parseMap(rmCaptor.getValue());
+        Map<String, Object> savedMetrics = JsonSupport.asMap(data.get("ruleMetrics"));
         assertThat(savedMetrics.get("sensitiveQuestionCount")).isEqualTo(2);
         assertThat(savedMetrics.get("promiseViolationCount")).isEqualTo(1);
     }
@@ -182,7 +178,7 @@ class CoachInternalServiceTest {
     @Test
     void evalInput_missingSessionThrows44002() {
         when(repo.findSessionGlobal(999L)).thenReturn(null);
-        assertThatThrownBy(() -> service.buildEvalInput(999L))
+        assertThatThrownBy(() -> service.buildEvalInput(999L, "tok-1"))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(44002));
     }
 
@@ -557,5 +553,18 @@ class CoachInternalServiceTest {
         var summary = JsonSupport.asListOfMaps(report.get("dimensionScores")).get(0);
         assertThat(summary.get("rawScore").toString()).isEqualTo("42.5");
         assertThat(summary.get("adjustedScore").toString()).isEqualTo("40.0");
+    }
+
+    @Test
+    void pendingOrCompletedReplacementDoesNotExposeInputToAnOldTask() {
+        for (String state: List.of("GENERATING_REPORT","COMPLETED","REPORT_FAILED")) {
+            when(repo.findSessionGlobal(SID)).thenReturn(session(SID,state,"PENDING",3,4,"new"));
+            assertThat(service.buildEvalInput(SID,"old")).containsOnlyKeys("applied","reason")
+                    .containsEntry("applied",false);
+            if (!"GENERATING_REPORT".equals(state)) {
+                assertThat(service.buildEvalInput(SID,"new")).containsEntry("applied",false);
+            }
+        }
+        verifyNoInteractions(docRepo);
     }
 }
