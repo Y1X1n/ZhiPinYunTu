@@ -301,7 +301,7 @@ onMounted(() => {
   <section class="coach-hall-page talent-view-root" data-testid="coach-hall">
     <header class="page-head">
       <div class="page-head-main">
-        <p class="zpy-eyebrow">识人环节 · 反向模拟面试对练（GJ-COA）</p>
+        <p class="zpy-eyebrow">识人环节 · 反向模拟面试对练</p>
         <h1 class="page-head-title zpy-display">识人对练大厅</h1>
         <p class="page-head-desc">AI 扮演候选人，您作为面试官自由提问与 STAR 深挖；只依据公开简历与已解锁事实作答，训练结束生成锚点反馈。</p>
       </div>
@@ -314,7 +314,7 @@ onMounted(() => {
     <el-alert
       v-if="!hasPracticePerm"
       type="error"
-      title="当前账号未开通「创建与参与对练」（coach:practice）权限，无法进入识人对练大厅"
+      title="当前账号未开通「创建与参与对练」权限，无法进入识人对练大厅"
       show-icon
       :closable="false"
       class="hall-alert"
@@ -357,23 +357,23 @@ onMounted(() => {
             <p class="zpy-eyebrow">对练模式</p>
             <h2 class="side-card-title zpy-display">选择训练引导强度</h2>
             <el-radio-group v-model="mode" class="mode-radio-group" data-testid="coach-mode-group">
-              <el-radio-button value="FREE">FREE 自由对练</el-radio-button>
-              <el-radio-button value="GUIDED">GUIDED 引导</el-radio-button>
+              <el-radio-button value="FREE">自由对练</el-radio-button>
+              <el-radio-button value="GUIDED">规则引导</el-radio-button>
             </el-radio-group>
 
             <div class="mode-explain" :class="{ 'is-active': mode === 'FREE' }">
               <div class="mode-explain-title">
-                <strong>FREE · 自由对练</strong>
+                <strong>自由对练</strong>
                 <el-tag size="small" type="info" effect="plain">默认自主节奏</el-tag>
               </div>
               <p>不限定固定题目顺序，面试官自主决定先问什么、何时换话题或追问。右侧只展示客观轮次与 STAR 命中进度，不显示引导方向。</p>
             </div>
             <div class="mode-explain" :class="{ 'is-active': mode === 'GUIDED' }">
               <div class="mode-explain-title">
-                <strong>GUIDED · 规则引导</strong>
+                <strong>规则引导</strong>
                 <el-tag size="small" type="primary" effect="plain">实时方向提示</el-tag>
               </div>
-              <p>事实解锁与评分规则与 FREE 完全一致；右侧额外显示「建议关注方向」（如个人分工或量化结果尚未确认），绝不透露隐藏事实数值。</p>
+              <p>事实解锁与评分规则与自由对练一致；右侧额外显示「建议关注方向」（如个人分工或量化结果尚未确认），绝不透露隐藏事实数值。</p>
             </div>
           </section>
 
@@ -478,7 +478,7 @@ onMounted(() => {
                   <span class="select-indicator" :class="{ 'is-active': selectedScenarioId === scenario.id }" aria-hidden="true" />
                 </div>
                 <h3 class="scenario-name zpy-display">{{ scenario.name }}</h3>
-                <p class="scenario-code">{{ scenario.code }} · {{ scenarioTypeLabel(scenario.scenarioType) }}</p>
+                <p class="scenario-code">{{ scenarioTypeLabel(scenario.scenarioType) }}</p>
 
                 <div class="scenario-tags">
                   <el-tag v-if="scenarioHasAttraction(scenario)" size="small" type="warning" effect="light">考察人才吸引沟通</el-tag>
@@ -521,7 +521,7 @@ onMounted(() => {
             <div class="section-head-line">
               <div>
                 <h2 class="section-title zpy-display">候选人公开简历模板</h2>
-                <p class="section-desc">仅展示脱敏简历公开字段；隐藏 STAR 层由提问触发解锁，大厅与对练接口绝不展示</p>
+                <p class="section-desc">先阅读公开简历，再通过提问了解候选人的经历、行动和结果。</p>
               </div>
               <span class="section-meta zpy-num">{{ candidates.length }} 位候选人</span>
             </div>
@@ -561,13 +561,12 @@ onMounted(() => {
                 <div class="candidate-head">
                   <div>
                     <h3 class="candidate-name zpy-display">{{ candidate.label }}</h3>
-                    <p class="candidate-code">{{ candidate.code }} · 模板 #{{ candidate.id }}</p>
                   </div>
                   <el-tag size="small" type="primary" effect="plain">{{ candidate.jobFamily }}</el-tag>
                 </div>
 
                 <div class="public-only-badge">
-                  <span class="public-dot" />仅公开简历快照（resumeSnapshot）
+                  <span class="public-dot" />公开简历
                 </div>
                 <ResumeSnapshotView :resume="candidate.resumeSnapshot" compact :max-collapsed="4" />
 
@@ -615,7 +614,7 @@ onMounted(() => {
         </div>
 
         <p v-if="!canViewTeam" class="history-perm-note">
-          当前仅展示本人发起的对练；具备 coach:review_org 或 coach:review_all 权限的管理者可切换「团队对练」。
+          当前仅展示本人发起的对练；有团队复核权限的管理者可切换「团队对练」。
         </p>
 
         <el-alert
@@ -632,7 +631,7 @@ onMounted(() => {
           </template>
         </el-alert>
 
-        <el-empty v-if="!canViewHistory" description="当前账号未开通对练记录查看权限（coach:view_self）" :image-size="68" />
+        <el-empty v-if="!canViewHistory" description="当前账号未开通对练记录查看权限" :image-size="68" />
         <template v-else>
           <el-table :data="historyItems" v-loading="historyLoading" stripe class="history-table">
             <el-table-column label="对练场景" min-width="190">
@@ -646,7 +645,7 @@ onMounted(() => {
             </el-table-column>
             <el-table-column label="模式" width="120">
               <template #default="{ row }">
-                <el-tag size="small" effect="plain" :type="row.mode === 'GUIDED' ? 'primary' : 'info'">{{ row.mode }}</el-tag>
+                <el-tag size="small" effect="plain" :type="row.mode === 'GUIDED' ? 'primary' : 'info'">{{ modeLabel(row.mode) }}</el-tag>
               </template>
             </el-table-column>
             <el-table-column label="状态" min-width="150">

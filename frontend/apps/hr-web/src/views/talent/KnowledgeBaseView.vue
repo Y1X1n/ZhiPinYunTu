@@ -749,11 +749,9 @@ onMounted(async () => {
                   </div>
                 </div>
                 <div class="entry-meta-line">
-                  <span class="entry-code zpy-num">{{ item.itemCode }}</span>
                   <span v-if="item.jobFamily" class="meta-pill">岗位族：{{ item.jobFamily === '*' ? '通用' : item.jobFamily }}</span>
                   <span v-else class="meta-pill is-muted">通用岗位族</span>
                   <span v-if="item.jobLevel" class="meta-pill">职级：{{ item.jobLevel }}</span>
-                  <span v-if="item.dimensionCode && item.kbType !== 'ANCHOR'" class="meta-pill">维度：{{ item.dimensionCode }}</span>
                   <span v-if="item.weight !== null && item.weight !== undefined" class="meta-pill zpy-num">权重 {{ item.weight }}</span>
                 </div>
               </header>
@@ -762,6 +760,10 @@ onMounted(async () => {
 
               <KbItemPreview :item="item" />
 
+              <details class="kb-identifiers">
+                <summary>核对条目编号</summary>
+                {{ item.itemCode }}<span v-if="item.dimensionCode"> · 能力维度编码 {{ item.dimensionCode }}</span>
+              </details>
               <footer v-if="canEditItems" class="entry-card-foot">
                 <span class="entry-id-hint zpy-num">ID {{ item.id }}</span>
                 <div class="entry-actions">
@@ -1280,4 +1282,6 @@ onMounted(async () => {
 .publish-fail-alert {
   margin-top: 12px;
 }
+.kb-identifiers { margin-top: 8px; font-size: 13px; color: var(--zpy-ink-2); }
+.kb-identifiers summary { cursor: pointer; color: var(--zpy-accent); }
 </style>

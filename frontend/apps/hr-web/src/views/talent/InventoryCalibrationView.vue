@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import type { InventoryBatch, InventoryIssue } from '../../api/inventory';
 import {
   approveInventoryBatch,
   getInventoryApprovals,
   getInventoryBatch,
   getInventoryCalibrations,
+  getInventoryReconcile,
   getInventoryIssues,
   getInventoryStagingRows,
   rejectInventoryBatch,
@@ -16,6 +17,8 @@ import {
   withdrawInventoryBatch,
 } from '../../api/inventory';
 import { useTalentStore } from '../../stores/talent';
+import InventoryRowFacts from '../../components/talent/inventory/InventoryRowFacts.vue';
+import { buildDirectory, displayValue, jobNames } from '../../components/talent/inventory/inventoryFields';
 import InventoryBatchHeader from '../../components/talent/inventory/InventoryBatchHeader.vue';
 import {
   APPROVAL_ACTION_META,
@@ -27,7 +30,6 @@ import {
   asRecord,
   asText,
   batchStatusLabel,
-  batchStatusTag,
   errCode,
   errText,
   fmtDateTime,
@@ -52,7 +54,6 @@ import {
   ruleNameLabel,
   severityLabel,
   severityTag,
-  shortHash,
 } from '../../components/talent/inventory/inventoryMeta';
 import type { CalibrationItem, TagType } from '../../components/talent/inventory/inventoryMeta';
 
@@ -64,6 +65,23 @@ const batchId = computed(() => Number(route.params.id));
 const batch = ref<InventoryBatch | null>(null);
 const batchLoading = ref(false);
 const batchError = ref('');
+const initializing = ref(false);
+const rosterSize = ref<number | null>(null);
+const directory = ref(new Map<string, string>());
+
+async function loadDirectory() {
+  directory.value = new Map();
+  try {
+    const data = await getInventoryReconcile(batchId.value);
+    directory.value = buildDirectory(asArray<Record<string, unknown>>(data.rows).map(row => ({
+      orgCode: asText(row.orgCode), orgName: asText(row.orgName),
+      positionCode: asText(row.positionCode), positionName: asText(row.positionName),
+    })));
+    rosterSize.value = numOrNull(asRecord(data.summary).rosterRows) ?? rosterSize.value;
+  } catch {
+    // Reconciliation can be unavailable for this role. Keep the source codes.
+  }
+}
 
 const canCalibrate = computed(() => talentStore.hasPerm('inv:calibrate'));
 const canSubmitPerm = computed(() => talentStore.hasPerm('inv:submit'));
@@ -150,7 +168,8 @@ async function fetchAllEmployeeRows(): Promise<Record<string, unknown>[]> {
     page: 1,
   });
   const all = asArray<Record<string, unknown>>(first.items);
-  const totalPages = Math.min(Math.ceil((first.total ?? 0) / EMP_PAGE_SIZE), 200);
+  const totalPages = Math.ceil((first.total ?? 0) / EMP_PAGE_SIZE);
+  if (totalPages > 200) throw new Error('本批超过 2 万行，请取消筛选并按工号搜索。');
   const pages: number[] = [];
   for (let p = 2; p <= totalPages; p++) pages.push(p);
   for (let i = 0; i < pages.length; i += 6) {
@@ -167,6 +186,9 @@ async function fetchAllEmployeeRows(): Promise<Record<string, unknown>[]> {
 
 async function loadEmployees(keepSelection = true): Promise<void> {
   if (!Number.isFinite(batchId.value) || batchId.value <= 0) return;
+  if (empLoading.value) return;
+  const previous = keepSelection ? selectedRow.value : null;
+  clearSelection();
   empLoading.value = true;
   empError.value = '';
   try {
@@ -185,11 +207,11 @@ async function loadEmployees(keepSelection = true): Promise<void> {
       employeeRows.value = asArray<Record<string, unknown>>(res.items);
       empTotal.value = res.total ?? 0;
     }
-    if (!keepSelection || !selectedRow.value) {
-      const first = displayedEmployees.value[0];
-      if (first) selectEmployee(first);
-      else clearSelection();
-    }
+    if (onlyCalibrated.value || !empKeywordApplied.value) rosterSize.value = empTotal.value;
+    const next = previous && displayedEmployees.value.find(row =>
+      previous.id != null ? row.id === previous.id : rowEmployeeNo(row) === rowEmployeeNo(previous));
+    const first = next || displayedEmployees.value[0];
+    if (first) selectEmployee(first);
   } catch (err) {
     employeeRows.value = [];
     empError.value = errText(err);
@@ -198,35 +220,39 @@ async function loadEmployees(keepSelection = true): Promise<void> {
   }
 }
 
-function applyEmpSearch(): void {
-  empKeywordApplied.value = empKeywordInput.value.trim();
-  empPage.value = 1;
-  void loadEmployees(false);
+async function changeList(page: number, only = onlyCalibrated.value, keyword = empKeywordApplied.value) {
+  if (busy.value) return;
+  if (!await allowDiscard()) {
+    empKeywordInput.value = empKeywordApplied.value;
+    return;
+  }
+  onlyCalibrated.value = only;
+  empKeywordApplied.value = empKeywordInput.value = keyword;
+  empPage.value = page;
+  await loadEmployees(true);
 }
 
-function onOnlyCalibratedChange(): void {
-  empPage.value = 1;
-  void loadEmployees(true);
-}
-
-function onEmpPageChange(nextPage: number): void {
-  empPage.value = nextPage;
-  void loadEmployees(false);
+function search() {
+  void changeList(1, onlyCalibrated.value, empKeywordInput.value.trim());
 }
 
 function empMetaLine(row: Record<string, unknown>): string {
-  const org = asText(rowField(row, ['org_name', 'orgName', 'org_code'], ['部门名称', '部门编码']), '');
-  const pos = asText(rowField(row, ['position_name', 'positionName', 'position_code'], ['岗位名称', '岗位编码']), '');
-  const level = asText(rowField(row, ['job_level', 'jobLevel'], ['职级', 'job_level']), '');
-  return [org, pos, level].filter(Boolean).join(' · ') || '部门/岗位信息见原始字段';
+  const { org: department, position, level } = jobNames(row, directory.value);
+  return [department, position, level].filter(Boolean).join(' · ') || '部门和岗位未填写';
 }
 
-function empPerf(row: Record<string, unknown>): string {
-  return asText(rowField(row, ['performance_rating', 'performanceRating'], ['绩效等级']), '-');
-}
+const tenure = computed(() => {
+  if (!selectedRow.value) return '';
+  const months = numOrNull(rowField(selectedRow.value, ['level_tenure_months', 'levelTenureMonths'], ['现职级任职月数', 'level_tenure_months']));
+  const years = numOrNull(rowField(selectedRow.value, ['tenure_years', 'tenureYears'], ['司龄（年）', '司龄', 'tenure_years']));
+  return [months !== null ? `现职级任职 ${months} 个月` : '', years !== null ? `司龄 ${years} 年` : ''].filter(Boolean).join(' · ');
+});
 
-function empPotential(row: Record<string, unknown>): string {
-  return asText(rowField(row, ['potential_level', 'potentialLevel'], ['潜力等级']), '-');
+function empPerf(row: Record<string, unknown>) {
+  return asText(rowField(row, ['performance_rating', 'performanceRating'], ['绩效等级', '绩效', 'performance_rating']), '');
+}
+function empPotential(row: Record<string, unknown>) {
+  return asText(rowField(row, ['potential_level', 'potentialLevel'], ['潜力等级', '潜力', 'potential_level']), '');
 }
 
 async function loadCalibrations(): Promise<void> {
@@ -236,6 +262,7 @@ async function loadCalibrations(): Promise<void> {
     const res = await getInventoryCalibrations(batchId.value);
     calibrations.value = asArray<Record<string, unknown>>(res).map(normalizeCalibration);
   } catch (err) {
+    calibrations.value = [];
     calibsError.value = errText(err);
   } finally {
     calibsLoading.value = false;
@@ -243,74 +270,76 @@ async function loadCalibrations(): Promise<void> {
 }
 
 // ---------------- 中栏员工相关线索与项目 ----------------
-const relatedIssues = ref<InventoryIssue[]>([]);
+const allIssues = ref<InventoryIssue[]>([]);
 const issuesLoading = ref(false);
 const issuesLoadError = ref('');
+const relatedIssues = computed(() => {
+  const rowId = numOrNull(selectedRow.value?.id);
+  return allIssues.value.filter(issue =>
+    (selectedEmployeeNo.value && issue.bizKey === selectedEmployeeNo.value) ||
+    (rowId !== null && (numOrNull(issue.stagingRowId) === rowId || asArray(issue.relatedRowIds).some(id => numOrNull(id) === rowId))));
+});
 
-const employeeProjects = ref<Record<string, unknown>[]>([]);
-const projectsLoading = ref(false);
-let projectCache: Record<string, unknown>[] | null = null;
-let issueCache: InventoryIssue[] | null = null;
-
-async function loadSelectedAuxiliary(row: Record<string, unknown>): Promise<void> {
-  const empNo = rowEmployeeNo(row);
-  const rowId = numOrNull(row.id);
+async function loadIssues() {
   issuesLoading.value = true;
   issuesLoadError.value = '';
-  projectsLoading.value = true;
+  allIssues.value = [];
   try {
-    if (!issueCache) {
-      const collected: InventoryIssue[] = [];
-      let page = 1;
-      for (; page <= 30; page++) {
-        const res = await getInventoryIssues(batchId.value, { page, pageSize: 100 });
-        collected.push(...asArray<InventoryIssue>(res.items));
-        if (collected.length >= (res.total ?? 0) || (res.items?.length ?? 0) === 0) break;
+    const items: InventoryIssue[] = [];
+    for (let page = 1; page <= 30; page++) {
+      const res = await getInventoryIssues(batchId.value, { page, pageSize: 100 });
+      items.push(...res.items);
+      if (items.length >= res.total) break;
+      if (!res.items.length || page === 30) {
+        issuesLoadError.value = '仅显示部分问题，请到材料与规则检查页核对全部记录。';
+        break;
       }
-      issueCache = collected;
     }
-    relatedIssues.value = issueCache.filter((issue) => {
-      if (empNo && asText(issue.bizKey) === empNo) return true;
-      if (rowId !== null && numOrNull(issue.stagingRowId) === rowId) return true;
-      const related = asArray(issue.relatedRowIds).map((v) => numOrNull(v));
-      return rowId !== null && related.includes(rowId);
-    });
-  } catch (err) {
-    relatedIssues.value = [];
-    issuesLoadError.value = errText(err);
+    allIssues.value = items;
+  } catch {
+    issuesLoadError.value = '暂时无法获取检查结果，请刷新批次。';
   } finally {
     issuesLoading.value = false;
   }
+}
 
+const employeeProjects = ref<Record<string, unknown>[]>([]);
+const projectsLoading = ref(false);
+const projectsWarning = ref('');
+let projectRequest = 0;
+
+async function loadProjects(empNo: string) {
+  const request = ++projectRequest;
+  employeeProjects.value = [];
+  projectsWarning.value = '';
+  projectsLoading.value = !!empNo;
+  if (!empNo) return;
   try {
-    if (!projectCache) {
-      const collected: Record<string, unknown>[] = [];
-      for (let page = 1; page <= 30; page++) {
-        const res = await getInventoryStagingRows(batchId.value, {
-          entityType: 'PROJECT',
-          pageSize: 100,
-          page,
-        });
-        collected.push(...asArray<Record<string, unknown>>(res.items));
-        if (collected.length >= (res.total ?? 0) || (res.items?.length ?? 0) === 0) break;
+    const rows: Record<string, unknown>[] = [];
+    for (let page = 1; page <= 30; page++) {
+      const res = await getInventoryStagingRows(batchId.value, { entityType: 'PROJECT', keyword: empNo, page, pageSize: 100 });
+      if (request !== projectRequest) return;
+      rows.push(...res.items);
+      if (rows.length >= res.total) break;
+      if (!res.items.length || page === 30) {
+        projectsWarning.value = '仅显示部分经历，请在导入明细中核对。';
+        break;
       }
-      projectCache = collected;
     }
-    employeeProjects.value = projectCache.filter((p) => {
-      const pEmp = asText(
-        pickFirst(asRecord(p.parsedJson), ['employee_no', 'employeeNo']) ??
-          pickFirst(asRecord(p.rawJson), ['员工工号', '工号', 'employee_no']),
-      ).trim();
-      return empNo !== '' && pEmp === empNo;
-    });
+    employeeProjects.value = rows.filter(row => rowEmployeeNo(row) === empNo);
   } catch {
-    employeeProjects.value = [];
+    if (request === projectRequest) projectsWarning.value = '项目经历加载失败。';
   } finally {
-    projectsLoading.value = false;
+    if (request === projectRequest) projectsLoading.value = false;
   }
 }
 
 // ---------------- 右栏校准表单 ----------------
+const editFields = [
+  { key: 'proposedPerf', label: '绩效等级', options: PERF_OPTIONS, test: 'proposed-perf-select' },
+  { key: 'proposedPotential', label: '潜力等级', options: POTENTIAL_OPTIONS, test: 'proposed-potential-select' },
+  { key: 'proposedReadiness', label: '上岗准备度', options: READINESS_OPTIONS, test: 'proposed-readiness-select' },
+] as const;
 const calibForm = reactive({
   proposedPerf: '',
   proposedPotential: '',
@@ -329,18 +358,15 @@ const selectedBase = computed(() => {
   const row = selectedRow.value;
   const saved = selectedCalibration.value;
   if (!row) return { perf: null as string | null, potential: null as string | null, readiness: null as string | null };
-  const perf =
-    saved?.basePerf ??
-    normalizePerf(rowField(row, ['performance_rating', 'performanceRating'], ['绩效等级', 'performance_rating']));
-  const potential =
-    saved?.basePotential ??
-    normalizePotential(rowField(row, ['potential_level', 'potentialLevel'], ['潜力等级', 'potential_level']));
+  const perf = saved?.basePerf ?? normalizePerf(empPerf(row));
+  const potential = saved?.basePotential ?? normalizePotential(empPotential(row));
   const readiness =
     saved?.baseReadiness ??
     normalizeReadiness(rowField(row, ['readiness', 'successor_readiness'], ['上岗准备度']));
   return { perf, potential, readiness };
 });
 
+const savedForm = ref({ ...calibForm });
 function resetCalibForm(): void {
   const saved = selectedCalibration.value;
   const base = selectedBase.value;
@@ -350,8 +376,14 @@ function resetCalibForm(): void {
   calibForm.reasonCode = saved?.reasonCode ?? '';
   calibForm.reasonDetail = saved?.reasonDetail ?? '';
   calibForm.evidenceNote = saved?.evidenceNote ?? '';
+  savedForm.value = { ...calibForm };
   calibSaveError.value = '';
+  calibSavedTip.value = '';
 }
+
+const dirty = computed(() => (Object.keys(calibForm) as Array<keyof typeof calibForm>)
+  .some(key => calibForm[key] !== savedForm.value[key]));
+
 
 const effPerf = computed(() => calibForm.proposedPerf || selectedBase.value.perf || null);
 const effPotential = computed(() => calibForm.proposedPotential || selectedBase.value.potential || null);
@@ -368,19 +400,20 @@ const reasonDetailLen = computed(() => calibForm.reasonDetail.trim().length);
 const evidenceNoteLen = computed(() => calibForm.evidenceNote.trim().length);
 
 const formMissingItems = computed<string[]>(() => {
-  if (!hasChanges.value) return [];
+  if (!hasChanges.value) return ['请至少调整一项评价，或还原为已存值。'];
   const items: string[] = [];
-  if (!calibForm.reasonCode) items.push('请选择校准理由分类 reasonCode');
-  if (reasonDetailLen.value < 10) items.push(`校准理由说明 reasonDetail 需 ≥10 字（当前 ${reasonDetailLen.value} 字）`);
-  if (evidenceNoteLen.value < 10) items.push(`依据材料说明 evidenceNote 需 ≥10 字（当前 ${evidenceNoteLen} 字）`);
+  if (!calibForm.reasonCode) items.push('请选择调整原因');
+  if (reasonDetailLen.value < 10) items.push(`理由说明还差 ${10 - reasonDetailLen.value} 字`);
+  if (evidenceNoteLen.value < 10) items.push(`材料依据还差 ${10 - evidenceNoteLen.value} 字`);
   return items;
 });
 
 const isEditableStatus = computed(() =>
   !isLocked.value && ['CALIBRATING', 'DATA_CHECKED', 'REJECTED'].includes(batch.value?.status ?? ''),
 );
-const canEditForm = computed(() => canCalibrate.value && isEditableStatus.value);
-const canSaveForm = computed(() => canEditForm.value && hasChanges.value && formMissingItems.value.length === 0);
+const canEditForm = computed(() => canCalibrate.value && isEditableStatus.value && !!selectedEmployeeNo.value && !calibsError.value);
+const busy = computed(() => initializing.value || empLoading.value || batchLoading.value || savingCalibration.value || actionSubmitting.value || calibsLoading.value);
+const canSaveForm = computed(() => canEditForm.value && dirty.value && !busy.value && !refreshRequired.value && formMissingItems.value.length === 0);
 
 const nineBoxMovePreview = computed(() => {
   const fromPerf = perfBandLabel(perfBandOf(selectedBase.value.perf));
@@ -394,27 +427,49 @@ const nineBoxMovePreview = computed(() => {
   };
 });
 
-const selectedRawEntries = computed<Array<{ key: string; value: string }>>(() => {
-  if (!selectedRow.value) return [];
-  return Object.entries(asRecord(selectedRow.value.rawJson)).map(([key, value]) => ({
-    key,
-    value: value === null || value === undefined ? '' : typeof value === 'string' ? value : String(value),
-  }));
+const comparison = computed(() => {
+  const current = selectedBase.value;
+  const row = selectedRow.value;
+  if (!row) return [];
+  const perf = current.perf || empPerf(row) || '未填写';
+  const potential = displayValue('potential_level', current.potential || empPotential(row) || '未填写');
+  return [
+    { label: '绩效等级', from: perf, to: effPerf.value || perf, changed: perfChanged.value },
+    { label: '潜力等级', from: potential, to: effPotential.value ? potentialLabel(effPotential.value) : potential, changed: potentialChanged.value },
+    { label: '上岗准备度', from: readinessLabel(current.readiness), to: readinessLabel(effReadiness.value), changed: readinessChanged.value },
+  ];
 });
+
+async function allowDiscard() {
+  if (!dirty.value) return true;
+  try {
+    await ElMessageBox.confirm('这名员工还有未保存的修改，继续会丢失这些修改。', '放弃本次修改？', {
+      confirmButtonText: '放弃修改', cancelButtonText: '继续编辑', type: 'warning',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function chooseEmployee(row: Record<string, unknown>) {
+  if (busy.value || row === selectedRow.value || !await allowDiscard()) return;
+  selectEmployee(row);
+}
 
 function selectEmployee(row: Record<string, unknown>): void {
   selectedRow.value = row;
   resetCalibForm();
-  void loadSelectedAuxiliary(row);
+  void loadProjects(rowEmployeeNo(row));
 }
 
 function clearSelection(): void {
   selectedRow.value = null;
-  relatedIssues.value = [];
-  employeeProjects.value = [];
   resetCalibForm();
+  void loadProjects('');
 }
 
+const refreshRequired = ref(false);
 const savingCalibration = ref(false);
 const calibSaveError = ref('');
 const calibSavedTip = ref('');
@@ -442,13 +497,20 @@ async function saveCalibration(): Promise<void> {
       batch.value = { ...batch.value, version: batchVersion };
     }
     await Promise.all([refreshBatch(), loadCalibrations()]);
+    if (calibsError.value || !selectedCalibration.value) {
+      savedForm.value = { ...calibForm };
+      refreshRequired.value = true;
+      ElMessage.warning('已保存，但未能重新读取结果。请刷新批次后核对。');
+      return;
+    }
     resetCalibForm();
-    calibSavedTip.value = '校准草稿已保存（仅保存为校准草案，审批通过前不影响正式评价）。';
+    calibSavedTip.value = '草稿已保存，整批审批通过后生效。';
     ElMessage.success('校准草稿保存成功');
   } catch (err) {
     calibSaveError.value = errText(err);
     if (errCode(err) === 40004 || errCode(err) === 45010) {
-      void refreshBatch();
+      refreshRequired.value = true;
+      calibSaveError.value = '';
     }
   } finally {
     savingCalibration.value = false;
@@ -481,9 +543,7 @@ interface ApprovalViewItem {
   comment: string;
   createdAtText: string;
   revisionText: string;
-  hashShort: string;
   hashFull: string;
-  rawAction: string;
 }
 
 const ROLE_LABELS: Record<string, string> = {
@@ -505,7 +565,6 @@ const approvalItems = computed<ApprovalViewItem[]>(() => {
     return {
       key: asText(item.id) || `${action}-${idx}`,
       action,
-      rawAction: action,
       actionLabel: meta.label,
       tagType: meta.tagType,
       transitionText: `${fromStatus ? batchStatusLabel(fromStatus) : '-'} → ${toStatus ? batchStatusLabel(toStatus) : '-'}`,
@@ -514,7 +573,6 @@ const approvalItems = computed<ApprovalViewItem[]>(() => {
       comment: asText(item.comment),
       createdAtText: fmtDateTime(item.createdAt ?? item.ca),
       revisionText: rev !== null ? `R${rev}` : '',
-      hashShort: shortHash(hashFull, 12),
       hashFull,
     };
   });
@@ -542,6 +600,7 @@ async function loadApprovals(): Promise<void> {
     const res = await getInventoryApprovals(batchId.value);
     approvals.value = asArray<Record<string, unknown>>(res);
   } catch (err) {
+    approvals.value = [];
     approvalsError.value = errText(err);
   } finally {
     approvalsLoading.value = false;
@@ -552,9 +611,12 @@ const submitBlockReasons = computed<string[]>(() => {
   const b = batch.value;
   if (!b) return ['批次信息未加载'];
   const reasons: string[] = [];
-  if (b.currentRevision < 1) reasons.push('当前修订版为 R0，尚未导入员工底表材料');
-  if ((b.blockerCount ?? 0) > 0) reasons.push(`仍有 ${b.blockerCount} 个阻断问题（BLOCKER）未消除`);
-  if ((b.openWarningCount ?? 0) > 0) reasons.push(`仍有 ${b.openWarningCount} 个提示（WARNING）未填写核实说明`);
+  if (dirty.value) reasons.push('当前员工有未保存修改，请先保存或还原。');
+  if (refreshRequired.value) reasons.push('批次已更新，请刷新后再提交。');
+  if (calibsError.value) reasons.push('校准记录读取失败，请刷新批次后再提交。');
+  if (b.currentRevision < 1) reasons.push('请先导入员工底表');
+  if ((b.blockerCount ?? 0) > 0) reasons.push(`仍有 ${b.blockerCount} 个阻断问题未消除`);
+  if ((b.openWarningCount ?? 0) > 0) reasons.push(`仍有 ${b.openWarningCount} 个提示未填写核实说明`);
   return reasons;
 });
 
@@ -569,21 +631,20 @@ const canShowWithdraw = computed(() => {
 function handleApprovalError(err: unknown): void {
   actionError.value = errText(err);
   ElMessage.error(actionError.value);
-  if (errCode(err) === 40004 || errCode(err) === 45020 || errCode(err) === 45025) {
-    void refreshBatch();
-    void loadApprovals();
+  if ([40004, 45010, 45020, 45025].includes(errCode(err) ?? 0)) {
+    void initLoad();
   }
 }
 
 async function doSubmit(): Promise<void> {
-  if (!batch.value || actionSubmitting.value) return;
+  if (!batch.value || busy.value || submitBlockReasons.value.length || !isEditableStatus.value || !canSubmitPerm.value) return;
   actionError.value = '';
   actionSubmitting.value = true;
   try {
     await submitInventoryBatch(batchId.value, batch.value.version, actionComment.value.trim() || undefined);
     ElMessage.success('已提交审批，批次进入待审批锁定状态');
     actionComment.value = '';
-    await Promise.all([refreshBatch(), loadApprovals(), loadCalibrations()]);
+    await initLoad();
   } catch (err) {
     handleApprovalError(err);
   } finally {
@@ -592,14 +653,14 @@ async function doSubmit(): Promise<void> {
 }
 
 async function doWithdraw(): Promise<void> {
-  if (!batch.value || actionSubmitting.value) return;
+  if (!batch.value || busy.value || !canShowWithdraw.value) return;
   actionError.value = '';
   actionSubmitting.value = true;
   try {
     await withdrawInventoryBatch(batchId.value, actionComment.value.trim() || undefined);
     ElMessage.success('已撤回审批申请，批次恢复为校准中状态，可继续修改');
     actionComment.value = '';
-    await Promise.all([refreshBatch(), loadApprovals(), loadCalibrations(), loadEmployees(true)]);
+    await initLoad();
   } catch (err) {
     handleApprovalError(err);
   } finally {
@@ -613,11 +674,9 @@ const approveError = ref('');
 
 const approveTargetText = computed(() => {
   const b = batch.value;
-  const n = numOrNull(b?.employeeRowCount) ?? (empTotal.value > 0 ? empTotal.value : null);
-  if (n !== null) {
-    return `将把本批 ${n} 名员工的评价以当前校准后结果写入正式评价快照，且不可在系统内直接改删。`;
-  }
-  return '将把本批次员工底表内全部员工的评价以当前校准后结果写入正式评价快照，且不可在系统内直接改删。';
+  const count = numOrNull(b?.employeeRowCount) ?? rosterSize.value;
+  const scope = count === null ? '本批全部员工' : `本批全部员工（底表共 ${count} 行）`;
+  return `批准将使${scope}的评价正式生效，包括当前未显示的员工。生效后不能直接修改或删除。`;
 });
 
 function openApproveDialog(): void {
@@ -625,13 +684,13 @@ function openApproveDialog(): void {
     ElMessage.warning('您是提交人，禁止自审');
     return;
   }
-  approveComment.value = actionComment.value;
+  approveComment.value = '';
   approveError.value = '';
   approveDialogVisible.value = true;
 }
 
 async function doApprove(): Promise<void> {
-  if (!batch.value || isSelfSubmitter.value || actionSubmitting.value) return;
+  if (!batch.value || !canReview.value || busy.value || calibsError.value || approvalsError.value) return;
   approveError.value = '';
   actionSubmitting.value = true;
   try {
@@ -649,12 +708,14 @@ async function doApprove(): Promise<void> {
     );
     approveDialogVisible.value = false;
     actionComment.value = '';
-    await Promise.all([refreshBatch(), loadApprovals(), loadCalibrations()]);
+    await initLoad();
   } catch (err) {
     approveError.value = errText(err);
-    if (errCode(err) === 40004 || errCode(err) === 45025) {
-      await refreshBatch();
-      await loadApprovals();
+    if (errCode(err) === 40004 || errCode(err) === 45025 || errCode(err) === 45010) {
+      actionError.value = '本次批准未完成，批次已变化。请重新核对评价后再操作。';
+      ElMessage.warning(actionError.value);
+      approveDialogVisible.value = false;
+      await initLoad();
     }
   } finally {
     actionSubmitting.value = false;
@@ -677,7 +738,7 @@ function openRejectDialog(): void {
 }
 
 async function doReject(): Promise<void> {
-  if (!batch.value || isSelfSubmitter.value || !rejectValid.value || actionSubmitting.value) return;
+  if (!batch.value || !canReview.value || !rejectValid.value || busy.value) return;
   rejectError.value = '';
   actionSubmitting.value = true;
   try {
@@ -685,11 +746,14 @@ async function doReject(): Promise<void> {
     ElMessage.success('已驳回该批次，提交人修改后可重新提交');
     rejectDialogVisible.value = false;
     actionComment.value = '';
-    await Promise.all([refreshBatch(), loadApprovals()]);
+    await initLoad();
   } catch (err) {
     rejectError.value = errText(err);
-    if (errCode(err) === 40004 || errCode(err) === 45025) {
-      await refreshBatch();
+    if (errCode(err) === 40004 || errCode(err) === 45025 || errCode(err) === 45010) {
+      actionError.value = '本次驳回未完成，批次已变化。请重新核对审批状态。';
+      ElMessage.warning(actionError.value);
+      rejectDialogVisible.value = false;
+      await initLoad();
     }
   } finally {
     actionSubmitting.value = false;
@@ -717,37 +781,83 @@ function goEmployeeDevelopment(): void {
   void router.push(`/talent/development/${selectedDevEmployeeId.value}`);
 }
 
-function prettyJson(value: unknown): string {
-  try {
-    return JSON.stringify(value ?? {}, null, 2);
-  } catch {
-    return String(value);
+const approved = computed(() => batch.value?.status === 'APPROVED');
+const pending = computed(() => batch.value?.status === 'PENDING_APPROVAL');
+const canReview = computed(() => pending.value && canApprovePerm.value && !isSelfSubmitter.value);
+const canSubmit = computed(() => canSubmitPerm.value && isEditableStatus.value);
+const approvalPanel = ref<HTMLElement>();
+const lastApproval = computed(() => approvalItems.value.slice().reverse().find(item => item.action === 'APPROVE'));
+const statusHint = computed(() => {
+  if (approved.value) {
+    const by = lastApproval.value;
+    return (by ? `${by.operatorText} 于 ${by.createdAtText} 批准。` : '') + '正式评价已生效，可核对每人的调整和依据。';
   }
-}
+  if (pending.value) {
+    if (isSelfSubmitter.value) return '您提交了本批次，请等待其他审批人复核。需要修改时可先撤回。';
+    return canReview.value ? '请核对调整和依据，再决定是否批准整批评价。' : '批次正在审批，暂时不能修改。';
+  }
+  if (batch.value?.status === 'ARCHIVED') return '本批次已归档，仅供查阅。';
+  if (batch.value?.status === 'DRAFT_IMPORT') return '请先在材料与规则检查中导入员工底表。';
+  if (!canCalibrate.value) return '您可以查看员工评价和校准依据。';
+  if (batch.value?.status === 'REJECTED') return '请查看驳回意见，修正后重新提交。';
+  return '选择员工，核对评价。需要调整时请保存个人草稿，完成后再提交整批审批。';
+});
 
 async function initLoad(): Promise<void> {
-  const b = await refreshBatch();
-  if (b) {
-    await Promise.all([loadEmployees(true), loadCalibrations(), loadApprovals()]);
-    if (!selectedRow.value && displayedEmployees.value.length > 0) {
-      selectEmployee(displayedEmployees.value[0]);
-    } else if (selectedRow.value) {
-      resetCalibForm();
-    }
+  if (initializing.value) return;
+  initializing.value = true;
+  try {
+    const b = await refreshBatch();
+    if (!b) return;
+    refreshRequired.value = false;
+    actionComment.value = '';
+    rosterSize.value = numOrNull(b.employeeRowCount);
+    await Promise.all([loadCalibrations(), loadApprovals(), loadDirectory(), loadIssues()]);
+    if (calibsError.value) onlyCalibrated.value = false;
+    await loadEmployees(true);
+  } finally {
+    initializing.value = false;
   }
 }
 
-function handleFullRefresh(): void {
-  void initLoad();
+async function handleFullRefresh() {
+  if (busy.value || !await allowDiscard()) return;
+  await initLoad();
 }
 
 watch(batchId, () => {
-  selectedRow.value = null;
-  projectCache = null;
-  issueCache = null;
+  batch.value = null;
+  clearSelection();
+  empKeywordInput.value = empKeywordApplied.value = actionComment.value = actionError.value = '';
+  empPage.value = 1;
+  onlyCalibrated.value = false;
+  approvals.value = [];
+  employeeRows.value = [];
+  calibrations.value = [];
+  approveDialogVisible.value = rejectDialogVisible.value = false;
+  void initLoad();
 });
 
+function canNavigate() {
+  if (savingCalibration.value || actionSubmitting.value) {
+    ElMessage.info('操作正在保存，请稍候。');
+    return false;
+  }
+  return allowDiscard();
+}
+
+function protectChanges(event: BeforeUnloadEvent) {
+  if (dirty.value) {
+    event.preventDefault();
+    event.returnValue = true;
+  }
+}
+
+onBeforeRouteLeave(canNavigate);
+onBeforeRouteUpdate((to, from) => to.params.id === from.params.id || (!busy.value && canNavigate()));
+onBeforeUnmount(() => window.removeEventListener('beforeunload', protectChanges));
 onMounted(async () => {
+  window.addEventListener('beforeunload', protectChanges);
   await talentStore.load();
   await initLoad();
 });
@@ -769,629 +879,239 @@ onMounted(async () => {
       </el-alert>
     </div>
 
-    <template v-else>
-      <!-- 正式生效绿色横幅 -->
-      <div v-if="batch?.status === 'APPROVED'" class="approved-banner" data-testid="approved-banner">
-        <el-alert type="success" :closable="false" show-icon title="本批次已审批生效，正式评价已写入不可改快照">
-          <p class="banner-desc">
-            本批次已于 {{ fmtDateTime(batch.approvedAt) }} 审批生效<span v-if="batch.approvedBy">（批准人 ID：<span class="zpy-num">{{ batch.approvedBy }}</span>）</span>，正式评价已写入不可改快照；发展建议仅引用正式生效评价，不使用未生效校准草稿。您可前往员工发展模块使用正式评价。
-          </p>
-          <el-button v-if="canViewDev" size="small" type="success" class="go-dev-btn" data-testid="go-dev-btn" @click="goDevelopment">
-            前往员工发展模块
-          </el-button>
-        </el-alert>
+    <template v-else-if="batch">
+      <div class="notice" :class="{ success: approved }" :data-testid="approved ? 'approved-banner' : undefined">
+        <span :data-testid="pending && isSelfSubmitter ? 'self-approve-warning' : undefined">{{ statusHint }}</span>
+        <div class="row">
+          <el-button v-if="approved && canViewDev" link type="primary" data-testid="go-dev-btn" @click="goDevelopment">员工发展</el-button>
+          <el-button v-if="batch.status === 'DRAFT_IMPORT'" type="primary" link @click="goImport">导入材料</el-button>
+          <el-button link type="primary" @click="approvalPanel?.focus()">{{ canReview || canSubmit ? '整批审批' : '查看审批记录' }} ↓</el-button>
+        </div>
       </div>
 
-      <el-alert
-        v-else-if="batch?.status === 'PENDING_APPROVAL'"
-        type="info"
-        :closable="false"
-        show-icon
-        class="status-banner"
-        title="批次待审批锁定中：校准表单、材料上传与异常确认均已锁定"
-        description="如需调整材料或校准内容，请由提交人或 HR 负责人点击下方「撤回申请」，或在有权限时由其他审批人处理。"
-      />
-
-      <el-alert
-        v-else-if="batch?.status === 'REJECTED'"
-        type="warning"
-        :closable="false"
-        show-icon
-        class="status-banner"
-        title="本批次审批已被驳回，可修改校准或重新上传材料后再次提交"
-        :description="batch.rejectReason ? `驳回原因：${batch.rejectReason}` : undefined"
-      />
-
-      <el-alert
-        v-if="isSelfSubmitter"
-        type="warning"
-        :closable="false"
-        show-icon
-        class="status-banner self-review-tip"
-        title="您是提交人，禁止自审"
-        description="您是本批次的提交人，根据职责分离规则不能审批本人提交的批次；审批按钮已禁用（服务端亦会硬拦 45022）。"
-        data-testid="self-approve-warning"
-      />
-
-      <!-- 三栏工作区 -->
-      <div class="calib-three-col">
-        <!-- 左栏：员工列表 -->
-        <section class="zpy-card emp-list-panel" data-testid="emp-list-panel">
-          <div class="panel-head">
-            <h3 class="card-title">员工底表列表</h3>
-            <span class="zpy-eyebrow">已校准 <b class="zpy-num">{{ calibratedCount }}</b> 人</span>
+      <el-alert v-if="refreshRequired" title="批次已变化。请复制需要保留的修改，再刷新批次核对最新评价。" type="warning" :closable="false" data-testid="refresh-required">
+        <el-button type="primary" link @click="handleFullRefresh">刷新批次</el-button>
+      </el-alert>
+      <div v-loading="initializing" class="workbench">
+        <section class="zpy-card roster" data-testid="emp-list-panel" aria-label="员工名单">
+          <div class="row spread">
+            <h3>员工名单</h3>
+            <span v-if="rosterSize !== null" class="muted">共 {{ rosterSize }} 行</span>
           </div>
-
-          <div class="emp-filter-box">
-            <div class="emp-search-row">
-              <el-input
-                v-model="empKeywordInput"
-                size="small"
-                placeholder="按工号 / 姓名搜索"
-                clearable
-                class="emp-search-input"
-                data-testid="emp-search-input"
-                @keyup.enter="applyEmpSearch"
-                @clear="applyEmpSearch"
-              />
-              <el-button size="small" type="primary" plain data-testid="emp-search-btn" @click="applyEmpSearch">搜索</el-button>
-            </div>
-            <el-checkbox v-model="onlyCalibrated" class="only-calibrated-check" data-testid="only-calibrated-check" @change="onOnlyCalibratedChange">
-              仅看已被校准员工
-            </el-checkbox>
+          <form class="row search" @submit.prevent="search">
+            <el-input v-model="empKeywordInput" placeholder="工号或姓名" aria-label="搜索员工" clearable
+              data-testid="emp-search-input" :disabled="busy" @clear="changeList(1, onlyCalibrated, '')" />
+            <el-button type="primary" plain native-type="submit" :disabled="busy" data-testid="emp-search-btn">搜索</el-button>
+          </form>
+          <el-checkbox :model-value="onlyCalibrated" data-testid="only-calibrated-check" :disabled="busy || !!calibsError"
+            @change="changeList(1, !!$event)">
+            只看有调整的员工{{ calibsError ? '' : `（${calibratedCount} 人）` }}
+          </el-checkbox>
+          <div v-if="empError" data-testid="emp-list-error">
+            <p>{{ empError }}</p><el-button @click="loadEmployees(true)">重试</el-button>
           </div>
-
-          <el-alert v-if="calibsError" type="warning" :closable="false" class="small-alert" :title="`校准列表读取失败：${calibsError}`" />
-
-          <div v-loading="empLoading" class="emp-list-scroll">
-            <el-alert
-              v-if="empError"
-              type="error"
-              :title="empError"
-              :closable="false"
-              show-icon
-              class="small-alert"
-              data-testid="emp-list-error"
-            >
-              <el-button size="small" @click="loadEmployees(true)">重试</el-button>
-            </el-alert>
-
-            <template v-else-if="displayedEmployees.length > 0">
-              <button
-                v-for="row in displayedEmployees"
-                :key="asText(row.id) || rowEmployeeNo(row)"
-                type="button"
-                class="emp-list-item"
-                :class="{ 'is-active': selectedRow && asText(selectedRow.id) === asText(row.id) }"
-                :data-testid="`emp-item-${rowEmployeeNo(row)}`"
-                @click="selectEmployee(row)"
-              >
-                <div class="emp-item-top">
-                  <span class="emp-no zpy-num">{{ rowEmployeeNo(row) || '（工号缺失）' }}</span>
-                  <span class="emp-name">{{ rowDisplayName(row) || '未填姓名' }}</span>
-                  <el-tag v-if="calibMap.has(rowEmployeeNo(row))" size="small" type="success" effect="plain" class="calib-flag-tag">
-                    已校准
-                  </el-tag>
-                </div>
-                <div class="emp-item-meta">{{ empMetaLine(row) }}</div>
-                <div class="emp-item-bottom">
-                  <span class="zpy-eyebrow">绩效 {{ empPerf(row) }} / 潜力 {{ empPotential(row) }}</span>
-                  <el-tag v-if="numOrZero(row.relatedIssueCount) > 0" size="small" type="warning" effect="plain">
-                    {{ row.relatedIssueCount }} 条线索
-                  </el-tag>
-                </div>
-              </button>
-            </template>
-
-            <el-empty
-              v-else-if="!empLoading"
-              :description="onlyCalibrated ? '当前数据范围内暂无已校准员工（或当前筛选条件下无匹配）' : '暂无员工底表暂存行，请先前往「材料与规则检查」导入员工底表'"
-              :image-size="80"
-              data-testid="emp-list-empty"
-            >
-              <el-button v-if="!onlyCalibrated" size="small" type="primary" @click="goImport">前往导入材料</el-button>
-            </el-empty>
+          <div v-else-if="displayedEmployees.length" :key="empPage + empKeywordApplied + onlyCalibrated" class="employee-scroll">
+            <button v-for="row in displayedEmployees" :key="asText(row.id) || rowEmployeeNo(row)" type="button"
+              :class="{ selected: selectedRow === row }" :aria-pressed="selectedRow === row"
+              :data-testid="`emp-item-${rowEmployeeNo(row)}`" :disabled="busy" @click="chooseEmployee(row)">
+              <span class="row spread">
+                <strong>{{ rowDisplayName(row) || '未填姓名' }}</strong>
+                <small v-if="calibMap.has(rowEmployeeNo(row))">已调整</small>
+                <small v-if="numOrZero(row.relatedIssueCount)" class="warning">{{ row.relatedIssueCount }} 项问题</small>
+              </span>
+              <span class="muted">{{ rowEmployeeNo(row) || '工号缺失' }} · {{ empMetaLine(row) }}</span>
+              <span class="roster-rating">原绩效 {{ empPerf(row) || '未填写' }} · 潜力 {{ displayValue('potential_level', empPotential(row) || '未填写') }}</span>
+            </button>
           </div>
-
-          <div class="emp-pager">
-            <template v-if="!onlyCalibrated">
-              <el-button size="small" :disabled="empPage <= 1 || empLoading" @click="onEmpPageChange(empPage - 1)">上一页</el-button>
-              <span class="zpy-eyebrow zpy-num">第 {{ empPage }} 页 / 共 {{ empTotal }} 行</span>
-              <el-button size="small" :disabled="empPage * EMP_PAGE_SIZE >= empTotal || empLoading" @click="onEmpPageChange(empPage + 1)">
-                下一页
-              </el-button>
-            </template>
-            <span v-else class="zpy-eyebrow">已跨分页筛选全部已校准员工，共 {{ displayedEmployees.length }} 人</span>
+          <p v-else-if="!empLoading" data-testid="emp-list-empty">
+            {{ empKeywordApplied ? '未找到匹配的员工' : onlyCalibrated ? '暂无调整' : '本批暂无员工' }}
+            <el-button v-if="empKeywordApplied || onlyCalibrated" type="primary" link @click="changeList(1, false, '')">显示全部</el-button>
+            <el-button v-else-if="isEditableStatus || batch.status === 'DRAFT_IMPORT'" link @click="goImport">检查导入材料</el-button>
+          </p>
+          <div v-if="!onlyCalibrated && empTotal > EMP_PAGE_SIZE" class="row spread pager">
+            <el-button size="small" :disabled="empPage <= 1 || busy" @click="changeList(empPage - 1)">上一页</el-button>
+            <span>{{ empPage }} / {{ Math.ceil(empTotal / EMP_PAGE_SIZE) }}</span>
+            <el-button size="small" :disabled="empPage * EMP_PAGE_SIZE >= empTotal || busy" @click="changeList(empPage + 1)">下一页</el-button>
           </div>
         </section>
 
-        <!-- 中栏：员工原始档案与已存校准 -->
-        <section class="zpy-card emp-detail-panel" data-testid="emp-detail-panel">
+        <section class="zpy-card profile" data-testid="emp-detail-panel" aria-label="员工评价" v-loading="empLoading">
+          <el-alert v-if="calibsError" title="校准记录读取失败，请刷新批次后再核对评价。" type="warning" :closable="false" />
           <template v-if="selectedRow">
-            <div class="detail-header">
+            <div class="row spread">
               <div>
-                <div class="detail-name-line">
-                  <h3 class="detail-emp-name">{{ rowDisplayName(selectedRow) || '未填姓名' }}</h3>
-                  <span class="detail-emp-no zpy-num">{{ selectedEmployeeNo || '-' }}</span>
-                </div>
-                <div class="cell-sub">{{ empMetaLine(selectedRow) }}</div>
+                <h2>{{ rowDisplayName(selectedRow) || '未填姓名' }} <span class="muted">{{ selectedEmployeeNo || '工号缺失' }}</span></h2>
+                <div>{{ empMetaLine(selectedRow) }}</div>
+                <div v-if="tenure" class="muted">{{ tenure }}</div>
               </div>
-              <el-tag size="small" effect="plain" type="info">暂存行 #{{ selectedRow.id }}</el-tag>
+              <el-tag v-if="dirty" type="warning" data-testid="unsaved">有未保存修改</el-tag>
+              <el-tag v-else-if="!calibsError" :type="selectedCalibration ? 'success' : 'info'">
+                {{ !selectedCalibration ? '无调整' : approved ? '调整已生效' : pending ? '调整待审批' : '调整已保存' }}
+              </el-tag>
             </div>
 
-            <div class="zpy-eyebrow source-loc">
-              来源：{{ selectedRow.sheetName || '-' }} · 含表头第 {{ selectedRow.rowIndex ?? '-' }} 行
-            </div>
-
-            <div class="detail-section">
-              <div class="section-caption">原始底表字段（rawJson 原值）</div>
-              <table v-if="selectedRawEntries.length > 0" class="kv-table">
+            <template v-if="!calibsError">
+              <table class="comparison" aria-label="评价对比" data-testid="rating-comparison">
+                <thead>
+                  <tr>
+                    <th scope="col">评价项目</th><th scope="col">导入时</th>
+                    <th scope="col">{{ approved ? '生效结果' : pending ? '待审批结果' : '调整后' }}</th>
+                  </tr>
+                </thead>
                 <tbody>
-                  <tr v-for="entry in selectedRawEntries" :key="entry.key">
-                    <td class="kv-key">{{ entry.key }}</td>
-                    <td class="kv-value">{{ entry.value === '' ? '（空）' : entry.value }}</td>
+                  <tr v-for="item in comparison" :key="item.label" :class="{ changed: item.changed }">
+                    <th scope="row">{{ item.label }}</th><td>{{ item.from }}</td>
+                    <td><b>{{ item.to }}</b> <small v-if="item.changed">已调整</small></td>
                   </tr>
                 </tbody>
               </table>
-              <el-empty v-else description="rawJson 为空" :image-size="48" />
-            </div>
-
-            <el-collapse class="json-collapse">
-              <el-collapse-item title="查看解析后字段（parsedJson）" name="parsed">
-                <pre class="json-pre">{{ prettyJson(selectedRow.parsedJson) }}</pre>
-              </el-collapse-item>
-            </el-collapse>
-
-            <div class="detail-section">
-              <div class="section-caption">已存校准草稿（当前修订版 R{{ batch?.currentRevision ?? 0 }}）</div>
-              <div v-if="selectedCalibration" class="saved-calib-card">
-                <div class="saved-grid">
-                  <div class="saved-cell">
-                    <div class="zpy-eyebrow">绩效 base → proposed</div>
-                    <div class="zpy-num saved-val">
-                      {{ selectedCalibration.basePerf || '-' }} → <b>{{ selectedCalibration.proposedPerf || '不调整' }}</b>
-                    </div>
-                  </div>
-                  <div class="saved-cell">
-                    <div class="zpy-eyebrow">潜力 base → proposed</div>
-                    <div class="zpy-num saved-val">
-                      {{ potentialLabel(selectedCalibration.basePotential) }} → <b>{{ selectedCalibration.proposedPotential ? potentialLabel(selectedCalibration.proposedPotential) : '不调整' }}</b>
-                    </div>
-                  </div>
-                  <div class="saved-cell">
-                    <div class="zpy-eyebrow">准备度 base → proposed</div>
-                    <div class="saved-val-text">
-                      {{ readinessLabel(selectedCalibration.baseReadiness) }} → {{ selectedCalibration.proposedReadiness ? readinessLabel(selectedCalibration.proposedReadiness) : '不调整' }}
-                    </div>
-                  </div>
-                </div>
-                <div class="saved-meta-row">
-                  <el-tag size="small" type="success" effect="light">{{ reasonCodeLabel(selectedCalibration.reasonCode) }}</el-tag>
-                  <span class="zpy-eyebrow">校准版本 v<span class="zpy-num">{{ selectedCalibration.version }}</span> · {{ fmtDateTime(selectedCalibration.updatedAt) }}</span>
-                </div>
-                <div class="saved-text"><b>理由说明：</b>{{ selectedCalibration.reasonDetail || '-' }}</div>
-                <div class="saved-text"><b>依据材料：</b>{{ selectedCalibration.evidenceNote || '-' }}</div>
+              <p v-if="effPerf && effPotential" class="muted">
+                九宫格位置
+                <template v-if="nineBoxMovePreview.moved && selectedBase.perf && selectedBase.potential">{{ nineBoxMovePreview.fromText }} → </template>
+                {{ nineBoxMovePreview.toText }}
+              </p>
+            </template>
+            <div v-if="selectedCalibration" class="basis" data-testid="saved-evidence">
+              <div class="row spread">
+                <h3>{{ dirty ? '上次保存的依据' : '校准依据' }}</h3>
+                <span>{{ reasonCodeLabel(selectedCalibration.reasonCode) }}</span>
               </div>
-              <div v-else class="soft-panel no-calib-box">该员工当前修订版尚未保存校准草稿</div>
+              <p><b>理由</b>{{ selectedCalibration.reasonDetail || '未填写' }}</p>
+              <p><b>材料</b>{{ selectedCalibration.evidenceNote || '未填写' }}</p>
             </div>
+            <details :key="asText(selectedRow.id) || selectedEmployeeNo" class="source">
+              <summary>核对导入明细 <span class="muted">{{ selectedRow.sheetName || '员工底表' }}<template v-if="selectedRow.rowIndex"> · 第 {{ selectedRow.rowIndex }} 行（含表头）</template></span></summary>
+              <InventoryRowFacts :row="selectedRow" :directory="directory" />
+            </details>
 
-            <div class="detail-section">
-              <div class="section-caption">相关规则异常与线索</div>
-              <div v-loading="issuesLoading">
-                <el-alert v-if="issuesLoadError" type="warning" :title="issuesLoadError" :closable="false" class="small-alert" />
-                <template v-else-if="relatedIssues.length > 0">
-                  <div v-for="issue in relatedIssues" :key="issue.id" class="related-issue-item">
-                    <div class="ri-top">
-                      <el-tag size="small" :type="severityTag(issue.severity)">{{ severityLabel(issue.severity) }}</el-tag>
-                      <span class="zpy-num ri-code">{{ issue.ruleCode }}</span>
-                      <span class="zpy-eyebrow">{{ ruleNameLabel(issue.ruleCode) }}</span>
-                    </div>
-                    <div class="ri-detail">{{ issue.detail }}</div>
-                  </div>
-                </template>
-                <div v-else class="zpy-eyebrow related-empty">未检索到直接关联该员工的异常记录（汇总类比例异常见分析页）</div>
-              </div>
-            </div>
-
-            <div class="detail-section" v-loading="projectsLoading">
-              <div class="section-caption">项目经历与历练摘要</div>
-              <template v-if="employeeProjects.length > 0">
-                <div v-for="(p, idx) in employeeProjects" :key="idx" class="project-item">
-                  <div class="project-name">{{ projectField(p, ['project_name', 'projectName', '项目名称']) }}</div>
-                  <div class="zpy-eyebrow">
-                    角色：{{ projectField(p, ['role_in_project', 'roleInProject', '承担角色']) }} ·
-                    周期：{{ projectField(p, ['start_date', 'startDate', '开始日期']) }} ~ {{ projectField(p, ['end_date', 'endDate', '结束日期']) }}
-                  </div>
+            <div v-if="canEditForm" class="section" data-testid="calib-form-panel">
+              <h3>调整评价</h3>
+              <el-form label-position="top" :disabled="busy" @submit.prevent>
+                <div class="fields">
+                  <el-form-item v-for="field in editFields" :key="field.key" :label="field.label">
+                    <el-select v-model="calibForm[field.key]" clearable placeholder="保持原值" :data-testid="field.test">
+                      <el-option v-for="opt in field.options" :key="opt.value" :label="opt.label" :value="opt.value" />
+                    </el-select>
+                  </el-form-item>
                 </div>
-              </template>
-              <div v-else class="zpy-eyebrow related-empty">本批次未导入该员工的项目经历记录</div>
+                <el-form-item label="调整原因" required>
+                  <el-select v-model="calibForm.reasonCode" placeholder="选择原因" data-testid="reason-code-select">
+                    <el-option v-for="opt in REASON_CODE_OPTIONS" :key="opt.value" :label="opt.label" :value="opt.value" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="理由说明（至少 10 字）" required>
+                  <el-input v-model="calibForm.reasonDetail" type="textarea" :rows="2" maxlength="1000" show-word-limit
+                    placeholder="哪些事实支持这次调整？" data-testid="reason-detail-input" />
+                </el-form-item>
+                <el-form-item label="材料依据（至少 10 字）" required>
+                  <el-input v-model="calibForm.evidenceNote" type="textarea" :rows="2" maxlength="1000" show-word-limit
+                    placeholder="填写项目记录、考核材料或会议纪要的出处与要点" data-testid="evidence-note-input" />
+                </el-form-item>
+              </el-form>
+              <p v-if="refreshRequired" class="warning">批次已更新。请先保留需要的内容，再 <el-button type="primary" link @click="handleFullRefresh">刷新批次</el-button></p>
+              <p v-else-if="dirty && formMissingItems.length" class="warning" aria-live="polite">{{ formMissingItems.join('，') }}</p>
+              <p v-else-if="!dirty" class="muted" data-testid="no-change-hint">当前没有待保存的修改。</p>
+              <el-alert v-if="calibSaveError" type="error" :title="calibSaveError" data-testid="calib-save-error" @close="calibSaveError = ''" />
+              <p v-if="calibSavedTip && !dirty" role="status">{{ calibSavedTip }}</p>
+              <el-button type="primary" :loading="savingCalibration" :disabled="!canSaveForm" data-testid="save-calibration-btn" @click="saveCalibration">保存校准草稿</el-button>
+              <el-button :disabled="!dirty || busy" @click="resetCalibForm">还原为已存值</el-button>
             </div>
+            <div v-else-if="!selectedEmployeeNo" class="warning">缺少工号，请先核对员工底表。</div>
 
-            <div v-if="canViewDev && selectedDevEmployeeId" class="detail-footer-link">
-              <el-button size="small" plain type="primary" @click="goEmployeeDevelopment">查看该员工发展详情</el-button>
+            <div class="section" data-testid="projects" v-loading="projectsLoading">
+              <h3>项目经历</h3>
+              <p v-if="projectsWarning" class="warning">{{ projectsWarning }} <el-button link @click="loadProjects(selectedEmployeeNo)">重试</el-button></p>
+              <div v-for="(p, index) in employeeProjects" :key="index">
+                <b>{{ projectField(p, ['project_name', 'projectName', '项目名称']) }}</b>
+                <div class="muted">
+                  {{ projectField(p, ['role_in_project', 'roleInProject', '承担角色']) }} ·
+                  {{ projectField(p, ['start_date', 'startDate', '开始日期']) }} 至 {{ projectField(p, ['end_date', 'endDate', '结束日期']) }}
+                </div>
+              </div>
+              <p v-if="!projectsLoading && !projectsWarning && !employeeProjects.length" class="muted">本批次未找到这名员工的项目经历。</p>
+              <el-button v-if="canViewDev && selectedDevEmployeeId" link type="primary" @click="goEmployeeDevelopment">查看员工发展详情</el-button>
+            </div>
+            <div class="section" v-loading="issuesLoading">
+              <h3>相关问题</h3>
+              <p v-if="issuesLoadError" class="warning">{{ issuesLoadError }}</p>
+              <div v-for="issue in relatedIssues" :key="issue.id">
+                <el-tag :type="severityTag(issue.severity)" size="small">{{ severityLabel(issue.severity) }}</el-tag>
+                {{ issue.ruleName || ruleNameLabel(issue.ruleCode) }}
+                <p>{{ issue.detail }}</p>
+              </div>
+              <p v-if="!issuesLoading && !issuesLoadError && !relatedIssues.length" class="muted">没有找到直接关联的问题。汇总问题可在材料与规则检查中查看。</p>
             </div>
           </template>
-
-          <el-empty v-else description="请从左侧员工列表选择一名员工查看档案与校准详情" :image-size="96" data-testid="emp-detail-empty" />
+          <el-empty v-else description="请选择员工查看评价" :image-size="64" data-testid="emp-detail-empty" />
         </section>
 
-        <!-- 右栏：校准表单 -->
-        <section class="zpy-card calib-form-panel" data-testid="calib-form-panel">
-          <div class="panel-head">
-            <h3 class="card-title">人工校准表单</h3>
-            <el-tag v-if="hasChanges" size="small" type="warning" effect="light">有未保存改动</el-tag>
-            <el-tag v-else size="small" type="info" effect="plain">未调整评价</el-tag>
+        <section ref="approvalPanel" tabindex="-1" class="zpy-card approval" data-testid="approval-panel" aria-label="批次审批">
+          <div class="row spread">
+            <h3>批次审批</h3>
+            <el-button link type="primary" :loading="approvalsLoading" data-testid="refresh-approvals-btn" @click="loadApprovals">刷新记录</el-button>
           </div>
-
-          <el-alert v-if="!canCalibrate" type="info" :closable="false" show-icon class="form-banner" title="当前账号无校准编辑权限（inv:calibrate），表单只读展示" />
-          <el-alert v-else-if="!isEditableStatus && batch" type="warning" :closable="false" show-icon class="form-banner" :title="`当前批次状态「${batchStatusLabel(batch.status)}」不可编辑校准草稿（需为已规则校验、校准中或驳回后修改状态）`" />
-
-          <template v-if="selectedRow">
-            <el-form label-position="top" class="calib-form" @submit.prevent>
-              <el-form-item>
-                <template #label>
-                  <div class="field-label-row">
-                    <span>拟调整绩效（proposedPerf）</span>
-                    <span class="base-badge">原值：{{ selectedBase.perf || '未填' }}</span>
-                  </div>
-                </template>
-                <el-select
-                  v-model="calibForm.proposedPerf"
-                  clearable
-                  placeholder="不调整该项（保持原值）"
-                  class="calib-select perf-select"
-                  :disabled="!canEditForm"
-                  data-testid="proposed-perf-select"
-                >
-                  <el-option v-for="opt in PERF_OPTIONS" :key="opt.value" :label="opt.label" :value="opt.value" />
-                </el-select>
-              </el-form-item>
-
-              <el-form-item>
-                <template #label>
-                  <div class="field-label-row">
-                    <span>拟调整潜力（proposedPotential）</span>
-                    <span class="base-badge">原值：{{ potentialLabel(selectedBase.potential) }}</span>
-                  </div>
-                </template>
-                <el-select
-                  v-model="calibForm.proposedPotential"
-                  clearable
-                  placeholder="不调整该项（保持原值）"
-                  class="calib-select potential-select"
-                  :disabled="!canEditForm"
-                  data-testid="proposed-potential-select"
-                >
-                  <el-option v-for="opt in POTENTIAL_OPTIONS" :key="opt.value" :label="opt.label" :value="opt.value" />
-                </el-select>
-              </el-form-item>
-
-              <el-form-item>
-                <template #label>
-                  <div class="field-label-row">
-                    <span>拟调整上岗准备度（proposedReadiness）</span>
-                    <span class="base-badge">原值：{{ selectedBase.readiness ? readinessLabel(selectedBase.readiness) : '无后备记录' }}</span>
-                  </div>
-                </template>
-                <el-select
-                  v-model="calibForm.proposedReadiness"
-                  clearable
-                  placeholder="不调整该项（保持原值）"
-                  class="calib-select readiness-select"
-                  :disabled="!canEditForm"
-                  data-testid="proposed-readiness-select"
-                >
-                  <el-option v-for="opt in READINESS_OPTIONS" :key="opt.value" :label="opt.label" :value="opt.value" />
-                </el-select>
-              </el-form-item>
-
-              <!-- 原值 → 拟调整值 对比与九宫格预览 -->
-              <div class="compare-preview-box" :class="{ 'has-change': hasChanges }">
-                <div class="compare-row">
-                  <span>绩效</span>
-                  <b class="zpy-num">{{ selectedBase.perf || '-' }}</b>
-                  <span class="arrow">→</span>
-                  <b class="zpy-num" :class="{ 'changed-val': perfChanged }">{{ effPerf || '-' }}</b>
-                </div>
-                <div class="compare-row">
-                  <span>潜力</span>
-                  <b>{{ potentialLabel(selectedBase.potential) }}</b>
-                  <span class="arrow">→</span>
-                  <b :class="{ 'changed-val': potentialChanged }">{{ potentialLabel(effPotential) }}</b>
-                </div>
-                <div class="compare-row">
-                  <span>准备度</span>
-                  <span class="small-val">{{ readinessLabel(selectedBase.readiness) }}</span>
-                  <span class="arrow">→</span>
-                  <span class="small-val" :class="{ 'changed-val': readinessChanged }">{{ readinessLabel(effReadiness) }}</span>
-                </div>
-                <div class="nine-move-preview">
-                  <div class="zpy-eyebrow">九宫格格位预览</div>
-                  <div class="nine-move-text">
-                    <span>{{ nineBoxMovePreview.fromText }}</span>
-                    <span class="arrow"> → </span>
-                    <b :class="{ 'changed-val': nineBoxMovePreview.moved }">{{ nineBoxMovePreview.toText }}</b>
-                    <el-tag v-if="nineBoxMovePreview.moved" size="small" type="warning" effect="plain" class="move-tag">格位移动</el-tag>
-                  </div>
-                </div>
-              </div>
-
-              <el-divider class="form-divider" content-position="left">
-                校准依据{{ hasChanges ? '（必填）' : '（有改动时必填）' }}
-              </el-divider>
-
-              <el-form-item label="校准理由分类（reasonCode）" :required="hasChanges">
-                <el-select
-                  v-model="calibForm.reasonCode"
-                  clearable
-                  placeholder="请选择校准理由分类（5 类枚举）"
-                  class="calib-select reason-code-select"
-                  :disabled="!canEditForm"
-                  data-testid="reason-code-select"
-                >
-                  <el-option v-for="opt in REASON_CODE_OPTIONS" :key="opt.value" :label="opt.label" :value="opt.value" />
-                </el-select>
-              </el-form-item>
-
-              <el-form-item label="校准理由说明（reasonDetail，≥10 字）" :required="hasChanges">
-                <el-input
-                  v-model="calibForm.reasonDetail"
-                  type="textarea"
-                  :rows="3"
-                  maxlength="1000"
-                  placeholder="请说明调整该员工评价的具体事实理由（至少 10 个字）"
-                  :disabled="!canEditForm"
-                  class="reason-detail-input"
-                  data-testid="reason-detail-input"
-                />
-                <div class="char-count-row zpy-eyebrow" :class="{ 'is-error': hasChanges && reasonDetailLen < 10 }">
-                  已输入 <span class="zpy-num">{{ reasonDetailLen }}</span> 字（至少 10 字）
-                </div>
-              </el-form-item>
-
-              <el-form-item label="依据材料说明（evidenceNote，≥10 字）" :required="hasChanges">
-                <el-input
-                  v-model="calibForm.evidenceNote"
-                  type="textarea"
-                  :rows="3"
-                  maxlength="1000"
-                  placeholder="请写明依据的项目材料、考核记录或校准讨论纪要要点（至少 10 个字）"
-                  :disabled="!canEditForm"
-                  class="evidence-note-input"
-                  data-testid="evidence-note-input"
-                />
-                <div class="char-count-row zpy-eyebrow" :class="{ 'is-error': hasChanges && evidenceNoteLen < 10 }">
-                  已输入 <span class="zpy-num">{{ evidenceNoteLen }}</span> 字（至少 10 字）
-                </div>
-              </el-form-item>
-            </el-form>
-
-            <!-- 保存预检提示 -->
-            <div class="form-precheck-hints">
-              <div v-if="!hasChanges" class="hint-item hint-neutral" data-testid="no-change-hint">
-                未修改任何评价维度，无需保存校准草稿。
-              </div>
-              <template v-else-if="formMissingItems.length > 0">
-                <div v-for="(msg, idx) in formMissingItems" :key="idx" class="hint-item hint-warning">• {{ msg }}</div>
-              </template>
-              <div v-else class="hint-item hint-ok">已满足校准保存校验，可点击保存提交校准草稿。</div>
-            </div>
-
-            <el-alert v-if="calibSaveError" type="error" :title="calibSaveError" :closable="true" show-icon class="form-alert" data-testid="calib-save-error" @close="calibSaveError = ''" />
-            <el-alert v-if="calibSavedTip" type="success" :title="calibSavedTip" :closable="true" show-icon class="form-alert" @close="calibSavedTip = ''" />
-
-            <div class="form-submit-row">
-              <el-button
-                type="primary"
-                class="save-calibration-btn"
-                data-testid="save-calibration-btn"
-                :disabled="!canSaveForm"
-                :loading="savingCalibration"
-                @click="saveCalibration"
-              >
-                保存校准草稿
-              </el-button>
-              <el-button :disabled="!canEditForm || savingCalibration" @click="resetCalibForm">还原为已存值</el-button>
-            </div>
+          <p class="muted">审批范围为本批全部员工，搜索和筛选不影响审批范围。</p>
+          <template v-if="canSubmit || canShowWithdraw">
+            <el-input v-model="actionComment" type="textarea" :rows="2" maxlength="500" :disabled="busy"
+              :aria-label="canSubmit ? '提交意见' : '撤回说明'" :placeholder="canSubmit ? '提交意见（选填）' : '撤回说明（选填）'" />
           </template>
-
-          <el-empty v-else description="请先选择左侧员工后再填写校准表单" :image-size="80" />
+          <div v-if="canSubmit" class="action">
+            <el-button type="primary" :disabled="busy || !!submitBlockReasons.length" data-testid="submit-batch-btn" @click="doSubmit">提交整批审批</el-button>
+            <ul v-if="submitBlockReasons.length" class="warning" data-testid="submit-block-reasons">
+              <li v-for="reason in submitBlockReasons" :key="reason">{{ reason }}</li>
+            </ul>
+            <el-button v-if="batch.blockerCount || batch.openWarningCount || !batch.currentRevision" link type="primary" @click="goImport">去核对材料</el-button>
+          </div>
+          <div v-if="canShowWithdraw" class="action">
+            <el-button :disabled="busy" data-testid="withdraw-batch-btn" @click="doWithdraw">撤回审批申请</el-button>
+          </div>
+          <div v-if="canReview" class="action">
+            <el-button type="primary" :disabled="busy || !!calibsError || !!approvalsError" data-testid="approve-batch-btn" @click="openApproveDialog">批准整批</el-button>
+            <el-button type="danger" plain :disabled="busy" data-testid="reject-batch-btn" @click="openRejectDialog">驳回批次</el-button>
+          </div>
+          <el-alert v-if="actionError" type="error" :title="actionError" data-testid="approval-action-error" @close="actionError = ''">
+            <el-button link @click="handleFullRefresh">刷新批次</el-button>
+          </el-alert>
+          <el-alert v-if="approvalsError" type="error" title="审批记录加载失败，请刷新记录。" :closable="false" />
+          <el-timeline v-else-if="approvalItems.length" class="timeline" data-testid="approval-timeline">
+            <el-timeline-item v-for="item in approvalItems" :key="item.key" :type="item.tagType" :timestamp="item.createdAtText" placement="top">
+              <b>{{ item.actionLabel }}</b> · {{ item.operatorText }}
+              <div class="muted">{{ item.transitionText }}</div>
+              <p v-if="item.comment">{{ item.comment }}</p>
+              <details v-if="item.hashFull || item.rolesText">
+                <summary>核对审批信息</summary>
+                <div>{{ item.revisionText }} {{ item.rolesText }}</div>
+                <div v-if="item.hashFull">记录指纹 {{ item.hashFull }}</div>
+              </details>
+            </el-timeline-item>
+          </el-timeline>
+          <p v-else-if="!approvalsLoading" data-testid="approvals-empty">暂无审批记录。</p>
         </section>
       </div>
-
-      <!-- 底部审批流转面板 -->
-      <section class="zpy-card approval-panel" data-testid="approval-panel">
-        <div class="card-header approval-header">
-          <div>
-            <h3 class="card-title">审批流转与操作</h3>
-            <p class="card-sub-desc">提交 → 审批人批准 / 驳回，或提交人撤回；审批流水只追加不可修改，批准后写入正式评价快照。</p>
-          </div>
-          <div class="approval-status-right">
-            <span class="zpy-eyebrow">当前状态</span>
-            <el-tag :type="batchStatusTag(batch?.status)" effect="light">{{ batchStatusLabel(batch?.status) }}</el-tag>
-            <el-button size="small" :loading="approvalsLoading" data-testid="refresh-approvals-btn" @click="loadApprovals">刷新审批记录</el-button>
-          </div>
-        </div>
-
-        <div class="approval-body-grid">
-          <!-- 左：审批流水时间线 -->
-          <div class="timeline-col">
-            <div v-loading="approvalsLoading">
-              <el-alert v-if="approvalsError" type="error" :title="approvalsError" :closable="false" show-icon class="section-alert">
-                <el-button size="small" @click="loadApprovals">重试</el-button>
-              </el-alert>
-              <el-timeline v-else-if="approvalItems.length > 0" class="approval-timeline" data-testid="approval-timeline">
-                <el-timeline-item
-                  v-for="item in approvalItems"
-                  :key="item.key"
-                  :type="item.tagType"
-                  :timestamp="item.createdAtText"
-                  placement="top"
-                >
-                  <div class="timeline-card">
-                    <div class="timeline-head">
-                      <el-tag size="small" :type="item.tagType" effect="light">{{ item.actionLabel }}</el-tag>
-                      <span class="timeline-transition">{{ item.transitionText }}</span>
-                      <span v-if="item.revisionText" class="zpy-num timeline-rev">{{ item.revisionText }}</span>
-                    </div>
-                    <div class="timeline-operator">
-                      操作人：<b>{{ item.operatorText }}</b>
-                      <span v-if="item.rolesText">（{{ item.rolesText }}）</span>
-                    </div>
-                    <p v-if="item.comment" class="timeline-comment">{{ item.comment }}</p>
-                    <div v-if="item.hashShort" class="zpy-eyebrow hash-line" :title="`完整快照 Hash：${item.hashFull}`">
-                      快照 Hash：<span class="zpy-num">{{ item.hashShort }}</span>
-                    </div>
-                  </div>
-                </el-timeline-item>
-              </el-timeline>
-              <el-empty v-else description="暂无审批流水记录（尚未提交过审批）" :image-size="80" data-testid="approvals-empty" />
-            </div>
-          </div>
-
-          <!-- 右：审批动作按钮区 -->
-          <div class="actions-col">
-            <div class="approver-meta-box">
-              <div class="meta-line">
-                提交人：
-                <span v-if="batch?.submittedBy !== null && batch?.submittedBy !== undefined" class="zpy-num">用户 #{{ batch.submittedBy }}</span>
-                <span v-else class="zpy-eyebrow">尚未提交</span>
-              </div>
-              <div class="meta-line">
-                校准草稿数：<b class="zpy-num">{{ calibrations.length }}</b> 人
-              </div>
-              <div v-if="batch?.approvedBy" class="meta-line">
-                批准人 ID：<span class="zpy-num">{{ batch.approvedBy }}</span> · {{ fmtDateTime(batch.approvedAt) }}
-              </div>
-            </div>
-
-            <el-form label-position="top" @submit.prevent>
-              <el-form-item label="审批 / 提交意见（选填）">
-                <el-input
-                  v-model="actionComment"
-                  type="textarea"
-                  :rows="2"
-                  maxlength="500"
-                  placeholder="填写提交说明或审批意见（随审批动作一并写入流水）"
-                  class="action-comment-input"
-                />
-              </el-form-item>
-            </el-form>
-
-            <!-- 提交审批 -->
-            <div v-if="canSubmitPerm && ['CALIBRATING', 'DATA_CHECKED', 'REJECTED'].includes(batch?.status ?? '')" class="action-btn-group">
-              <el-button
-                type="primary"
-                class="submit-batch-btn"
-                data-testid="submit-batch-btn"
-                :disabled="submitBlockReasons.length > 0 || actionSubmitting"
-                :loading="actionSubmitting"
-                @click="doSubmit"
-              >
-                提交审批（锁定 R{{ batch?.currentRevision }}）
-              </el-button>
-              <ul v-if="submitBlockReasons.length > 0" class="precheck-reasons" data-testid="submit-block-reasons">
-                <li v-for="(reason, idx) in submitBlockReasons" :key="idx">{{ reason }}</li>
-              </ul>
-              <el-button v-if="submitBlockReasons.length > 0" size="small" link type="primary" @click="goImport">
-                前往材料与异常检查页处理
-              </el-button>
-            </div>
-
-            <!-- 撤回申请 -->
-            <div v-if="canShowWithdraw" class="action-btn-group">
-              <el-button
-                type="warning"
-                plain
-                class="withdraw-batch-btn"
-                data-testid="withdraw-batch-btn"
-                :loading="actionSubmitting"
-                @click="doWithdraw"
-              >
-                撤回申请（恢复校准中）
-              </el-button>
-            </div>
-
-            <!-- 审批通过 / 驳回 -->
-            <div v-if="canApprovePerm && batch?.status === 'PENDING_APPROVAL'" class="action-btn-group approve-group">
-              <el-button
-                type="success"
-                class="approve-batch-btn"
-                data-testid="approve-batch-btn"
-                :disabled="isSelfSubmitter || actionSubmitting"
-                @click="openApproveDialog"
-              >
-                批准通过（写入正式评价快照）
-              </el-button>
-              <el-button
-                type="danger"
-                plain
-                class="reject-batch-btn"
-                data-testid="reject-batch-btn"
-                :disabled="isSelfSubmitter || actionSubmitting"
-                @click="openRejectDialog"
-              >
-                驳回批次
-              </el-button>
-            </div>
-
-            <div v-if="batch?.status === 'APPROVED'" class="approved-readonly-note">
-              批次已正式生效并锁定，不再允许提交、撤回或编辑。
-            </div>
-            <div v-else-if="!canSubmitPerm && !canApprovePerm && !canShowWithdraw" class="no-approval-perm-note zpy-eyebrow">
-              当前账号仅有盘点查看权限，可查看左侧审批流水；提交需 inv:submit，审批需 inv:approve。
-            </div>
-
-            <el-alert
-              v-if="actionError"
-              type="error"
-              :title="actionError"
-              :closable="true"
-              show-icon
-              class="form-alert"
-              data-testid="approval-action-error"
-              @close="actionError = ''"
-            >
-              <el-button size="small" plain @click="refreshBatch(); loadApprovals()">刷新批次状态</el-button>
-            </el-alert>
-          </div>
-        </div>
-      </section>
     </template>
 
     <!-- 批准确认弹窗 -->
     <el-dialog
+      append-to-body
       v-model="approveDialogVisible"
-      title="批准盘点批次确认"
-      width="560px"
+      title="确认批准本批次"
+      width="min(560px, 94vw)"
       :close-on-click-modal="false"
       class="approve-confirm-dialog"
       data-testid="approve-confirm-dialog"
     >
       <div class="approve-warning-box">
-        <el-alert type="warning" :closable="false" show-icon title="批准后正式评价快照将立即生效且不可直接改删" :description="approveTargetText" />
+        <el-alert type="warning" :closable="false" show-icon title="请确认整批评价" :description="approveTargetText" />
       </div>
       <div class="approve-detail-grid">
         <div class="detail-cell">
           <div class="zpy-eyebrow">批次号</div>
           <div class="zpy-num">{{ batch?.batchNo }}</div>
         </div>
-        <div class="detail-cell">
-          <div class="zpy-eyebrow">锁定修订版 / 乐观锁</div>
-          <div class="zpy-num">R{{ batch?.currentRevision }} / v{{ batch?.version }}</div>
-        </div>
-        <div class="detail-cell is-wide">
-          <div class="zpy-eyebrow">提交快照 Hash 校验（submitSnapshotHash）</div>
-          <div class="zpy-num hash-display">{{ submitSnapshotHashToSend || '由服务端校验当前批次存值' }}</div>
-        </div>
-        <div class="detail-cell">
-          <div class="zpy-eyebrow">应用校准草稿人数</div>
-          <div class="zpy-num">{{ calibrations.length }} 人</div>
-        </div>
+        <div>材料第 {{ batch?.currentRevision }} 版</div>
+        <div>有调整的员工 {{ calibratedCount }} 人</div>
       </div>
-      <p class="approve-irreversible-tip">
-        系统将执行 CAS 版本与快照哈希复核，并在同一事务内写入不可改删的正式评价快照（official_evaluations）；发展建议后续仅引用该正式评价。本操作会记录审批流水与审计日志。
-      </p>
+      <p>确认后将记录本次审批意见，员工发展建议将使用正式评价。</p>
       <el-form label-position="top" @submit.prevent>
         <el-form-item label="批准意见（选填）">
           <el-input v-model="approveComment" type="textarea" :rows="2" maxlength="500" placeholder="可填写审批通过说明" data-testid="approve-comment-input" />
@@ -1408,16 +1128,17 @@ onMounted(async () => {
           data-testid="approve-confirm-btn"
           @click="doApprove"
         >
-          确认批准并写入正式快照
+          确认批准并生效
         </el-button>
       </template>
     </el-dialog>
 
     <!-- 驳回弹窗 -->
     <el-dialog
+      append-to-body
       v-model="rejectDialogVisible"
       title="驳回盘点批次"
-      width="520px"
+      width="min(520px, 94vw)"
       :close-on-click-modal="false"
       data-testid="reject-dialog"
     >
@@ -1457,663 +1178,70 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.section-gap {
-  margin-bottom: 16px;
-}
-
-.status-banner {
-  margin-bottom: 14px;
-}
-
-.approved-banner {
-  margin-bottom: 14px;
-}
-
-.approved-banner :deep(.el-alert) {
-  border: 1px solid rgba(46, 125, 91, 0.35);
-  background: var(--zpy-success-soft);
-  padding: 16px 20px;
-}
-
-.approved-banner :deep(.el-alert__title) {
-  font-size: 16px;
-  color: var(--zpy-success);
-}
-
-.banner-desc {
-  margin: 6px 0 10px;
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--zpy-ink);
-}
-
-.self-review-tip :deep(.el-alert__title) {
-  font-weight: 700;
-  font-size: 14px;
-}
-
-.calib-three-col {
-  display: grid;
-  grid-template-columns: 300px minmax(0, 1fr) minmax(360px, 400px);
-  gap: 16px;
-  align-items: start;
-  margin-bottom: 16px;
-}
-
-.emp-list-panel,
-.emp-detail-panel,
-.calib-form-panel {
-  padding: 16px;
-}
-
-.panel-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.emp-filter-box {
-  margin-bottom: 10px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--zpy-line);
-}
-
-.emp-search-row {
-  display: flex;
-  gap: 6px;
-  margin-bottom: 8px;
-}
-
-.emp-search-input {
-  flex: 1;
-  min-width: 0;
-}
-
-.only-calibrated-check {
-  height: auto;
-}
-
-.emp-list-scroll {
-  max-height: 680px;
-  min-height: 260px;
-  overflow-y: auto;
-  padding-right: 4px;
-}
-
-.emp-list-item {
-  appearance: none;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  text-align: left;
-  padding: 10px 12px;
-  margin-bottom: 8px;
-  border: 1px solid var(--zpy-line);
-  border-radius: 10px;
-  background: var(--zpy-surface);
-  cursor: pointer;
-  transition: border-color var(--zpy-dur-fast) var(--zpy-ease), background-color var(--zpy-dur-fast) var(--zpy-ease);
-}
-
-.emp-list-item:hover {
-  border-color: var(--zpy-accent-line);
-  background: var(--zpy-surface-2);
-}
-
-.emp-list-item.is-active {
-  border-color: var(--zpy-accent);
-  background: var(--zpy-accent-soft);
-}
-
-.emp-item-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.emp-no {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--zpy-accent);
-}
-
-.emp-name {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--zpy-ink);
-}
-
-.calib-flag-tag {
-  margin-left: auto;
-}
-
-.emp-item-meta {
-  font-size: 12px;
-  color: var(--zpy-ink-2);
-  line-height: 1.4;
-}
-
-.emp-item-bottom {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 6px;
-}
-
-.emp-pager {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--zpy-line);
-}
-
-.emp-pager .el-button + .el-button {
-  margin-left: 0;
-}
-
-.small-alert {
-  margin-bottom: 8px;
-}
-
-.detail-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.detail-name-line {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-
-.detail-emp-name {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--zpy-ink);
-}
-
-.detail-emp-no {
-  font-size: 14px;
-  color: var(--zpy-accent);
-  font-weight: 600;
-}
-
-.cell-sub {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--zpy-ink-3);
-}
-
-.source-loc {
-  margin: 8px 0 12px;
-}
-
-.detail-section {
-  margin-top: 14px;
-}
-
-.section-caption {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--zpy-ink);
-  margin-bottom: 8px;
-}
-
-.kv-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-
-.kv-table td {
-  border: 1px solid var(--zpy-line);
-  padding: 6px 8px;
-  vertical-align: top;
-  word-break: break-word;
-}
-
-.kv-key {
-  width: 34%;
-  background: var(--zpy-surface-2);
-  color: var(--zpy-ink-2);
-}
-
-.kv-value {
-  color: var(--zpy-ink);
-}
-
-.json-collapse {
-  margin-top: 12px;
-}
-
-.json-pre {
-  margin: 0;
-  padding: 10px;
-  background: var(--zpy-surface-2);
-  border-radius: 8px;
-  font-family: var(--zpy-font-mono);
-  font-size: 11px;
-  line-height: 1.5;
-  max-height: 240px;
-  overflow: auto;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.saved-calib-card {
-  padding: 12px;
-  border: 1px solid rgba(46, 125, 91, 0.25);
-  background: rgba(46, 125, 91, 0.04);
-  border-radius: 10px;
-}
-
-.saved-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.saved-val {
-  margin-top: 2px;
-  font-size: 14px;
-  color: var(--zpy-ink);
-}
-
-.saved-val b {
-  color: var(--zpy-success);
-}
-
-.saved-val-text {
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--zpy-ink);
-}
-
-.saved-meta-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.saved-text {
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--zpy-ink-2);
-  line-height: 1.6;
-  word-break: break-word;
-}
-
-.no-calib-box {
-  padding: 10px 12px;
-  font-size: 12px;
-}
-
-.related-issue-item {
-  padding: 10px 12px;
-  border: 1px solid var(--zpy-line);
-  border-radius: 8px;
-  margin-bottom: 8px;
-  background: var(--zpy-surface-2);
-}
-
-.ri-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.ri-code {
-  font-size: 11px;
-  color: var(--zpy-ink);
-  font-weight: 600;
-}
-
-.ri-detail {
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--zpy-ink-2);
-  line-height: 1.5;
-}
-
-.related-empty {
-  line-height: 1.6;
-}
-
-.project-item {
-  padding: 8px 10px;
-  border: 1px solid var(--zpy-line);
-  border-radius: 8px;
-  margin-bottom: 6px;
-}
-
-.project-name {
-  font-size: 13px;
-  color: var(--zpy-ink);
-  font-weight: 500;
-}
-
-.detail-footer-link {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px dashed var(--zpy-line);
-}
-
-.form-banner {
-  margin-bottom: 12px;
-}
-
-.field-label-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  gap: 8px;
-}
-
-.base-badge {
-  font-size: 11px;
-  color: var(--zpy-ink-3);
-  font-weight: 400;
-}
-
-.calib-select {
-  width: 100%;
-}
-
-.calib-form :deep(.el-form-item) {
-  margin-bottom: 16px;
-}
-
-.compare-preview-box {
-  padding: 12px;
-  background: var(--zpy-surface-2);
-  border: 1px solid var(--zpy-line);
-  border-radius: 10px;
-  margin-bottom: 8px;
-}
-
-.compare-preview-box.has-change {
-  border-color: var(--zpy-accent-line);
-  background: var(--zpy-accent-soft);
-}
-
-.compare-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--zpy-ink-2);
-  margin-bottom: 6px;
-}
-
-.small-val {
-  font-size: 11px;
-}
-
-.arrow {
-  color: var(--zpy-ink-3);
-}
-
-.changed-val {
-  color: var(--zpy-accent) !important;
-}
-
-.nine-move-preview {
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--zpy-line-strong);
-}
-
-.nine-move-text {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--zpy-ink-2);
-}
-
-.move-tag {
-  margin-left: 6px;
-}
-
-.form-divider {
-  margin: 18px 0 16px;
-}
-
-.char-count-row {
-  width: 100%;
-  margin-top: 4px;
-  text-align: right;
-}
-
-.char-count-row.is-error {
-  color: var(--zpy-danger);
-}
-
-.form-precheck-hints {
-  margin: 4px 0 12px;
-}
-
-.hint-item {
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.hint-neutral {
-  color: var(--zpy-ink-3);
-}
-
-.hint-warning {
-  color: var(--zpy-warning);
-}
-
-.hint-ok {
-  color: var(--zpy-success);
-}
-
-.form-alert {
-  margin-bottom: 12px;
-}
-
-.form-alert :deep(.el-button) {
-  margin-top: 6px;
-}
-
-.form-submit-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 8px;
-}
-
-.form-submit-row .el-button + .el-button {
-  margin-left: 0;
-}
-
-/* 审批面板 */
-.approval-panel {
-  padding: 20px 22px 22px;
-}
-
-.card-sub-desc {
-  margin: 5px 0 0;
-  font-size: 12px;
-  color: var(--zpy-ink-3);
-}
-
-.approval-header {
-  margin-bottom: 16px;
-}
-
-.approval-status-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.approval-body-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(340px, 1fr);
-  gap: 24px;
-  align-items: start;
-}
-
-.approval-timeline {
-  padding-left: 4px;
-}
-
-.timeline-card {
-  padding: 10px 14px;
-  background: var(--zpy-surface-2);
-  border: 1px solid var(--zpy-line);
-  border-radius: 10px;
-}
-
-.timeline-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.timeline-transition {
-  font-size: 12px;
-  color: var(--zpy-ink-2);
-}
-
-.timeline-rev {
-  font-size: 12px;
-  color: var(--zpy-accent);
-  font-weight: 600;
-}
-
-.timeline-operator {
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--zpy-ink-2);
-}
-
-.timeline-comment {
-  margin: 6px 0 0;
-  font-size: 13px;
-  color: var(--zpy-ink);
-  line-height: 1.6;
-  word-break: break-word;
-}
-
-.hash-line {
-  margin-top: 6px;
-  cursor: help;
-}
-
-.approver-meta-box {
-  padding: 12px 14px;
-  background: var(--zpy-surface-2);
-  border: 1px solid var(--zpy-line);
-  border-radius: 10px;
-  margin-bottom: 14px;
-}
-
-.meta-line {
-  font-size: 13px;
-  color: var(--zpy-ink-2);
-  line-height: 1.8;
-}
-
-.action-btn-group {
-  margin-bottom: 14px;
-}
-
-.action-btn-group > .el-button {
-  width: 100%;
-  margin-left: 0 !important;
-}
-
-.approve-group {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.precheck-reasons {
-  margin: 8px 0 4px;
-  padding-left: 18px;
-  font-size: 12px;
-  color: var(--zpy-danger);
-  line-height: 1.7;
-}
-
-.approved-readonly-note {
-  padding: 10px 12px;
-  background: var(--zpy-success-soft);
-  color: var(--zpy-success);
-  font-size: 13px;
-  border-radius: 8px;
-  margin-bottom: 12px;
-}
-
-.no-approval-perm-note {
-  margin-top: 10px;
-  line-height: 1.6;
-}
-
-.approve-detail-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin: 14px 0;
-}
-
-.detail-cell {
-  padding: 10px 12px;
-  background: var(--zpy-surface-2);
-  border-radius: 8px;
-}
-
-.detail-cell.is-wide {
-  grid-column: 1 / -1;
-}
-
-.hash-display {
-  font-size: 11px;
-  word-break: break-all;
-}
-
-.approve-irreversible-tip {
-  font-size: 12px;
-  color: var(--zpy-ink-2);
-  line-height: 1.7;
-  margin: 0 0 12px;
-}
-
-.reject-tip {
-  margin: 0 0 12px;
-  font-size: 13px;
-  color: var(--zpy-ink-2);
-}
-
-@media (max-width: 1440px) {
-  .calib-three-col {
-    grid-template-columns: 280px minmax(0, 1fr) 350px;
-  }
+.inventory-calibration-page { color: var(--zpy-ink); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.notice, .row, .action, .approve-detail-grid { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.notice, .spread { justify-content: space-between; }
+.notice { padding: 12px 18px; border-radius: 10px; background: var(--zpy-accent-soft); margin-bottom: 16px; }
+.notice.success { background: var(--zpy-success-soft); color: var(--zpy-success); }
+.workbench { display: grid; grid-template-columns: minmax(234px, 22fr) minmax(0, 52fr) minmax(252px, 26fr);
+  gap: 16px; align-items: start; }
+.workbench > section { padding: 20px; min-width: 0; }
+.workbench .roster { position: sticky; top: 0; padding: 16px; }
+h2, h3, p { margin: 0; }
+h2 { font-size: 20px; line-height: 1.4; margin-bottom: 4px; }
+h3 { font-size: 16px; }
+p, .action { margin: 10px 0; white-space: pre-line; }
+.muted { font-size: 13px; color: var(--zpy-ink-2); font-weight: 400; }
+.warning { color: var(--zpy-warning); }
+.search { flex-wrap: nowrap; margin: 12px 0 4px; }
+.search :deep(.el-input) { min-width: 0; }
+.employee-scroll { overflow-y: auto; max-height: clamp(210px, 100vh - 525px, 650px); margin-top: 6px; padding: 2px; }
+.employee-scroll button { display: block; width: 100%; padding: 10px; margin-bottom: 4px; font: inherit; color: inherit;
+  background: transparent; border: 1px solid transparent; border-radius: 8px; text-align: left; cursor: pointer; }
+.employee-scroll button:hover { background: var(--zpy-paper); }
+.employee-scroll .selected { border-color: var(--zpy-accent); background: var(--zpy-accent-soft); }
+small, .selected strong { color: var(--zpy-accent); }
+.roster-rating { display: block; font-size: 12px; color: var(--zpy-ink-2); }
+.pager { padding-top: 12px; border-top: 1px solid var(--zpy-line); }
+.comparison { width: 100%; margin: 18px 0 8px; border-collapse: collapse; text-align: left; table-layout: fixed; }
+.comparison th, .comparison td { padding: 10px; border-bottom: 1px solid var(--zpy-line); }
+.comparison th { color: var(--zpy-ink-2); font-weight: 500; }
+.comparison thead { background: var(--zpy-paper); }
+.changed td:last-child { color: var(--zpy-accent); background: var(--zpy-accent-soft); }
+.changed b { margin-right: 4px; }
+.basis { margin: 18px 0; }
+.basis p { display: flex; gap: 14px; }
+.basis b { flex-shrink: 0; font-weight: 500; color: var(--zpy-ink-2); }
+.basis .row span { color: var(--zpy-ink-2); font-size: 13px; }
+summary { color: var(--zpy-accent); cursor: pointer; }
+.source { margin: 14px 0 0; }
+.source span { margin-left: 6px; }
+.section { border-top: 1px solid var(--zpy-line); margin-top: 16px; padding-top: 16px; }
+.section h3 { margin-bottom: 10px; }
+.fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.approval { scroll-margin: 12px; }
+.timeline { margin: 20px 0 0; padding-left: 4px; }
+.timeline p { background: var(--zpy-paper); padding: 8px 10px; border-radius: 6px; }
+.timeline details { font-size: 13px; }
+.action .el-button { margin-left: 0; }
+.approve-detail-grid { justify-content: space-between; margin-top: 16px; }
+@media (max-width: 1350px) {
+  .workbench { grid-template-columns: minmax(228px, 28%) minmax(0, 1fr); }
+  .roster { grid-row: 1 / 3; }
+  .approval { grid-column: 2; }
+}
+@media (max-width: 980px) {
+  .workbench { display: block; }
+  .workbench > section { padding: 14px; margin-bottom: 10px; }
+  .workbench .roster { position: static; }
+  .employee-scroll { display: flex; max-height: none; gap: 6px; overflow-x: auto; }
+  .employee-scroll button { flex: 0 0 218px; margin: 0; }
+  .pager { padding-top: 6px; }
+  .notice { padding: 10px 12px; margin-bottom: 10px; }
+}
+@media (max-width: 580px) {
+  .fields { grid-template-columns: 1fr; gap: 0; }
+  .comparison th, .comparison td { padding: 8px 4px; }
+  .source span { display: block; margin-left: 14px; }
 }
 </style>

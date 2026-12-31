@@ -1256,7 +1256,7 @@ onBeforeUnmount(() => {
       <div class="section-head-row">
         <div>
           <h3 class="section-title zpy-display">证据输入与完备度</h3>
-          <p class="section-subtitle">证据门禁由服务端确定性计算，AI 无权放宽；补录核实项目后自动重算。</p>
+          <p class="section-subtitle">请核对正式评价、已核实项目和本人意愿。补录项目后会自动重新检查。</p>
         </div>
         <el-tag v-if="detail" :type="evidenceLevelMeta(evidenceAssessment.level).type" effect="dark" size="large">
           {{ evidenceLevelMeta(evidenceAssessment.level).label }}
@@ -1386,7 +1386,6 @@ onBeforeUnmount(() => {
                 <el-tag size="small" :type="wishSourceMeta(latestWish.sourceType).type" effect="light">
                   {{ wishSourceMeta(latestWish.sourceType).label }}
                 </el-tag>
-                <span class="source-code zpy-num">{{ latestWish.sourceType || '—' }}</span>
               </div>
               <div class="wish-summary-fields">
                 <div class="kv-row">
@@ -1477,14 +1476,14 @@ onBeforeUnmount(() => {
               </el-alert>
 
               <p v-if="selectedTargetPositionId !== detailTargetPositionId" class="switch-pos-note">
-                下方列表为服务端按原目标岗位（{{ competencyTargetName }}）返回的已发布胜任要求；切换后的目标岗位将在生成发展建议时参与差距匹配。
+                下方列出原目标岗位（{{ competencyTargetName }}）的已发布胜任要求；切换后的目标岗位将在生成发展建议时参与差距匹配。
               </p>
               <p v-else class="comp-caption">已发布知识包中的岗位胜任要求（当前对应：{{ competencyTargetName }}）</p>
 
               <div v-if="competencyRequirements.length > 0" class="scroll-list comp-list">
                 <div v-for="(c, idx) in competencyRequirements" :key="c.itemCode || idx" class="comp-item">
                   <div class="comp-item-head">
-                    <el-tag size="small" type="primary" effect="plain" class="zpy-num">{{ c.dimensionCode || c.itemCode || '标准' }}</el-tag>
+                    <el-tag size="small" type="primary" effect="plain" class="zpy-num">要求 {{ idx + 1 }}</el-tag>
                     <strong>{{ c.title || c.itemCode }}</strong>
                   </div>
                   <p>{{ c.content || '—' }}</p>
@@ -1492,7 +1491,7 @@ onBeforeUnmount(() => {
               </div>
               <el-empty
                 v-else
-                description="当前目标岗位暂无已发布胜任标准（证据门禁将标记 PARTIAL 部分缺项）"
+                description="当前目标岗位还没有发布胜任标准，请联系知识库管理员。"
                 :image-size="65"
               />
             </div>
@@ -1503,16 +1502,14 @@ onBeforeUnmount(() => {
         <aside class="zpy-card gate-card" data-testid="evidence-gate-card">
           <div class="gate-head">
             <h4>证据完备度结论</h4>
-            <span class="zpy-eyebrow">DevEvidenceGate</span>
           </div>
           <div class="gate-level-box" :class="`level-${evidenceAssessment.level || 'NONE'}`">
             <span class="gate-level-label">当前证据评级</span>
             <strong>{{ evidenceLevelMeta(evidenceAssessment.level).label }}</strong>
-            <span class="zpy-num gate-code">{{ evidenceAssessment.level || '—' }}</span>
           </div>
 
           <div class="gate-checks">
-            <h5 class="gate-sub-title">门禁条件核对</h5>
+            <h5 class="gate-sub-title">逐项核对证据</h5>
             <div v-if="evidenceAssessment.checks.length > 0" class="check-list">
               <div v-for="chk in evidenceAssessment.checks" :key="chk.key" class="check-row">
                 <div class="check-label-wrap">
@@ -1556,7 +1553,7 @@ onBeforeUnmount(() => {
               </div>
             </template>
             <div v-else class="gate-ok-box">
-              <p class="gate-ok-text">核心证据已满足当前门禁规则，可发起分阶段发展建议草稿生成。</p>
+              <p class="gate-ok-text">核心证据已齐全，可以生成分阶段的发展建议草稿。</p>
             </div>
           </div>
 
@@ -1754,7 +1751,7 @@ onBeforeUnmount(() => {
                 <h4 class="sub-title">缺失证据清单（{{ planMissingItems.length }}）</h4>
                 <el-empty
                   v-if="planMissingItems.length === 0"
-                  description="服务端未返回明细缺失项，可查看上方证据门禁结论卡"
+                  description="暂未获取缺项明细，请查看上方的证据检查结果。"
                   :image-size="60"
                 />
                 <div v-else class="missing-list">
@@ -1939,7 +1936,7 @@ onBeforeUnmount(() => {
               <template #default>
                 <div class="alert-btn-group">
                   <el-button size="small" type="danger" plain @click="onSaveDraft">重试保存</el-button>
-                  <el-button size="small" @click="reloadAfterConflict">重新加载服务端最新版</el-button>
+                  <el-button size="small" @click="reloadAfterConflict">重新加载最新版</el-button>
                 </div>
               </template>
             </el-alert>
@@ -2151,7 +2148,6 @@ onBeforeUnmount(() => {
                         <el-tag size="small" :type="feedbackSourceMeta(comm.feedbackSource).type" effect="light">
                           {{ feedbackSourceMeta(comm.feedbackSource).label }}
                         </el-tag>
-                        <span class="source-code zpy-num">{{ comm.feedbackSource || '—' }}</span>
                         <span v-if="comm.authorUserId !== null" class="author-text">填写人 uid：<span class="zpy-num">{{ comm.authorUserId }}</span></span>
                       </div>
                       <p v-if="comm.actionKey" class="comm-line">关联措施 {{ progress.find(i => i.key === comm.actionKey)?.title || '历史措施' }}</p>
@@ -2267,7 +2263,7 @@ onBeforeUnmount(() => {
                 </div>
 
                 <el-collapse class="snapshot-collapse">
-                  <el-collapse-item title="查看冻结证据快照原始 JSON（evidenceSnapshot）" name="raw-snapshot">
+                  <el-collapse-item title="查看生成时的证据原文（技术明细）" name="raw-snapshot">
                     <pre class="json-pre">{{ prettySnapshot }}</pre>
                   </el-collapse-item>
                 </el-collapse>
@@ -2287,7 +2283,7 @@ onBeforeUnmount(() => {
       class="project-dialog"
     >
       <p class="dialog-desc">
-        保存后将写入员工项目主档并标记为「已核实（VERIFIED）」、来源为「管理者补录」，证据门禁立即重算。请勿编造未经核实的数据。
+        保存后将写入员工项目主档并标记为「已核实」、来源为「管理者补录」，系统将重新检查证据。请勿编造未经核实的数据。
       </p>
       <el-form label-position="top" @submit.prevent>
         <div class="form-2col">
@@ -2362,7 +2358,6 @@ onBeforeUnmount(() => {
                 <el-tag size="small" :type="wishSourceMeta(w.sourceType).type" effect="plain">
                   {{ wishSourceMeta(w.sourceType).label }}
                 </el-tag>
-                <span class="source-code zpy-num">{{ w.sourceType || '—' }}</span>
               </div>
               <span class="zpy-num wh-time">{{ formatDateTime(w.createdAt) }}</span>
             </div>
@@ -2425,13 +2420,13 @@ onBeforeUnmount(() => {
                 :type="activeEvidenceResolved.inWhitelist ? 'success' : 'danger'"
                 effect="plain"
               >
-                {{ activeEvidenceResolved.inWhitelist ? '白名单内引用' : '不在白名单' }}
+                {{ activeEvidenceResolved.inWhitelist ? '来源已核对' : '来源待核对' }}
               </el-tag>
             </div>
 
             <div class="ev-ref-meta">
-              <p><span class="k">引用标签（label）</span><b>{{ activeEvidenceRef.label || '—' }}</b></p>
-              <p><span class="k">引用编号（id）</span><b class="zpy-num">{{ activeEvidenceRef.id }}</b></p>
+              <p><span class="k">引用名称</span><b>{{ activeEvidenceRef.label || '—' }}</b></p>
+              <p><span class="k">引用编号</span><b class="zpy-num">{{ activeEvidenceRef.id }}</b></p>
             </div>
 
             <template v-if="activeEvidenceResolved.record">
@@ -2442,7 +2437,7 @@ onBeforeUnmount(() => {
                 </div>
               </div>
               <el-collapse class="ev-json-collapse">
-                <el-collapse-item title="查看完整记录原始字段" name="raw">
+                <el-collapse-item title="查看完整记录（技术明细）" name="raw">
                   <pre class="json-pre">{{ prettyJson(activeEvidenceResolved.record) }}</pre>
                 </el-collapse-item>
               </el-collapse>

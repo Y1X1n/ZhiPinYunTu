@@ -164,7 +164,7 @@ export function reportStatusTag(status: string): TagType {
 }
 
 export function modeLabel(mode: string): string {
-  return mode === 'GUIDED' ? 'GUIDED · 规则引导' : mode === 'FREE' ? 'FREE · 自由对练' : mode || '—';
+  return mode === 'GUIDED' ? '规则引导' : mode === 'FREE' ? '自由对练' : mode || '—';
 }
 
 export function scenarioTypeLabel(type: string): string {

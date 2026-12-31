@@ -180,6 +180,10 @@ export function gapStatusMeta(status?: unknown): { label: string; tagType: TagTy
   const raw = status === null || status === undefined ? '' : String(status);
   const key = raw.toUpperCase();
   if (!raw) return { label: '-', tagType: 'info' };
+  if (key === 'OK') return { label: '后备充足', tagType: 'success' };
+  if (key === 'NO_SUCCESSOR') return { label: '暂无后备', tagType: 'danger' };
+  if (key === 'BELOW_MIN') return { label: '后备人数不足', tagType: 'warning' };
+  if (key === 'NO_READY_NOW') return { label: '暂无可立即上岗人选', tagType: 'warning' };
   if (['OK', 'ENOUGH', 'SUFFICIENT', 'COVERED', 'FULL', 'NORMAL', 'PASS'].some((k) => key.includes(k))) {
     return { label: raw, tagType: 'success' };
   }
@@ -309,7 +313,7 @@ export function rowEmployeeNo(row: Record<string, unknown>): string {
   const parsed = asRecord(row.parsedJson);
   const value =
     pickFirst(parsed, ['employee_no', 'employeeNo']) ??
-    pickFirst(raw, ['工号', '员工编号', '人员编号', 'employee_no']) ??
+    pickFirst(raw, ['工号', '员工工号', '员工编号', '人员编号', 'employee_no']) ??
     row.bizKey;
   return asText(value).trim();
 }

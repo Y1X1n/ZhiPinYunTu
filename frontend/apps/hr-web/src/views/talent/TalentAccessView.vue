@@ -448,8 +448,8 @@ onMounted(async () => {
       show-icon
       :closable="false"
       class="security-banner"
-      title="此处仅管理人才业务子角色与数据范围，不修改平台管理员（ADMIN）权限"
-      description="业务子角色与部门范围每次请求实时查库生效，撤权立即生效、无需退出重登；不影响平台 ADMIN 账号权限。系统强制保护最后一位企业所有者的管理角色（43105），并防止员工档案重复绑定（43104）。"
+      title="此处仅管理人才业务子角色与数据范围，不修改平台管理员权限"
+      description="角色和部门范围调整后立即生效。请保留至少一位企业所有者，同一份员工档案只能绑定一个账号。"
       data-testid="access-security-banner"
     />
 
@@ -485,7 +485,7 @@ onMounted(async () => {
         type="warning"
         show-icon
         :closable="false"
-        title="当前账号未持有 talent:member_manage 权限，表格操作按钮已隐藏；无权限调用后端将返回 20003"
+        title="您可以查看成员信息。如需编辑，请联系成员管理员。"
         class="perm-tip-alert"
       />
 
@@ -538,7 +538,6 @@ onMounted(async () => {
             <template #default="{ row }">
               <div class="role-cell">
                 <el-tag size="small" :type="roleTagType(row.roleCode)" effect="light">{{ roleLabel(row.roleCode) }}</el-tag>
-                <span class="role-code-sub zpy-num">{{ row.roleCode }}</span>
               </div>
             </template>
           </el-table-column>
@@ -564,7 +563,7 @@ onMounted(async () => {
             </template>
           </el-table-column>
 
-          <el-table-column label="附加权限点 extraPermissions" min-width="230">
+          <el-table-column label="附加权限" min-width="230">
             <template #default="{ row }">
               <div v-if="rowExtraPerms(row).length" class="extra-perm-chips">
                 <el-tag
@@ -578,7 +577,6 @@ onMounted(async () => {
                 >
                   <span class="perm-chip-inner">
                     <span class="perm-chip-label">{{ permLabel(code) }}</span>
-                    <span class="perm-chip-code zpy-num">{{ code }}</span>
                   </span>
                 </el-tag>
               </div>
@@ -687,7 +685,7 @@ onMounted(async () => {
         @submit.prevent="onSubmitDialog"
       >
         <div class="form-grid two-col">
-          <el-form-item label="用户 ID userId" prop="userId" required>
+          <el-form-item label="用户编号" prop="userId" required>
             <el-input-number
               v-model="editForm.userId"
               :min="1"
@@ -697,19 +695,19 @@ onMounted(async () => {
               class="full-width"
               data-testid="member-userid-input"
             />
-            <div class="field-hint">请填本企业成员的用户 ID（uid，纯数字）；需已是本企业成员</div>
+            <div class="field-hint">请填本企业成员的用户编号（纯数字）；需已是本企业成员</div>
           </el-form-item>
 
-          <el-form-item label="业务角色 roleCode" prop="roleCode" required>
+          <el-form-item label="业务角色" prop="roleCode" required>
             <el-select v-model="editForm.roleCode" class="full-width" data-testid="member-rolecode-select" @change="onRoleCodeChange">
-              <el-option v-for="r in ROLE_OPTIONS" :key="r.value" :label="`${r.label}（${r.value}）`" :value="r.value" />
+              <el-option v-for="r in ROLE_OPTIONS" :key="r.value" :label="r.label" :value="r.value" />
             </el-select>
             <div class="field-hint">{{ ROLE_MAP[editForm.roleCode]?.desc ?? '选择业务子角色' }}</div>
           </el-form-item>
         </div>
 
         <el-form-item
-          :label="editForm.roleCode === 'BIZ_MANAGER' ? '管辖部门 scopeOrgId（BIZ_MANAGER 必选）' : '管辖部门 scopeOrgId（选填，默认全公司）'"
+          :label="editForm.roleCode === 'BIZ_MANAGER' ? '管辖部门（业务管理者必选）' : '管辖部门（选填，默认全公司）'"
           prop="scopeOrgId"
           :required="editForm.roleCode === 'BIZ_MANAGER'"
         >
@@ -728,10 +726,10 @@ onMounted(async () => {
             <span>{{ orgError }}</span>
             <el-button size="small" link type="primary" :loading="orgLoading" @click="loadOrgTree">重试加载部门</el-button>
           </div>
-          <div v-else class="field-hint">部门范围包含所选部门及其全部下级部门（ORG_TREE），每次请求实时查库计算</div>
+          <div v-else class="field-hint">部门范围包含所选部门及其全部下级部门</div>
         </el-form-item>
 
-        <el-form-item label="绑定员工档案 ID employeeId（选填）" prop="employeeId">
+        <el-form-item label="绑定员工档案编号（选填）" prop="employeeId">
           <el-input-number
             v-model="editForm.employeeId"
             :min="1"
@@ -745,7 +743,7 @@ onMounted(async () => {
           </div>
         </el-form-item>
 
-        <el-form-item label="附加权限点 extraPermissions（仅限 23 个权限点目录）" prop="extraPermissions">
+        <el-form-item label="附加权限" prop="extraPermissions">
           <el-select
             v-model="editForm.extraPermissions"
             multiple
@@ -754,7 +752,7 @@ onMounted(async () => {
             collapse-tags
             collapse-tags-tooltip
             :max-collapse-tags="4"
-            placeholder="选择角色默认权限之外的附加权限点（如 inv:approve）"
+            placeholder="选择角色默认权限之外的附加权限点（如盘点审批）"
             class="full-width"
             data-testid="member-extraperms-select"
           >
@@ -766,14 +764,13 @@ onMounted(async () => {
             >
               <div class="perm-option">
                 <span class="perm-option-label">{{ perm.label }}</span>
-                <span class="perm-option-code zpy-num">{{ perm.code }}</span>
               </div>
             </el-option>
           </el-select>
-          <div class="field-hint">按角色授予主权限；跨职责授权（如给业务管理者额外加 inv:approve）在此勾选，权限取并集</div>
+          <div class="field-hint">在角色默认权限之外，可单独添加盘点审批等权限。</div>
         </el-form-item>
 
-        <el-form-item label="是否启用 enabled">
+        <el-form-item label="是否启用">
           <el-switch v-model="editForm.enabled" active-text="启用" inactive-text="停用" data-testid="member-enabled-switch" />
         </el-form-item>
       </el-form>

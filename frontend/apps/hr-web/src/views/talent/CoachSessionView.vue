@@ -938,7 +938,7 @@ onMounted(() => {
                       <el-tag v-if="turn.responseSource === 'RULE_TEMPLATE'" size="small" type="warning" effect="plain">
                         规则模板应答（离线）
                       </el-tag>
-                      <el-tag v-else size="small" type="primary" effect="plain">文本语义 + TTS 合成</el-tag>
+                      <el-tag v-else size="small" type="primary" effect="plain">文字与合成语音</el-tag>
                       <span class="bubble-turn-no zpy-num">第 {{ turn.turnNo }} 轮</span>
                     </div>
                     <p class="turn-text">{{ turn.candidateText || '（候选人本轮未返回文本回答）' }}</p>
@@ -964,7 +964,7 @@ onMounted(() => {
                       >
                         语音播报
                       </el-button>
-                      <span class="tts-origin-label">TTS 合成朗读 · AI 合成朗读（非真人语气表现）</span>
+                      <span class="tts-origin-label">AI 合成朗读，仅供参考</span>
                     </div>
 
                     <div v-if="turn.starStageHits.length || turn.ruleTags.length || turn.complianceHits.length" class="turn-tags-row">
@@ -1035,7 +1035,7 @@ onMounted(() => {
           <section class="zpy-card input-composer" data-testid="question-composer">
             <div v-if="rawAsrTextDraft !== null" class="raw-asr-draft-box" data-testid="raw-asr-compare">
               <div class="raw-asr-draft-head">
-                <strong>原始 ASR 对照（识别转写原文）</strong>
+                <strong>核对语音识别原文</strong>
                 <div class="raw-asr-draft-tags">
                   <el-tag size="small" :type="asrCorrected ? 'warning' : 'success'" effect="plain">
                     {{ asrCorrected ? '已修订（asrCorrected=true）' : '未修订（asrCorrected=false）' }}
@@ -1071,7 +1071,7 @@ onMounted(() => {
                 <span class="recording-seconds zpy-num">{{ elapsedSeconds.toFixed(1) }}s / {{ MAX_AUDIO_SECONDS }}s</span>
               </div>
               <el-progress :percentage="Math.min(100, (elapsedSeconds / MAX_AUDIO_SECONDS) * 100)" :stroke-width="6" :show-text="false" />
-              <p class="recording-hint">上限 120 秒自动停止；编码为 16kHz 16-bit 单声道 WAV（约 ≤3.84MB）。</p>
+              <p class="recording-hint">录音满 120 秒会自动停止。</p>
             </div>
 
             <el-alert v-if="voiceError" type="error" :title="voiceError" show-icon closable class="composer-alert" @close="voiceError = ''" />
@@ -1207,14 +1207,14 @@ onMounted(() => {
 
           <section v-if="mode === 'GUIDED'" class="zpy-card side-panel guided-hint-panel" data-testid="rule-hint-panel">
             <div class="panel-head">
-              <span class="zpy-eyebrow">GUIDED 建议关注方向</span>
+              <span class="zpy-eyebrow">建议关注方向</span>
               <el-tag size="small" type="primary">规则提示</el-tag>
             </div>
             <p class="guided-hint-text" data-testid="rule-hint-text">{{ guidedHintDisplay }}</p>
             <p class="muted-small">提示仅基于已锁定岗位知识与触发规则方向，不展示隐藏事实的具体数值答案。</p>
           </section>
           <section v-else class="zpy-card side-panel free-mode-note">
-            <p class="muted-small">当前为 FREE 自由对练模式：右侧只展示客观进度与 STAR 命中情况，不显示实时引导提示。</p>
+            <p class="muted-small">当前为自由对练模式：右侧只展示客观进度与 STAR 命中情况，不显示实时引导提示。</p>
           </section>
         </aside>
       </div>

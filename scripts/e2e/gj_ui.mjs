@@ -124,12 +124,29 @@ try{
     await visit(batch+'/import',['对账','规则'],'import');
     await visit(batch+'/analysis',['数据事实','分析线索','待核实'],'analysis');
     await visit(batch+'/calibration',['校准','审批'],'calibration');
+    step='approved-calibration';
+    await page.getByTestId('approved-banner').waitFor();
+    await page.getByTestId('rating-comparison').waitFor();
+    await page.getByTestId('only-calibrated-check').click();
+    await page.getByTestId('saved-evidence').waitFor();
+    const detail=page.getByTestId('emp-detail-panel');
+    const text=await detail.innerText();
+    check(['绩效等级','潜力等级','上岗准备度','生效结果','理由','材料'].every(label=>text.includes(label)), 'rating-labels');
+    check(!/rawJson|parsedJson|employee_no|proposedPerf|reasonCode|evidenceNote|未保存/.test(text), 'business-language');
+    check(!await page.getByTestId('calib-form-panel').count() && !await page.getByTestId('submit-batch-btn').count(), 'approved-readonly');
+    await detail.getByText('核对导入明细',{exact:false}).first().click();
+    const source=await detail.getByRole('table',{name:'核对导入明细'}).innerText();
+    check(['文件原值','系统识别结果','工号','绩效等级','潜力等级'].every(label=>source.includes(label)), 'source-fields');
+    for(const width of [390,1024,1440]){
+      await page.setViewportSize({width,height:860});
+      check(await page.locator('main').evaluate(m=>m.scrollWidth<=m.clientWidth+2 && document.body.scrollWidth<=innerWidth+2),'calibration-width-'+width);
+    }
     await visit('/talent/inventory/'+run.duplicateBatchId+'/import',['对账','规则'],'duplicate');
     step='duplicate-filter';
     await page.getByRole('tab',{name:/异常问题列表/}).click();
     await page.locator('.filter-select-rule .el-select__wrapper').click();
     await page.locator('.el-select-dropdown__item:visible').filter({hasText:'R02'}).first().click();
-    const issue=page.getByTestId('issues-table').locator('tr').filter({hasText:'R02_DUPLICATE_KEY'}).first();
+    const issue=page.getByTestId('issues-table').locator('tr').filter({has:page.getByText('R02',{exact:true})}).first();
     await issue.getByText('查看原始行').first().click();
     const table=page.getByTestId('related-row-page');
     const rows=table.locator('.el-table__body tr');

@@ -33,7 +33,6 @@ interface TodoItem {
   title: string;
   moduleLabel: string;
   path: string;
-  permHint: string;
   allowed: boolean;
   count: number | null;
   loading: boolean;
@@ -59,11 +58,11 @@ const guideCards: GuideCard[] = [
     subtitle: '反向角色对练：AI 扮演候选人，训练面试官提问、STAR 深挖与吸引沟通',
     path: '/talent/coach',
     perm: 'coach:practice',
-    permLabel: 'coach:practice',
-    ruleDuty: '触发词标签计算事实层解锁、统计轮数与敏感禁问词、按锁定权重与锚点映射分确定性算总分。',
+    permLabel: '识人对练',
+    ruleDuty: '按提问内容呈现候选人经历，记录对话轮数和合规问题，按评分标准计算总分。',
     aiDuty: '在公开简历与已解锁事实边界内扮演候选人应答与反问，识别考察点覆盖深度并给出示范追问参考。',
     humanDuty: '面试官核对 ASR 转写后再发送提问、自由决定追问顺序；复核人可追加人工复核意见，训练反馈非人事评价。',
-    lockedHint: '需具备「识人对练」权限（coach:practice）方可进入对练大厅。四个预置业务角色默认均具备该权限，请联系成员管理员确认角色配置。',
+    lockedHint: '需具备「识人对练」权限方可进入对练大厅。四个预置业务角色默认均具备该权限，请联系成员管理员确认角色配置。',
   },
   {
     step: '02',
@@ -71,23 +70,23 @@ const guideCards: GuideCard[] = [
     subtitle: '材料归集、12 类规则体检、分布九宫格与梯队后备缺口校准',
     path: '/talent/inventory',
     perm: 'inv:view',
-    permLabel: 'inv:view',
+    permLabel: '查看盘点',
     ruleDuty: '解析模板与字段校验、12 类确定性规则算缺失/人数/比例/缺口，精确计算分子分母与九宫格分布。',
     aiDuty: '仅在冻结的统计快照上做事实串联与解释，提出「分析线索」与「待核实问题」，不算比例、不判通过驳回。',
-    humanDuty: '管理者补充依据、填写校准理由并确认提示项；审批人批准或驳回（禁止自审），正式评价只插不改。',
-    lockedHint: '当前角色未开通盘点查看权限（inv:view），仅人力资源管理人员、业务管理者与盘点复核审批人可查看。卡片已锁定，不会发起越权请求。',
+    humanDuty: '管理者补充依据、填写校准理由并确认提示项；审批人批准或驳回（禁止自审），正式评价生效后不可直接修改。',
+    lockedHint: '当前角色未开通盘点查看权限，仅人力资源管理人员、业务管理者与盘点复核审批人可查看。',
   },
   {
     step: '03',
     title: '发展 · 证据驱动发展建议',
-    subtitle: '本人意愿、证据完备度门禁与短中长期发展沟通建议',
+    subtitle: '汇总本人意愿和项目证据，拟定短中长期发展建议',
     path: '/talent/development',
     perm: 'dev:view',
-    permLabel: 'dev:view',
+    permLabel: '查看发展档案',
     ruleDuty: '校验正式评价、已核实项目与有效意愿的证据门禁，按序列与方式偏好过滤措施库并校验引用存在性。',
     aiDuty: '基于证据快照解释补项理由，从措施库组织短中长期建议草稿与讨论问题，证据不足时不硬造计划。',
     humanDuty: '员工本人填写意愿与反馈；管理者修改草稿、确认定稿并决定是否共享给员工，系统不触发任何人事调动。',
-    lockedHint: '当前角色未开通员工发展管理权限（dev:view）。普通面试官可前往下方「我的发展意愿」（若有 dev:wish_self 且绑定员工档案）处理本人事项。',
+    lockedHint: '当前角色未开通员工发展管理权限。普通面试官可前往下方「我的发展意愿」（需开通本人意愿并绑定员工档案）处理本人事项。',
   },
 ];
 
@@ -100,7 +99,7 @@ const dataScopeLabel = computed(() => {
   if (ctx.dataScope === 'ORG_TREE' || ctx.dataScope === 'DEPT_TREE') {
     return names.length ? `${names.join('、')}（含下级）` : `授权部门 ID ${(ctx.orgIds ?? []).join('、')}（含下级）`;
   }
-  return names.length ? `${names.join('、')}（按角色授权）` : ctx.dataScope || '按角色授权';
+  return names.length ? `${names.join('、')}（按角色授权）` : '按角色授权';
 });
 
 const dataScopeTagType = computed(() => {
@@ -166,7 +165,6 @@ function buildTodoItems(): TodoItem[] {
       title: '进行中的本人对练',
       moduleLabel: '识人对练',
       path: '/talent/coach',
-      permHint: 'coach:view_self',
       allowed: canViewCoachSelf,
       count: null,
       loading: false,
@@ -181,7 +179,6 @@ function buildTodoItems(): TodoItem[] {
       title: '报告生成中的对练',
       moduleLabel: '识人对练',
       path: '/talent/coach',
-      permHint: 'coach:view_self',
       allowed: canViewCoachSelf,
       count: null,
       loading: false,
@@ -196,7 +193,6 @@ function buildTodoItems(): TodoItem[] {
       title: '待我审批的盘点批次',
       moduleLabel: '盘点审批',
       path: '/talent/inventory',
-      permHint: 'inv:view + inv:approve',
       allowed: canApproveInventory,
       count: null,
       loading: false,
@@ -211,7 +207,6 @@ function buildTodoItems(): TodoItem[] {
       title: '授权范围内盘点批次',
       moduleLabel: '人才盘点',
       path: '/talent/inventory',
-      permHint: 'inv:view',
       allowed: canViewInventory,
       count: null,
       loading: false,
@@ -226,7 +221,6 @@ function buildTodoItems(): TodoItem[] {
       title: '授权范围员工发展档案',
       moduleLabel: '员工发展',
       path: '/talent/development',
-      permHint: 'dev:view',
       allowed: canViewDev,
       count: null,
       loading: false,
@@ -355,31 +349,14 @@ onMounted(() => {
 
         <div class="identity-scope-grid">
           <div class="scope-cell">
-            <span class="scope-label">数据范围（dataScope）</span>
+            <span class="scope-label">可查看的范围</span>
             <div class="scope-value-row">
               <el-tag :type="dataScopeTagType" effect="light">{{ dataScopeLabel }}</el-tag>
-              <code class="scope-code">{{ context.dataScope }}</code>
             </div>
           </div>
           <div class="scope-cell">
-            <span class="scope-label">可见部门 ID 集合（orgIds）</span>
-            <span class="scope-value zpy-num">
-              {{ context.dataScope === 'ALL_COMPANY' ? '全部部门（不限 org_id）' : context.orgIds.length ? context.orgIds.join(', ') : '无部门级范围' }}
-            </span>
-          </div>
-          <div class="scope-cell">
-            <span class="scope-label">绑定员工档案（employeeId）</span>
-            <span class="scope-value">
-              <template v-if="context.employeeId !== null">
-                <span class="zpy-num">#{{ context.employeeId }}</span>
-                <span v-if="employeeNoText" class="employee-no">（工号 {{ employeeNoText }}）</span>
-              </template>
-              <span v-else class="muted-value">未绑定员工档案</span>
-            </span>
-          </div>
-          <div class="scope-cell">
-            <span class="scope-label">平台用户 / 企业编号</span>
-            <span class="scope-value zpy-num">UID {{ context.userId }} · 企业 {{ context.companyId }}</span>
+            <span class="scope-label">员工档案</span>
+            <span class="scope-value">{{ context.employeeId == null ? '未绑定' : employeeNoText ? `工号 ${employeeNoText}` : '已绑定' }}</span>
           </div>
         </div>
 
@@ -394,7 +371,7 @@ onMounted(() => {
             <p class="zpy-eyebrow">端到端主流程</p>
             <h2 class="section-title zpy-display">三环节连贯导览</h2>
           </div>
-          <span class="section-note">点击有权限的卡片直达对应列表页；无权限卡片显示锁定原因，不误导跳转</span>
+          <span class="section-note">选择一项工作开始</span>
         </div>
 
         <div class="guide-grid">
@@ -459,10 +436,10 @@ onMounted(() => {
       <section class="todo-section" data-testid="dashboard-todos">
         <div class="section-heading-row">
           <div>
-            <p class="zpy-eyebrow">权限内汇总 · 列表接口 pageSize=1 读取 total</p>
+            <p class="zpy-eyebrow">按您可以查看的范围统计</p>
             <h2 class="section-title zpy-display">我的待办与模块概况</h2>
           </div>
-          <span class="section-note">无权限模块自动跳过请求并显示「—」，避免越权报错</span>
+          <span class="section-note">仅显示已授权模块的数量</span>
         </div>
 
         <el-alert
@@ -503,7 +480,7 @@ onMounted(() => {
             </div>
             <h3 class="todo-title">{{ item.title }}</h3>
             <p class="todo-foot-note">
-              {{ item.allowed ? (item.error ? '加载失败，可点击下方重试' : '点击查看对应列表') : `需权限：${item.permHint}` }}
+              {{ item.allowed ? (item.error ? '加载失败，可点击下方重试' : '点击查看对应列表') : '请联系管理员申请权限' }}
             </p>
             <el-button v-if="item.error" size="small" link type="primary" @click.stop="runTodoItem(item)">单独重试</el-button>
           </article>

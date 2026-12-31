@@ -20,6 +20,7 @@ import {
   errText,
   fmtDateTime,
   fmtPct,
+  readinessLabel,
   gapStatusMeta,
   normalizeBatch,
   numOrNull,
@@ -183,22 +184,27 @@ const MAX_POLL_ATTEMPTS = 60;
 const POLL_INTERVAL = 2500;
 
 const insightStatus = computed(() => asText(insights.value?.insightStatus).toUpperCase());
+const insightLabels: Record<string, string> = {
+  DONE: '已生成', PENDING: '排队中', RUNNING: '生成中', NONE: '尚未生成', FAILED: '生成失败',
+};
 const summarySource = computed(() => asText(insights.value?.summarySource, 'RULE_TEMPLATE').toUpperCase() || 'RULE_TEMPLATE');
-const factsSummaryText = computed(() => asText(insights.value?.factsSummaryText).trim());
+const factsSummaryText = computed(() => asText(insights.value?.factsSummaryText).replace(/OPEN 状态/g, '待处理').trim());
 const dataFacts = computed(() => asRecord(insights.value?.dataFacts));
 const guardReport = computed(() => asRecord(insights.value?.guardReport));
 const hasGuardInfo = computed(() => Object.keys(guardReport.value).length > 0);
 
 const FACT_LABELS: Record<string, string> = {
-  headcount: '总人数（headcount）',
-  highPotentialPct: '高潜占比（highPotentialPct）',
-  perfAboveAPct: '绩效 S+A 占比（perfAboveAPct）',
-  keyPositionCount: '关键岗位数（keyPositionCount）',
-  noSuccessorCount: '无后备关键岗位数（noSuccessorCount）',
-  openIssueCount: '未处理异常数（openIssueCount）',
-  distinctEmployeeCount: '去重工号数（distinctEmployeeCount）',
-  blockerCount: '阻断问题数（blockerCount）',
-  warningCount: '提示问题数（warningCount）',
+  openBlockerCount: '未解决阻断问题',
+  openWarningCount: '待说明提示',
+  headcount: '总人数',
+  highPotentialPct: '高潜占比',
+  perfAboveAPct: '绩效 S+A 占比',
+  keyPositionCount: '关键岗位数',
+  noSuccessorCount: '无后备关键岗位数',
+  openIssueCount: '未处理异常数',
+  distinctEmployeeCount: '去重工号数',
+  blockerCount: '阻断问题数',
+  warningCount: '提示问题数',
 };
 
 function formatFactValue(key: string, value: unknown): string {
@@ -248,7 +254,7 @@ const pendingItems = computed(() =>
     return {
       key: asText(item.pendingItemId) || String(index),
       pendingItemId: asText(item.pendingItemId),
-      label: asText(item.label) || asText(item.pendingItemId) || `待核实事项 ${index + 1}`,
+      label: asText(item.label) || `待核实事项 ${index + 1}`,
       questionToVerify: asText(item.questionToVerify, '-'),
       statusLabel: meta.label,
       statusTag: meta.tagType,
@@ -399,8 +405,18 @@ function openFactRef(refId: string): void {
   factRefDialogVisible.value = true;
 }
 
+// Insight links use catalog IDs, while the facts payload uses metric names.
+const metricKeys: Record<string, string> = {
+  f_headcount: 'headcount', f_high_potential_pct: 'highPotentialPct', f_perf_above_a_pct: 'perfAboveAPct',
+  f_key_positions: 'keyPositionCount', f_no_successor: 'noSuccessorCount', f_open_issues: 'openIssueCount',
+  f_blocker_issues: 'openBlockerCount', f_warning_issues: 'openWarningCount',
+};
+function factLabel(id: string) {
+  return FACT_LABELS[metricKeys[id] || id] || pendingItems.value.find(item => item.pendingItemId === id)?.label || '查看统计依据';
+}
+
 const factRefDetail = computed(() => {
-  const refId = activeFactRef.value;
+  const refId = metricKeys[activeFactRef.value] || activeFactRef.value;
   const facts = dataFacts.value;
   if (refId && facts[refId] !== undefined) {
     return { label: FACT_LABELS[refId] || refId, value: formatFactValue(refId, facts[refId]) };
@@ -411,6 +427,7 @@ const factRefDetail = computed(() => {
 function resolveTargetId(refId: string): { id: string; label: string } {
   const lower = refId.toLowerCase();
   if (lower.includes('succ') || lower.includes('position') || lower.includes('key_pos')) {
+    if (mode.value !== 'OFFICIAL') return { id: 'analysis-facts', label: '数据事实' };
     return { id: 'analysis-succession-card', label: '关键岗位后备与继任覆盖' };
   }
   if (lower.includes('level') || lower.includes('pipeline') || lower.includes('pyramid')) {
@@ -513,11 +530,11 @@ onBeforeUnmount(() => {
             <span class="scope-chip">九宫格分母 <b class="zpy-num">{{ stats?.nineBoxDenominator ?? '—' }}</b></span>
             <span v-if="stats?.ruleVersion" class="scope-chip">规则版本 <b class="zpy-num">{{ stats.ruleVersion }}</b></span>
             <span v-if="stats?.dataHash" class="scope-chip" :title="stats.dataHash">
-              数据哈希 <b class="zpy-num">{{ shortHash(stats.dataHash, 10) }}</b>
+              数据核对码 <b class="zpy-num">{{ shortHash(stats.dataHash, 10) }}</b>
             </span>
           </div>
         </div>
-        <div class="export-caption zpy-eyebrow">导出 CSV 均为 UTF-8 BOM 编码并已做公式中和处理；导出操作记录审计，每分钟限流 ≤10 次。</div>
+        <div class="export-caption zpy-eyebrow">导出的 CSV 可用 Excel 打开。每分钟最多导出 10 次，系统会记录导出操作。</div>
 
         <el-alert
           v-if="exportError"
@@ -657,7 +674,7 @@ onBeforeUnmount(() => {
         <section id="analysis-pyramid-card" class="zpy-card viz-card pyramid-card">
           <div class="card-header viz-header">
             <div>
-              <h3 class="card-title">职级梯队结构（levelPyramid）</h3>
+              <h3 class="card-title">职级梯队结构</h3>
               <p class="card-sub-desc">按序列与职级排序展示人数与占比；条形长度按序列内各职级人数比例绘制。</p>
             </div>
           </div>
@@ -750,7 +767,7 @@ onBeforeUnmount(() => {
                     <el-table-column label="准备度" width="170">
                       <template #default="{ row: n }">
                         <el-tag size="small" :type="n.readiness === 'READY_NOW' ? 'success' : 'info'" effect="plain">
-                          {{ n.readiness }}
+                          {{ readinessLabel(n.readiness) }}
                         </el-tag>
                       </template>
                     </el-table-column>
@@ -792,7 +809,7 @@ onBeforeUnmount(() => {
             </el-table-column>
             <el-table-column label="缺口状态" width="132">
               <template #default="{ row }">
-                <el-tag size="small" effect="light" :type="gapTagType(row.gapStatus)">{{ row.gapStatus || '-' }}</el-tag>
+                <el-tag size="small" effect="light" :type="gapTagType(row.gapStatus)">{{ gapStatusMeta(row.gapStatus).label }}</el-tag>
               </template>
             </el-table-column>
           </el-table>
@@ -820,10 +837,10 @@ onBeforeUnmount(() => {
                 class="insight-status-tag"
                 data-testid="insight-status"
               >
-                状态：{{ insightStatus }}
+                {{ insightLabels[insightStatus] || '请刷新状态' }}
               </el-tag>
             </div>
-            <p class="card-sub-desc">三栏严格分离：① 数据事实来自规则引擎统计；② 分析线索为 AI 推断须人工核实；③ 待核实事项与异常处理状态同步。</p>
+            <p class="card-sub-desc">先核对统计结果，再结合分析线索查看待核实事项。</p>
           </div>
           <div class="ai-actions">
             <el-button :loading="insightsLoading" size="small" data-testid="refresh-insights-btn" @click="manualRefreshInsights">
@@ -910,7 +927,7 @@ onBeforeUnmount(() => {
 
         <div v-loading="insightsLoading && !insights" class="ai-three-col">
           <!-- ① 数据事实 -->
-          <div class="ai-card ai-fact-card" data-testid="ai-fact-card">
+          <div id="analysis-facts" class="ai-card ai-fact-card" data-testid="ai-fact-card">
             <div class="ai-card-head">
               <div class="ai-card-title-row">
                 <span class="ai-index-badge badge-blue">①</span>
@@ -922,11 +939,10 @@ onBeforeUnmount(() => {
                   size="small"
                   :type="summarySource === 'AI' ? 'success' : 'info'"
                   effect="plain"
-                  class="summary-source-tag"
+                  class="summary-source-tag" data-testid="summary-source"
                 >
                   {{ summarySource === 'AI' ? 'AI 摘要（已过数字校验）' : '规则模板摘要' }}
                 </el-tag>
-                <span class="source-code zpy-num" data-testid="summary-source">{{ summarySource }}</span>
               </div>
             </div>
 
@@ -948,7 +964,7 @@ onBeforeUnmount(() => {
                     <b class="fact-v zpy-num">{{ stats.validPerfDenominator ?? '—' }}</b>
                   </div>
                   <div class="fact-kv">
-                    <span class="fact-k">高潜占比（HIGH）</span>
+                    <span class="fact-k">高潜占比</span>
                     <b class="fact-v zpy-num">
                       {{ potentialHighItem ? fmtPct(potentialHighItem.pct) : 'N/A' }}
                       <span v-if="potentialHighItem" class="fact-frac">
@@ -973,7 +989,7 @@ onBeforeUnmount(() => {
             </div>
 
             <div v-if="dataFactRows.length > 0" class="data-facts-box">
-              <div class="box-caption">Java 事实快照字段（dataFacts）</div>
+              <div class="box-caption">生成分析时的统计数据</div>
               <div class="df-chip-list">
                 <span v-for="row in dataFactRows" :key="row.key" class="df-chip" :title="row.label">
                   {{ row.label.split('（')[0] }} <b class="zpy-num">{{ row.text }}</b>
@@ -982,29 +998,25 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="facts-summary-block">
-              <div class="box-caption">事实摘要文字（factsSummaryText）</div>
+              <div class="box-caption">统计摘要</div>
               <p v-if="factsSummaryText" class="facts-summary-text" data-testid="facts-summary-text">{{ factsSummaryText }}</p>
               <p v-else class="facts-summary-empty">暂无事实摘要文字（AI 未生成或摘要为空时，上方统计数字仍然完整准确，不编造描述）。</p>
             </div>
 
             <div v-if="hasGuardInfo" class="guard-info-box">
-              <div class="zpy-eyebrow">守卫校验（guardReport）</div>
+              <div class="zpy-eyebrow">引用与数字检查</div>
               <div v-if="guardReport.droppedClues !== undefined" class="guard-line zpy-num">
                 因引用不合规剔除线索：{{ guardReport.droppedClues }} 条
               </div>
               <div v-if="guardReport.retried !== undefined" class="guard-line zpy-num">
-                数字守卫触发重试：{{ guardReport.retried }} 次
+                {{ guardReport.retried ? '已重新核对统计数字' : '无需重新核对统计数字' }}
               </div>
               <div v-if="Array.isArray(guardReport.warnings) && guardReport.warnings.length" class="guard-line">
-                守卫警告：{{ (guardReport.warnings as unknown[]).map((w) => asText(w)).join('；') }}
-              </div>
-              <div v-if="Array.isArray(guardReport.visitedNodes) && guardReport.visitedNodes.length" class="guard-line zpy-num">
-                执行节点：{{ (guardReport.visitedNodes as unknown[]).map((n) => asText(n)).join(' → ') }}
+                检查提示 {{ (guardReport.warnings as unknown[]).map((w) => asText(w)).join('；') }}
               </div>
             </div>
 
             <div class="ai-card-foot zpy-eyebrow">
-              <span v-if="insights?.model">模型：{{ insights.model }}</span>
               <span v-if="insights?.generatedAt">生成时间：{{ fmtDateTime(insights.generatedAt) }}</span>
             </div>
           </div>
@@ -1015,10 +1027,10 @@ onBeforeUnmount(() => {
               <div class="ai-card-title-row">
                 <span class="ai-index-badge badge-amber">②</span>
                 <h4 class="ai-card-title">分析线索</h4>
-                <el-tag size="small" type="warning" effect="light" data-testid="ai-inference-tag">AI 推断 · 待核实</el-tag>
+                <el-tag size="small" type="warning" effect="light" data-testid="ai-inference-tag">{{ summarySource === 'AI' ? 'AI 推断' : '规则提示' }} · 待核实</el-tag>
               </div>
               <p class="ai-card-disclaimer">
-                以下为 AI 基于统计事实提出的可能解释，不是已证实原因，系统不会据此修改任何员工评价。
+                以下是根据统计结果提出的可能解释，需人工核实，不会改变员工评价。
               </p>
             </div>
 
@@ -1053,7 +1065,7 @@ onBeforeUnmount(() => {
                     :data-testid="`fact-ref-${refId}`"
                     @click="openFactRef(refId)"
                   >
-                    {{ refId }}
+                    {{ factLabel(refId) }}
                   </button>
                 </div>
                 <div class="clue-actions">
@@ -1086,7 +1098,7 @@ onBeforeUnmount(() => {
                 <span class="zpy-eyebrow">共 {{ pendingItems.length }} 项</span>
               </div>
               <p class="ai-card-disclaimer">
-                来自规则基线异常与线索清单，处理状态与规则异常表同步；AI 仅提供建议向负责人核实的问法。
+                处理状态与材料检查同步。已说明的事项可回看核实记录。
               </p>
             </div>
 
@@ -1096,7 +1108,6 @@ onBeforeUnmount(() => {
                   <b class="pending-label">{{ item.label }}</b>
                   <el-tag size="small" :type="item.statusTag" effect="plain">{{ item.statusLabel }}</el-tag>
                 </div>
-                <div v-if="item.pendingItemId" class="pending-id zpy-num">{{ item.pendingItemId }}</div>
                 <div class="pending-question-box">
                   <div class="question-caption">建议向部门负责人核实：</div>
                   <p class="pending-question">{{ item.questionToVerify }}</p>
@@ -1109,16 +1120,14 @@ onBeforeUnmount(() => {
       </section>
 
       <!-- 事实引用定位弹窗 -->
-      <el-dialog v-model="factRefDialogVisible" title="事实引用编号详情" width="480px" data-testid="fact-ref-dialog">
+      <el-dialog append-to-body v-model="factRefDialogVisible" title="核对统计依据" width="min(480px, 94vw)" data-testid="fact-ref-dialog">
         <div class="fact-ref-dialog-body">
-          <div class="zpy-eyebrow">引用编号（factRef）</div>
-          <div class="fact-ref-id zpy-num">{{ activeFactRef }}</div>
           <div v-if="factRefDetail" class="soft-panel fact-ref-matched">
             <div>{{ factRefDetail.label }}</div>
             <b class="zpy-num">{{ factRefDetail.value }}</b>
           </div>
           <p v-else class="fact-ref-tip">
-            该编号来自统计事实目录（factCatalog）。可点击下方按钮定位到对应的分布统计区块核对分子与分母。
+            请到对应统计区块核对原始数据。
           </p>
           <div class="fact-ref-target-tip zpy-eyebrow">
             对应统计区块：{{ resolveTargetId(activeFactRef).label }}

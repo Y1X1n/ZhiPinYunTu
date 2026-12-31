@@ -293,7 +293,7 @@ onMounted(() => {
         <div class="stat-card zpy-card">
           <span class="stat-label">证据完备人数</span>
           <strong class="stat-value zpy-num success">{{ statsSummary.sufficient }}</strong>
-          <span class="stat-note">证据等级 SUFFICIENT</span>
+          <span class="stat-note">核心证据已齐全</span>
         </div>
         <div class="stat-card zpy-card">
           <span class="stat-label">已有草稿 / 定稿</span>

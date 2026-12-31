@@ -19,6 +19,8 @@ import {
   validateInventoryBatch,
 } from '../../api/inventory';
 import { useTalentStore } from '../../stores/talent';
+import InventoryRowFacts from '../../components/talent/inventory/InventoryRowFacts.vue';
+import { buildDirectory, fieldLabel, inventoryFields } from '../../components/talent/inventory/inventoryFields';
 import InventoryBatchHeader from '../../components/talent/inventory/InventoryBatchHeader.vue';
 import {
   CATEGORY_OPTIONS,
@@ -278,6 +280,8 @@ const mismatchRowCount = computed<number | null>(() => {
   return reconcileRows.value.filter((row) => row.mismatch).length;
 });
 
+const directory = computed(() => buildDirectory(reconcileRows.value));
+
 async function loadReconcile(): Promise<void> {
   if (!Number.isFinite(batchId.value) || batchId.value <= 0) return;
   reconcileLoading.value = true;
@@ -477,43 +481,10 @@ const rawDrawerTitle = ref('原始暂存行');
 const rawDrawerRows = ref<Record<string, unknown>[]>([]);
 const rawDrawerMissingIds = ref<number[]>([]);
 
-const RAW_FIELD_ALIAS: Record<string, string> = {
-  工号: 'employee_no',
-  员工编号: 'employee_no',
-  姓名: 'display_name',
-  '姓名/代号': 'display_name',
-  部门编码: 'org_code',
-  岗位编码: 'position_code',
-  职级: 'job_level',
-  绩效等级: 'performance_rating',
-  潜力等级: 'potential_level',
-  核定编制人数: 'authorized_headcount',
-  上报在岗人数: 'reported_headcount',
-  后备员工工号: 'candidate_employee_no',
-  上岗准备度: 'readiness',
-};
-
-function isHighlightedField(key: string): boolean {
-  const field = rawDrawerIssue.value?.fieldName;
-  if (!field) return false;
-  return key === field || RAW_FIELD_ALIAS[key] === field || key.toLowerCase() === field.toLowerCase();
-}
-
-function rawEntries(row: Record<string, unknown>): Array<{ key: string; value: string }> {
-  const raw = asRecord(row.rawJson);
-  return Object.entries(raw).map(([key, value]) => ({
-    key,
-    value: value === null || value === undefined ? '' : typeof value === 'string' ? value : String(value),
-  }));
-}
-
-function prettyJson(value: unknown): string {
-  if (value === null || value === undefined) return '{}';
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
+function issueSubject(value?: string | null): string {
+  if (value === 'HIGH_POTENTIAL') return '高潜人才占比';
+  if (value === 'PERF_ABOVE_A') return '绩效 A 及以上占比';
+  return value || '-';
 }
 
 async function fetchAllStagingPages(entityType?: string): Promise<Record<string, unknown>[]> {
@@ -567,7 +538,7 @@ async function openIssueRawRows(issue: InventoryIssue, page = 1): Promise<void> 
   if (rawDrawerIssue.value?.id !== issue.id) relatedCount.value = 0;
   relatedPage.value = page;
   rawDrawerIssue.value = issue;
-  rawDrawerTitle.value = `原始行对照 · ${issue.ruleCode}`;
+  rawDrawerTitle.value = `原始行对照 · ${issue.ruleName || ruleNameLabel(issue.ruleCode) || '检查详情'}`;
   rawDrawerVisible.value = true;
   rawDrawerLoading.value = true;
   rawDrawerError.value = '';
@@ -624,7 +595,7 @@ async function openIssueRawRows(issue: InventoryIssue, page = 1): Promise<void> 
 function openSingleStagingRow(row: Record<string, unknown>): void {
   drawerRequest++;
   rawDrawerIssue.value = null;
-  rawDrawerTitle.value = `原始暂存行 #${asText(row.id)}`;
+  rawDrawerTitle.value = '核对导入明细';
   rawDrawerRows.value = [row];
   rawDrawerMissingIds.value = [];
   rawDrawerError.value = '';
@@ -696,10 +667,10 @@ function onStagingSizeChange(nextSize: number): void {
 }
 
 function stagingPreview(row: Record<string, unknown>): string {
-  const entries = rawEntries(row);
+  const entries = inventoryFields(row);
   return entries
     .slice(0, 6)
-    .map((e) => `${e.key}: ${e.value || '（空）'}`)
+    .map((e) => `${e.label} ${e.preview}`)
     .join('  |  ') + (entries.length > 6 ? ' …' : '');
 }
 
@@ -814,7 +785,7 @@ onMounted(async () => {
           :closable="false"
           show-icon
           class="section-alert"
-          title="您当前没有材料导入权限（inv:import），以下为只读检查结果"
+          title="您当前没有材料导入权限，以下为只读检查结果"
         />
 
         <template v-if="canImportOps">
@@ -906,7 +877,7 @@ onMounted(async () => {
           :closable="false"
           show-icon
           class="section-alert security-tip"
-          title="敏感信息安全提示：如文件包含身份证号、手机号、银行卡、婚育等非必要敏感列，系统会自动忽略且不写入数据库（raw_json 亦不保存原值）。"
+          title="敏感信息安全提示：如文件包含身份证号、手机号、银行卡、婚育等非必要敏感列，系统会自动忽略且不写入数据库。"
         />
 
         <!-- 敏感列忽略醒目提示 -->
@@ -917,7 +888,7 @@ onMounted(async () => {
           show-icon
           class="ignored-sensitive-alert section-alert"
           :title="`安全提示：已忽略敏感列 ${ignoredSensitiveColumns.length} 个（${ignoredSensitiveColumns.join('、')}），已按最小化原则未写入数据库、未入库`"
-          :description="ignoredCellCount !== null ? `累计忽略敏感单元格 ${ignoredCellCount} 个；敏感列名仅作审计提示，列内原值未入库。` : '敏感列内原始值未读取、未入库，可在下方原始暂存行预览中核对。'"
+          :description="ignoredCellCount !== null ? `累计忽略敏感单元格 ${ignoredCellCount} 个；敏感列名仅作审计提示，列内原值未入库。` : '敏感列内原始值未读取、未入库，可在下方导入明细中核对。'"
           data-testid="ignored-sensitive-alert"
         />
 
@@ -960,12 +931,12 @@ onMounted(async () => {
       <section class="kpi-section section-gap">
         <div class="kpi-grid">
           <div class="zpy-card kpi-card" :class="{ 'is-danger': (batch?.blockerCount ?? 0) > 0 }">
-            <div class="kpi-label">阻断问题 BLOCKER</div>
+            <div class="kpi-label">阻断问题</div>
             <div class="kpi-value zpy-num num-danger">{{ batch?.blockerCount ?? 0 }}</div>
             <div class="kpi-foot">须修正源文件后重新导入消除</div>
           </div>
           <div class="zpy-card kpi-card" :class="{ 'is-warning': (batch?.warningCount ?? 0) > 0 }">
-            <div class="kpi-label">提示问题 WARNING</div>
+            <div class="kpi-label">提示问题</div>
             <div class="kpi-value zpy-num num-warning">{{ batch?.warningCount ?? 0 }}</div>
             <div class="kpi-foot">填写核实说明后可提交</div>
           </div>
@@ -980,26 +951,28 @@ onMounted(async () => {
             <div class="kpi-foot">后备缺口与推荐类异常记录</div>
           </div>
           <div class="zpy-card kpi-card kpi-clickable" @click="focusPendingIssues">
-            <div class="kpi-label">未说明提示 openWarningCount</div>
+            <div class="kpi-label">待说明的提示</div>
             <div class="kpi-value zpy-num" :class="{ 'num-warning': (batch?.openWarningCount ?? 0) > 0 }">
               {{ batch?.openWarningCount ?? 0 }}
             </div>
-            <div class="kpi-foot">点击筛选 OPEN 状态提示</div>
+            <div class="kpi-foot">点击查看待处理的提示</div>
           </div>
         </div>
+        <details><summary>核对材料与规则版本</summary>
         <div class="rule-meta-bar">
           <span>当前修订版 <b class="zpy-num">R{{ batch?.currentRevision ?? 0 }}</b></span>
-          <span v-if="batch?.activeRuleConfigId">生效规则配置 ID <b class="zpy-num">{{ batch.activeRuleConfigId }}</b></span>
+          <span v-if="batch?.activeRuleConfigId">规则版本 <b class="zpy-num">{{ batch.activeRuleConfigId }}</b></span>
           <span v-if="batch?.dataHash">数据指纹 <b class="zpy-num" :title="asText(batch.dataHash)">{{ shortHash(batch.dataHash, 12) }}</b></span>
           <span v-if="lastValidateResult">上次重跑结果：<b class="zpy-num">{{ lastValidateResult.blockerCount ?? 0 }}</b> 阻断 / <b class="zpy-num">{{ lastValidateResult.warningCount ?? 0 }}</b> 提示</span>
         </div>
+        </details>
       </section>
 
       <!-- 人数对账表 -->
       <section class="zpy-card section-card reconcile-card">
         <div class="card-header">
           <div>
-            <h3 class="card-title">人数对账表（原始行口径，不去重冒充）</h3>
+            <h3 class="card-title">人数对账表（按文件原始行统计）</h3>
             <p class="card-sub-desc">底表行数、去重工号数、业务上报人数与核定编制分开列示；差异行已高亮，点击「工号明细」可核对具体员工。</p>
           </div>
           <el-button size="small" :loading="reconcileLoading" data-testid="refresh-reconcile-btn" @click="loadReconcile">刷新对账</el-button>
@@ -1112,8 +1085,8 @@ onMounted(async () => {
                 data-testid="issue-severity-filter"
                 @change="onIssueFilterChange"
               >
-                <el-option label="阻断 BLOCKER" value="BLOCKER" />
-                <el-option label="提示 WARNING" value="WARNING" />
+                <el-option label="阻断" value="BLOCKER" />
+                <el-option label="提示" value="WARNING" />
                 <el-option label="线索 INFO" value="INFO" />
               </el-select>
 
@@ -1137,8 +1110,8 @@ onMounted(async () => {
                 data-testid="issue-status-filter"
                 @change="onIssueFilterChange"
               >
-                <el-option label="待处理（OPEN）" value="OPEN" />
-                <el-option label="已说明（ACKNOWLEDGED）" value="ACKNOWLEDGED" />
+                <el-option label="待处理" value="OPEN" />
+                <el-option label="已说明" value="ACKNOWLEDGED" />
               </el-select>
 
               <el-select
@@ -1183,7 +1156,7 @@ onMounted(async () => {
                   <template #default="{ row }">
                     <div class="issue-expand-box">
                       <div class="expand-line"><b>问题详情：</b>{{ row.detail }}</div>
-                      <div v-if="row.fieldName" class="expand-line"><b>涉及字段：</b><span class="zpy-num">{{ row.fieldName }}</span></div>
+                      <div v-if="row.fieldName" class="expand-line"><b>涉及字段：</b><span class="zpy-num">{{ fieldLabel(row.fieldName) }}</span></div>
                       <div v-if="row.metricValue !== null && row.metricValue !== undefined" class="expand-line">
                         <b>实测 / 对比值：</b><span class="zpy-num">{{ row.metricValue }} / {{ row.compareValue ?? '-' }}</span>
                       </div>
@@ -1206,9 +1179,9 @@ onMounted(async () => {
                   </template>
                 </el-table-column>
 
-                <el-table-column label="规则码与名称" min-width="205">
+                <el-table-column label="检查项目" min-width="205">
                   <template #default="{ row }">
-                    <div class="rule-code-text zpy-num">{{ row.ruleCode }}</div>
+                    <div class="rule-code-text zpy-num">{{ row.ruleCode.slice(0, 3) }}</div>
                     <div class="cell-sub">{{ row.ruleName || ruleNameLabel(row.ruleCode) || categoryLabel(row.category) }}</div>
                   </template>
                 </el-table-column>
@@ -1221,9 +1194,9 @@ onMounted(async () => {
                   </template>
                 </el-table-column>
 
-                <el-table-column label="关联键" width="110" show-overflow-tooltip>
+                <el-table-column label="涉及对象" width="110" show-overflow-tooltip>
                   <template #default="{ row }">
-                    <span class="zpy-num">{{ row.bizKey || '-' }}</span>
+                    <span class="zpy-num">{{ issueSubject(row.bizKey) }}</span>
                   </template>
                 </el-table-column>
 
@@ -1265,7 +1238,7 @@ onMounted(async () => {
                         查看原始行
                       </el-button>
                       <el-button
-                        v-if="(row.severity === 'WARNING' || row.severity === 'INFO') && row.status === 'OPEN' && canCalibrate"
+                        v-if="!isLocked && (row.severity === 'WARNING' || row.severity === 'INFO') && row.status === 'OPEN' && canCalibrate"
                         size="small"
                         type="primary"
                         plain
@@ -1297,7 +1270,7 @@ onMounted(async () => {
             </template>
           </el-tab-pane>
 
-          <el-tab-pane label="原始暂存行预览" name="staging" data-testid="staging-tab-pane">
+          <el-tab-pane label="导入明细" name="staging" data-testid="staging-tab-pane">
             <div class="staging-toolbar">
               <el-radio-group v-model="stagingEntityType" @change="onStagingEntityChange">
                 <el-radio-button v-for="opt in ENTITY_OPTIONS" :key="opt.value" :value="opt.value" :data-testid="`staging-entity-${opt.value}`">
@@ -1320,7 +1293,7 @@ onMounted(async () => {
             </div>
 
             <div class="staging-notice zpy-eyebrow">
-              只读原样暂存数据（staging_rows.raw_json 永不覆盖修改；行号为含表头的 Excel 实际行号，数据首行从 2 开始）
+              文件原值仅供核对。行号包含表头，第一条数据在第 2 行。
             </div>
 
             <el-alert
@@ -1349,7 +1322,7 @@ onMounted(async () => {
                   </template>
                 </el-table-column>
                 <el-table-column label="业务键" width="120">
-                  <template #default="{ row }"><span class="zpy-num">{{ row.bizKey || '-' }}</span></template>
+                  <template #default="{ row }"><span class="zpy-num">{{ issueSubject(row.bizKey) }}</span></template>
                 </el-table-column>
                 <el-table-column label="关联异常" width="96" align="center">
                   <template #default="{ row }">
@@ -1359,7 +1332,7 @@ onMounted(async () => {
                     <span v-else class="zpy-eyebrow">0</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="rawJson 原值摘要" min-width="340" show-overflow-tooltip>
+                <el-table-column label="导入内容摘要" min-width="340" show-overflow-tooltip>
                   <template #default="{ row }">
                     <span class="raw-preview-text">{{ stagingPreview(row) || '-' }}</span>
                   </template>
@@ -1391,7 +1364,8 @@ onMounted(async () => {
       <!-- 吸底操作栏 -->
       <div class="bottom-action-bar zpy-card">
         <div class="precheck-status">
-          <template v-if="(batch?.blockerCount ?? 0) > 0 || (batch?.openWarningCount ?? 0) > 0">
+          <span v-if="isLocked">本批材料已锁定，可查看校准结果和审批记录。</span>
+          <template v-else-if="(batch?.blockerCount ?? 0) > 0 || (batch?.openWarningCount ?? 0) > 0">
             <span class="precheck-dot is-warning"></span>
             <span>
               提交前预检提示：尚有
@@ -1402,7 +1376,7 @@ onMounted(async () => {
           </template>
           <template v-else>
             <span class="precheck-dot is-ok"></span>
-            <span>规则预检状态良好：无未消除阻断问题、无未说明提示（提交仍需服务端复核员工底表非空）</span>
+            <span>当前没有阻断问题或未说明的提示。提交前请确认员工底表已导入。</span>
           </template>
         </div>
         <div class="bottom-actions">
@@ -1416,7 +1390,7 @@ onMounted(async () => {
             重新运行规则
           </el-button>
           <el-button type="primary" class="go-calibration-btn" data-testid="go-calibration-btn" @click="goCalibration">
-            进入校准工作台
+            {{ isLocked ? '查看校准与审批' : '进入校准工作台' }}
           </el-button>
         </div>
       </div>
@@ -1436,8 +1410,8 @@ onMounted(async () => {
     <!-- ACK 弹窗 -->
     <el-dialog
       v-model="ackDialogVisible"
-      title="填写核实说明（ACK）"
-      width="560px"
+      title="填写核实说明"
+      width="min(560px, 94vw)"
       :close-on-click-modal="false"
       data-testid="ack-dialog"
       class="ack-dialog"
@@ -1446,8 +1420,8 @@ onMounted(async () => {
         <div class="ack-issue-summary soft-panel">
           <div class="ack-summary-top">
             <el-tag :type="severityTag(ackIssue.severity)" size="small">{{ severityLabel(ackIssue.severity) }}</el-tag>
-            <span class="zpy-num rule-code-text">{{ ackIssue.ruleCode }}</span>
-            <span v-if="ackIssue.bizKey" class="zpy-eyebrow">关联键：{{ ackIssue.bizKey }}</span>
+            <span class="zpy-num rule-code-text">{{ ackIssue.ruleName || ruleNameLabel(ackIssue.ruleCode) }}</span>
+            <span v-if="ackIssue.bizKey" class="zpy-eyebrow">涉及对象 {{ issueSubject(ackIssue.bizKey) }}</span>
           </div>
           <p class="ack-detail-text">{{ ackIssue.detail }}</p>
         </div>
@@ -1488,11 +1462,11 @@ onMounted(async () => {
     </el-dialog>
 
     <!-- 原始行抽屉 -->
-    <el-drawer v-model="rawDrawerVisible" :title="rawDrawerTitle" size="780px" class="raw-rows-drawer" data-testid="raw-rows-drawer">
+    <el-drawer append-to-body v-model="rawDrawerVisible" :title="rawDrawerTitle" size="min(780px, 100%)" class="raw-rows-drawer" data-testid="raw-rows-drawer">
       <div v-if="rawDrawerIssue" class="drawer-issue-context soft-panel">
         <div class="ack-summary-top">
           <el-tag :type="severityTag(rawDrawerIssue.severity)" size="small">{{ severityLabel(rawDrawerIssue.severity) }}</el-tag>
-          <b class="zpy-num">{{ rawDrawerIssue.ruleCode }}</b>
+          <b class="zpy-num">{{ rawDrawerIssue.ruleName || ruleNameLabel(rawDrawerIssue.ruleCode) }}</b>
           <span class="zpy-eyebrow">规则位置：{{ rawDrawerIssue.sheetName || '-' }} 第 {{ rawDrawerIssue.rowIndex ?? '-' }} 行</span>
         </div>
         <p class="ack-detail-text">{{ rawDrawerIssue.detail }}</p>
@@ -1514,7 +1488,7 @@ onMounted(async () => {
           v-if="rawDrawerMissingIds.length > 0"
           type="info"
           :closable="false"
-          :title="`部分关联暂存行（ID: ${rawDrawerMissingIds.join(', ')}）不在当前账号数据范围内或未找到`"
+          :title="`有 ${rawDrawerMissingIds.length} 行记录不在当前账号数据范围内或未找到`"
           class="section-alert"
         />
 
@@ -1522,7 +1496,7 @@ onMounted(async () => {
           <el-table :data="relatedRows" max-height="480" row-key="stagingRowId" data-testid="related-row-page">
             <el-table-column prop="sheetName" label="工作表" />
             <el-table-column prop="rowIndex" label="源行号" />
-            <el-table-column prop="stagingRowId" label="暂存 ID" />
+            <el-table-column prop="stagingRowId" label="记录编号" />
           </el-table>
           <el-pagination :total="relatedCount" :page-size="50" :current-page="relatedPage"
             layout="total, prev, pager, next" @current-change="pageRelated" />
@@ -1533,37 +1507,18 @@ onMounted(async () => {
               <div class="raw-row-title">
                 <el-tag size="small" effect="plain">{{ row.entityType ? entityLabel(asText(row.entityType)) : '暂存行' }}</el-tag>
                 <b>{{ row.sheetName || '-' }}!第 {{ row.rowIndex ?? '-' }} 行</b>
-                <span class="zpy-eyebrow">（含表头第 {{ row.rowIndex ?? '-' }} 行 · 暂存 ID <span class="zpy-num">{{ row.id }}</span>）</span>
+                <span class="zpy-eyebrow">（行号包含表头）</span>
               </div>
-              <span class="zpy-eyebrow">业务键：<span class="zpy-num">{{ row.bizKey || rowEmployeeNo(row) || '-' }}</span></span>
+              <span class="zpy-eyebrow">涉及对象 <span class="zpy-num">{{ row.bizKey || rowEmployeeNo(row) || '-' }}</span></span>
             </div>
 
-            <div class="raw-parsed-grid">
-              <div class="raw-col">
-                <div class="col-caption">raw_json 原始单元格值（原样保留）</div>
-                <table class="kv-table">
-                  <tbody>
-                    <tr v-for="entry in rawEntries(row)" :key="entry.key" :class="{ 'is-highlight': isHighlightedField(entry.key) }">
-                      <td class="kv-key">{{ entry.key }}</td>
-                      <td class="kv-value">{{ entry.value === '' ? '（空）' : entry.value }}</td>
-                    </tr>
-                    <tr v-if="rawEntries(row).length === 0">
-                      <td colspan="2" class="zpy-eyebrow">rawJson 为空对象</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-              <div class="parsed-col">
-                <div class="col-caption">parsed_json 解析与枚举映射结果</div>
-                <pre class="json-pre">{{ prettyJson(row.parsedJson) }}</pre>
-              </div>
-            </div>
+            <InventoryRowFacts :row="row" :highlight="rawDrawerIssue?.fieldName" :directory="directory" />
           </div>
         </template>
 
         <el-empty
           v-else-if="!rawDrawerLoading && !rawDrawerError"
-          :description="rawDrawerIssue ? '该问题为全局/汇总统计类异常，未关联具体暂存行，可在「原始暂存行预览」中查看底表' : '未找到对应的暂存行数据'"
+          :description="rawDrawerIssue ? '该问题为全局/汇总统计类异常，未关联具体暂存行，可在「导入明细」中查看底表' : '未找到对应的暂存行数据'"
           :image-size="88"
           data-testid="raw-drawer-empty"
         />
@@ -1571,7 +1526,7 @@ onMounted(async () => {
     </el-drawer>
 
     <!-- 对账差异工号明细抽屉 -->
-    <el-drawer v-model="reconcileDetailVisible" title="部门岗位员工工号明细" size="680px" data-testid="reconcile-detail-drawer">
+    <el-drawer append-to-body v-model="reconcileDetailVisible" title="部门岗位员工工号明细" size="min(680px, 100%)" data-testid="reconcile-detail-drawer">
       <template v-if="reconcileDetailTarget">
         <div class="soft-panel rec-detail-summary">
           <div>{{ reconcileDetailTarget.orgName }}（{{ reconcileDetailTarget.orgCode }}） · {{ reconcileDetailTarget.positionName }}（{{ reconcileDetailTarget.positionCode }}）</div>
@@ -1593,7 +1548,7 @@ onMounted(async () => {
               <el-table-column label="绩效 / 潜力" min-width="130">
                 <template #default="{ row }">
                   <span class="zpy-num">
-                    {{ pickFirst(asRecord(row.rawJson), ['绩效等级']) ?? '-' }} / {{ pickFirst(asRecord(row.rawJson), ['潜力等级']) ?? '-' }}
+                    {{ inventoryFields(row).find(f => f.label === '绩效等级')?.preview ?? '-' }} / {{ inventoryFields(row).find(f => f.label === '潜力等级')?.preview ?? '-' }}
                   </span>
                 </template>
               </el-table-column>
@@ -2169,62 +2124,6 @@ onMounted(async () => {
   align-items: center;
   gap: 8px;
   font-size: 13px;
-}
-
-.raw-parsed-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  gap: 14px;
-}
-
-.col-caption {
-  font-size: 12px;
-  color: var(--zpy-ink-3);
-  margin-bottom: 6px;
-}
-
-.kv-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-
-.kv-table td {
-  border: 1px solid var(--zpy-line);
-  padding: 6px 8px;
-  vertical-align: top;
-  word-break: break-word;
-}
-
-.kv-table tr.is-highlight td {
-  background: var(--zpy-danger-soft);
-  color: var(--zpy-danger);
-  font-weight: 600;
-}
-
-.kv-key {
-  width: 38%;
-  background: var(--zpy-surface-2);
-  color: var(--zpy-ink-2);
-}
-
-.kv-value {
-  color: var(--zpy-ink);
-}
-
-.json-pre {
-  margin: 0;
-  padding: 10px;
-  background: var(--zpy-surface-2);
-  border: 1px solid var(--zpy-line);
-  border-radius: 8px;
-  font-family: var(--zpy-font-mono);
-  font-size: 11px;
-  line-height: 1.5;
-  max-height: 360px;
-  overflow: auto;
-  white-space: pre-wrap;
-  word-break: break-all;
 }
 
 .rec-detail-summary {
