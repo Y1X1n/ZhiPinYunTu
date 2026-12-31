@@ -1926,8 +1926,7 @@ onBeforeUnmount(() => {
 
 @media (max-width: 1360px) {
   .ai-three-col {
-    grid-template-columns: repeat(3, minmax(300px, 1fr));
-    overflow-x: auto;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
   }
 }
 </style>

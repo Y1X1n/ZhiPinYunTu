@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { provideLogoutCheck } from '../components/talent/useUnsavedChanges';
 import { ElMessage } from 'element-plus';
 import { clearAuth, getUser } from '@zpy/shared';
 import { roleLabel as talentRoleLabel } from '../components/talent/coach/coachShared';
@@ -66,7 +67,8 @@ const talentMenuGroups = computed<MenuGroup[]>(() => {
   }
   return groups;
 });
-const allVisibleGroups = computed<MenuGroup[]>(() => [...talentMenuGroups.value, ...menuGroups]);
+const talentMode = computed(() => route.path.startsWith('/talent/') && talentMenuGroups.value.length > 0);
+const allVisibleGroups = computed(() => talentMode.value ? talentMenuGroups.value : [...talentMenuGroups.value, ...menuGroups]);
 const allVisibleMenuItems = computed<MenuItem[]>(() => [
   ...talentMenuGroups.value.flatMap((g) => g.items),
   ...menuItems,
@@ -133,7 +135,9 @@ const roleLabel = computed(() => {
 });
 
 // 退出登录（ACC-02）：清除本地 token / 用户信息并回到登录页
-function onLogout(): void {
+const canLogout = provideLogoutCheck();
+async function onLogout(): Promise<void> {
+  if (!await canLogout()) return;
   talentStore.clear();
   clearAuth();
   ElMessage.success('已退出登录');
@@ -172,6 +176,14 @@ const pageTitle = computed(() => (typeof route.meta.title === 'string' ? route.m
             </el-menu-item>
           </el-menu>
         </section>
+        <details v-if="talentMode" class="recruiting">
+          <summary>招聘与企业管理</summary>
+          <el-menu :default-active="activeMenu" router class="layout-menu" @select="menuOpen = false">
+            <el-menu-item v-for="item in menuGroups.flatMap(group => group.items)" :key="item.path" :index="item.path">
+              {{ item.title }}
+            </el-menu-item>
+          </el-menu>
+        </details>
         <div class="layout-nav-foot">
           <el-menu :default-active="activeMenu" router class="layout-menu" @select="menuOpen = false">
             <el-menu-item v-for="item in footMenu" :key="item.path" :index="item.path">
@@ -205,7 +217,7 @@ const pageTitle = computed(() => (typeof route.meta.title === 'string' ? route.m
       </el-header>
       <el-main class="layout-main">
         <div class="page-stage">
-          <router-view />
+          <router-view :key="route.path.startsWith('/talent/') ? route.path : undefined" />
         </div>
       </el-main>
     </el-container>
@@ -452,4 +464,8 @@ const pageTitle = computed(() => (typeof route.meta.title === 'string' ? route.m
   .layout-title { font-size: 16px; white-space: normal; }
   .user-avatar, .user-meta { display: none; }
 }
+.recruiting { border-top: 1px solid var(--zpy-line); margin: 12px 0 0; }
+.recruiting summary { padding: 14px 10px; font-size: 14px; color: var(--zpy-ink-2); cursor: pointer; }
+.layout-nav .menu-group { margin-bottom: 12px; }
+.layout-nav .menu-group-label { color: var(--zpy-ink-2); }
 </style>

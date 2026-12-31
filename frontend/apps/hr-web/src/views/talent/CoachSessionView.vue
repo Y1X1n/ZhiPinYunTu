@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useUnsavedChanges } from '../../components/talent/useUnsavedChanges';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { ComponentPublicInstance } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -139,6 +140,11 @@ const { isRecording, elapsedSeconds, startRecording, stopRecording, cancelRecord
     voiceNotice.value = '';
   },
 });
+const canDiscardQuestion = useUnsavedChanges(
+  () => !!draftText.value.trim() || !!lastRecordedBlob.value || isRecording.value,
+  () => sending.value || transcribing.value || finishing.value || aborting.value,
+  '本轮还有未发送的提问或录音，继续会丢失这些内容。',
+);
 const canSend = computed(() =>
   canOperate.value &&
   !sending.value &&
@@ -148,7 +154,7 @@ const canSend = computed(() =>
   draftText.value.trim().length <= 2000 &&
   turnCount.value < maxTurns.value,
 );
-const canFinish = computed(() => canOperate.value && turnCount.value >= 2 && !finishing.value && !sending.value);
+const canFinish = computed(() => canOperate.value && turnCount.value >= 2 && !finishing.value && !sending.value && !isRecording.value && !transcribing.value);
 const finishDisabledReason = computed(() => {
   if (turnCount.value < 2) return `至少完成 2 轮有效提问后才能生成反馈报告（当前 ${turnCount.value} 轮），不足 2 轮可选择放弃对练`;
   if (turnCount.value >= maxTurns.value && isActiveStatus.value) return '已达最大轮次';
@@ -554,7 +560,7 @@ async function handleRecordingComplete(result: WavRecordingResult): Promise<void
 }
 
 async function startVoiceRecording(): Promise<void> {
-  if (transcribing.value || sending.value || isRecording.value) return;
+  if (isRecording.value || !await canDiscardQuestion()) return;
   voiceError.value = '';
   voiceNotice.value = '';
   transcribeError.value = '';
@@ -611,7 +617,7 @@ function restoreRawAsr(): void {
 }
 
 async function finishSession(): Promise<void> {
-  if (turnCount.value < 2 || finishing.value) return;
+  if (!canFinish.value || !await canDiscardQuestion()) return;
   finishing.value = true;
   actionError.value = '';
   try {
@@ -627,6 +633,8 @@ async function finishSession(): Promise<void> {
         throw err;
       }
     }
+    draftText.value = '';
+    lastRecordedBlob.value = null;
     router.push(`/talent/coach/${sessionId.value}/report`);
   } catch (err) {
     actionError.value = errMessage(err);
@@ -636,10 +644,10 @@ async function finishSession(): Promise<void> {
 }
 
 async function abortSession(): Promise<void> {
-  if (aborting.value) return;
+  if (aborting.value || sending.value || finishing.value || transcribing.value || isRecording.value) return;
   try {
     await ElMessageBox.confirm(
-      '放弃后本场对练不会生成评分报告，已产生的文字与录音仅保留备查且不计分。确认放弃本场对练？',
+      '放弃后本场对练将丢失未发送的提问，不会生成评分报告，已产生的文字与录音仅保留备查且不计分。确认放弃本场对练？',
       '放弃对练确认',
       {
         type: 'warning',
@@ -666,6 +674,8 @@ async function abortSession(): Promise<void> {
         throw err;
       }
     }
+    draftText.value = '';
+    lastRecordedBlob.value = null;
     ElMessage.info('已放弃本场对练（不评分）');
     router.push('/talent/coach');
   } catch (err) {
@@ -1057,7 +1067,7 @@ onMounted(() => {
               maxlength="2000"
               show-word-limit
               resize="vertical"
-              :disabled="!canOperate || sending"
+              :disabled="!canOperate || sending || transcribing || isRecording || finishing || aborting"
               placeholder="输入您的面试提问（Ctrl + Enter 发送）；也可点击右侧麦克风录音，转写确认后再发送…"
               data-testid="coach-question-input"
               @keydown.ctrl.enter.prevent="submitCurrentTurn"

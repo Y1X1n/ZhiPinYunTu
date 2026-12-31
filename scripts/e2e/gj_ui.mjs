@@ -105,7 +105,21 @@ try{
         await menu.getByText(must[0],{exact:true}).first().waitFor({state:'attached'});
         for(const [i,title] of must.entries()) check(await menu.getByText(title,{exact:true}).count()>0,role+'-menu-'+i);
         for(const [i,title] of forbidden.entries()) check(await menu.getByText(title,{exact:true}).count()===0,role+'-hidden-'+i);
+        if(role==='hr'){
+          step='approval-filter';
+          await page.getByTestId('todo-inv-approve').click();
+          await page.waitForURL(u=>u.pathname==='/talent/inventory' && u.searchParams.get('status')==='PENDING_APPROVAL');
+          check((await page.getByTestId('batch-status-filter').innerText()).includes('待审批'),step);
+          await page.getByTestId('reset-batch-filter-btn').click();
+          await page.waitForURL(u=>!u.searchParams.has('status'));
+          check(!(await page.getByTestId('batch-status-filter').innerText()).includes('待审批'),'approval-filter-clear');
+        }
         if(role==='interviewer'){
+          step='practice-filter';
+          check(!await page.getByTestId('todo-inv-all').count(),'interviewer-no-inventory-todo');
+          await page.getByTestId('todo-coach-active').click();
+          await page.waitForURL(u=>u.searchParams.get('status')==='IN_PROGRESS');
+          check((await page.getByTestId('history-status-filter').innerText()).includes('进行中'),step);
           step='inventory-guard';
           await page.goto(hr+'/talent/inventory');
           await page.waitForURL(u=>u.pathname!=='/talent/inventory');
@@ -166,11 +180,28 @@ try{
     await rows.nth(49).waitFor({state:'attached'});
     check(JSON.stringify(await ids())===JSON.stringify(first),'duplicate-back');
   }));
-  await section('DEVELOPMENT',()=>session('hr',async(_,visit)=>{
+  await section('DEVELOPMENT',()=>session('hr',async(page,visit)=>{
     await visit('/talent/development',['正式','意愿'],'overview');
+    step='development-scope';
+    await page.waitForFunction(()=>document.querySelector('[data-testid=development-stats] strong')?.innerText.match(/^\d+$/));
+    const totals=await page.getByTestId('development-stats').locator('strong').evaluateAll(els=>els.map(el=>Number(el.innerText)));
+    check(totals.length===4 && totals[0]>100 && totals[0]===totals[1]+totals[2]+totals[3],step);
+    await page.getByTestId('development-stats').getByRole('button',{name:/核心证据不足/}).click();
+    await page.waitForFunction(n=>document.querySelector('.filter-meta')?.innerText.includes('共 '+n+' 名员工'),totals[3]);
+    check((await page.getByTestId('evidence-level-filter').innerText()).includes('核心证据不足'),'development-scope-filter');
     await visit('/talent/development/'+run.employeeId,['证据','项目经历'],'evidence');
     await visit('/talent/knowledge',['STAR','锚点'],'knowledge');
     await visit('/talent/rules',['规则','权重'],'rules');
+    for(const [tab,label] of [['对练反馈权重','综合得分'],['发展证据要求','不同证据条件下的判断']]){
+      step='trial-'+label;
+      await page.getByRole('tab',{name:tab}).click();
+      await page.getByTestId('rule-trial-btn').click();
+      const drawer=page.getByTestId('trial-result-drawer');
+      await drawer.getByText(label,{exact:true}).waitFor();
+      check(!/companyId|dimensionScores|weightSum|minOfficialEvals/.test(await drawer.innerText()),step);
+      await page.keyboard.press('Escape');
+      await drawer.waitFor({state:'hidden'});
+    }
     await visit('/talent/access',['角色','范围'],'access');
   }));
   await section('AUDIT',()=>session('admin',async(page,visit)=>{

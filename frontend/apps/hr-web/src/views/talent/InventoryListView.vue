@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import type { InventoryBatch, InventorySamplePackage } from '../../api/inventory';
 import {
@@ -9,6 +9,7 @@ import {
   listInventorySamples,
 } from '../../api/inventory';
 import { getOrgTree } from '../../api/talentMember';
+import { demoBuild } from '../../components/talent/delivery';
 import { useTalentStore } from '../../stores/talent';
 import {
   BATCH_STATUS_OPTIONS,
@@ -23,19 +24,29 @@ import {
 } from '../../components/talent/inventory/inventoryMeta';
 import type { FlatOrgOption } from '../../components/talent/inventory/inventoryMeta';
 
+const route = useRoute();
 const router = useRouter();
 const talentStore = useTalentStore();
 
+const restored = talentStore.takeListFilters(route.path);
+const initialStatus = BATCH_STATUS_OPTIONS.find(item => item.value === (restored.status ?? route.query.status))?.value ?? '';
 const batches = ref<InventoryBatch[]>([]);
 const total = ref(0);
-const page = ref(1);
-const pageSize = ref(20);
+const page = ref(Number(restored.page) || 1);
+const pageSize = ref(Number(restored.size) || 20);
 const loading = ref(false);
 const loadError = ref('');
-const statusFilter = ref('');
-const keywordInput = ref('');
-const keywordApplied = ref('');
-const pendingApprovalTotal = ref(0);
+const statusFilter = ref(initialStatus);
+const keywordInput = ref(String(restored.keyword ?? ''));
+const keywordApplied = ref(keywordInput.value);
+onBeforeRouteLeave(to => {
+  if (to.path.startsWith('/talent/inventory/')) {
+    talentStore.listReturn = { path: route.path, filters: {
+      page: page.value, size: pageSize.value, status: statusFilter.value, keyword: keywordApplied.value,
+    } };
+  }
+});
+const pendingApprovalTotal = ref<number | null>(null);
 const pendingCountLoading = ref(false);
 
 const canCreate = computed(() => talentStore.hasPerm('inv:import'));
@@ -52,7 +63,9 @@ const emptyDescription = computed(() => {
     : '当前数据范围内暂无盘点批次';
 });
 
+let listRequest = 0;
 async function loadBatches(): Promise<void> {
+  const request = ++listRequest;
   loading.value = true;
   loadError.value = '';
   try {
@@ -63,25 +76,27 @@ async function loadBatches(): Promise<void> {
     if (statusFilter.value) params.status = statusFilter.value;
     if (keywordApplied.value) params.keyword = keywordApplied.value;
     const res = await listInventoryBatches(params);
+    if (request !== listRequest) return;
     batches.value = asArray<Record<string, unknown>>(res.items).map(normalizeBatch);
     total.value = res.total ?? 0;
   } catch (err) {
+    if (request !== listRequest) return;
     batches.value = [];
     total.value = 0;
     loadError.value = errText(err);
   } finally {
-    loading.value = false;
+    if (request === listRequest) loading.value = false;
   }
 }
 
 async function loadPendingApprovalCount(): Promise<void> {
-  if (!canApprove.value) return;
+  if (!canApprove.value || pendingCountLoading.value) return;
   pendingCountLoading.value = true;
   try {
     const res = await listInventoryBatches({ status: 'PENDING_APPROVAL', page: 1, pageSize: 1 });
     pendingApprovalTotal.value = res.total ?? 0;
   } catch {
-    pendingApprovalTotal.value = 0;
+    pendingApprovalTotal.value = null;
   } finally {
     pendingCountLoading.value = false;
   }
@@ -93,8 +108,13 @@ function applyFilters(): void {
   void loadBatches();
 }
 
+function syncStatus() {
+  void router.replace({ query: { ...route.query, status: statusFilter.value || undefined } });
+}
+
 function resetFilters(): void {
   statusFilter.value = '';
+  syncStatus();
   keywordInput.value = '';
   keywordApplied.value = '';
   page.value = 1;
@@ -102,12 +122,15 @@ function resetFilters(): void {
 }
 
 function onStatusChange(): void {
+  syncStatus();
   page.value = 1;
   void loadBatches();
 }
 
 function filterPendingApprovals(): void {
+  keywordApplied.value = keywordInput.value = '';
   statusFilter.value = 'PENDING_APPROVAL';
+  syncStatus();
   page.value = 1;
   void loadBatches();
 }
@@ -125,6 +148,16 @@ function onPageSizeChange(nextSize: number): void {
 
 function goBatch(row: { id: number }, target: 'import' | 'analysis' | 'calibration'): void {
   void router.push(`/talent/inventory/${row.id}/${target}`);
+}
+
+function batchAction(row: InventoryBatch) {
+  if (row.status === 'PENDING_APPROVAL') {
+    if (row.submittedBy === talentStore.context?.userId) return '跟踪审批';
+    if (canApprove.value) return '审批处理';
+    return '查看审批';
+  }
+  if (row.status === 'APPROVED' || row.status === 'ARCHIVED') return '查看结果';
+  return talentStore.hasPerm('inv:calibrate') ? '校准审批' : '查看校准';
 }
 
 // ---------------- 新建批次对话框 ----------------
@@ -203,7 +236,7 @@ async function openCreateDialog(): Promise<void> {
   createDialogVisible.value = true;
 
   void loadOrgOptions();
-  if (!samplesLoaded.value) void loadSamples();
+  if (demoBuild && !samplesLoaded.value) void loadSamples();
 }
 
 function onScopeModeChange(): void {
@@ -279,17 +312,16 @@ onMounted(async () => {
   <div class="inventory-list-page page-stage">
     <div class="page-head">
       <div class="page-head-main">
-        <div class="zpy-eyebrow page-eyebrow">人才盘点 · GJ-INV</div>
         <h2 class="page-head-title zpy-display">人才盘点批次</h2>
         <p class="page-head-desc">
-          归集盘点底表与编制材料，执行确定性规则检查、梯队分布分析与多人校准审批。当前数据范围：{{ scopeText }}。
+          {{ scopeText }} · 选择批次查看材料、分析分布或核对审批结果。
         </p>
       </div>
       <div class="page-head-actions">
         <el-badge
           v-if="canApprove"
-          :value="pendingApprovalTotal"
-          :hidden="pendingApprovalTotal === 0 && !pendingCountLoading"
+          :value="pendingApprovalTotal ?? 0"
+          :hidden="!pendingApprovalTotal || pendingCountLoading"
           :max="99"
           class="pending-badge"
           type="warning"
@@ -353,111 +385,37 @@ onMounted(async () => {
     </div>
 
     <div class="zpy-card table-card">
-      <el-table
-        v-loading="loading"
-        :data="batches"
-        row-key="id"
-        class="inventory-batch-table"
-        data-testid="inventory-batch-table"
-      >
-        <template #empty>
-          <el-empty :description="emptyDescription" :image-size="96" data-testid="batches-empty">
-            <el-button v-if="canCreate" type="primary" @click="openCreateDialog">新建批次</el-button>
-          </el-empty>
-        </template>
-
-        <el-table-column label="批次号" min-width="165" show-overflow-tooltip>
-          <template #default="{ row }">
-            <button type="button" class="batch-no-link zpy-num" @click="goBatch(row, 'import')">
-              {{ row.batchNo || '-' }}
-            </button>
-          </template>
-        </el-table-column>
-
-        <el-table-column prop="title" label="批次标题" min-width="200" show-overflow-tooltip />
-
-        <el-table-column label="盘点范围" min-width="150">
-          <template #default="{ row }">
-            <el-tag v-if="row.scopeOrgId === null || row.scopeOrgId === undefined" type="primary" effect="light">
-              全公司
-            </el-tag>
-            <el-tag v-else type="info" effect="plain" :title="`部门 ID：${row.scopeOrgId}`">
-              {{ row.scopeOrgName || `部门 #${row.scopeOrgId}` }}
-            </el-tag>
-          </template>
-        </el-table-column>
-
-        <el-table-column prop="periodLabel" label="周期" width="124">
-          <template #default="{ row }">
-            <span class="mono-period">{{ row.periodLabel || '-' }}</span>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="修订版" width="96" align="center">
-          <template #default="{ row }">
-            <span class="revision-text zpy-num">R{{ row.currentRevision }}</span>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="状态" width="122">
-          <template #default="{ row }">
-            <el-tag :type="batchStatusTag(row.status)" effect="light">{{ batchStatusLabel(row.status) }}</el-tag>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="阻断 / 提示" width="148">
-          <template #default="{ row }">
-            <div class="issue-counts zpy-num">
-              <span :class="{ 'num-danger': (row.blockerCount ?? 0) > 0 }">{{ row.blockerCount ?? 0 }}</span>
-              <span class="sep">/</span>
-              <span :class="{ 'num-warning': (row.warningCount ?? 0) > 0 }">{{ row.warningCount ?? 0 }}</span>
+      <div v-loading="loading" class="batches" data-testid="inventory-batch-table" role="list" aria-label="盘点批次">
+        <div v-for="row in batches" :key="row.id" class="batch" role="listitem">
+          <div>
+            <div class="batch-title">
+              <button class="batch-title-link" type="button" @click="goBatch(row, 'import')">{{ row.title || row.batchNo }}</button>
+              <el-tag :type="batchStatusTag(row.status)" size="small">{{ batchStatusLabel(row.status) }}</el-tag>
             </div>
-            <div v-if="row.openWarningCount !== undefined" class="open-warning-sub">
-              未说明 <span class="zpy-num">{{ row.openWarningCount }}</span>
-            </div>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="更新时间" width="158">
-          <template #default="{ row }">
-            <span class="time-text zpy-num">{{ fmtDateTime(row.updatedAt) }}</span>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="操作" fixed="right" width="276">
-          <template #default="{ row }">
-            <div class="row-actions">
-              <el-button
-                size="small"
-                class="btn-go-import"
-                :data-testid="`batch-import-${row.id}`"
-                @click="goBatch(row, 'import')"
-              >
-                导入检查
-              </el-button>
-              <el-button
-                size="small"
-                class="btn-go-analysis"
-                :data-testid="`batch-analysis-${row.id}`"
-                @click="goBatch(row, 'analysis')"
-              >
-                分布分析
-              </el-button>
-              <el-button
-                size="small"
-                :type="row.status === 'PENDING_APPROVAL' && canApprove ? 'primary' : 'default'"
-                :plain="!(row.status === 'PENDING_APPROVAL' && canApprove)"
-                class="btn-go-calibration"
-                :data-testid="`batch-calibration-${row.id}`"
-                @click="goBatch(row, 'calibration')"
-              >
-                {{ row.status === 'PENDING_APPROVAL' && canApprove ? '审批处理' : '校准审批' }}
-              </el-button>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
-
+            <div class="mini">{{ row.scopeOrgId == null ? '全公司' : row.scopeOrgName || '授权部门' }} · {{ row.periodLabel }} · {{ row.batchNo }}</div>
+          </div>
+          <div class="quality">
+            <span v-if="!row.currentRevision">尚未上传材料</span>
+            <span v-else-if="row.blockerCount" class="num-danger">{{ row.blockerCount }} 项阻断</span>
+            <span v-else-if="row.openWarningCount" class="num-warning">{{ row.openWarningCount }} 项待说明</span>
+            <span v-else-if="row.blockerCount == null || row.openWarningCount == null">请核对材料</span>
+            <span v-else>无待处理问题</span>
+            <span v-if="row.currentRevision" class="mini">材料第 {{ row.currentRevision }} 版 · 提示 {{ row.warningCount ?? '—' }}</span>
+          </div>
+          <div class="stamp mini">更新于 {{ fmtDateTime(row.updatedAt) }}</div>
+          <div class="batch-actions">
+            <el-button size="small" :data-testid="`batch-import-${row.id}`" @click="goBatch(row,'import')"
+              :type="!row.currentRevision || row.blockerCount || row.openWarningCount ? 'primary' : 'default'" plain>导入检查</el-button>
+            <el-button size="small" :data-testid="`batch-analysis-${row.id}`" @click="goBatch(row,'analysis')">分布分析</el-button>
+            <el-button size="small" :data-testid="`batch-calibration-${row.id}`" @click="goBatch(row,'calibration')"
+              :type="batchAction(row) === '审批处理' ? 'primary' : 'default'">{{ batchAction(row) }}</el-button>
+          </div>
+        </div>
+        <el-empty v-if="!loading && !loadError && !batches.length" :description="emptyDescription" :image-size="75" data-testid="batches-empty">
+          <el-button v-if="keywordApplied || statusFilter" @click="resetFilters">显示全部批次</el-button>
+          <el-button v-else-if="canCreate" type="primary" @click="openCreateDialog">新建批次</el-button>
+        </el-empty>
+      </div>
       <div class="pagination-bar">
         <el-pagination
           background
@@ -476,7 +434,7 @@ onMounted(async () => {
     <el-dialog
       v-model="createDialogVisible"
       title="新建人才盘点批次"
-      width="600px"
+      append-to-body width="min(600px, 94vw)"
       :close-on-click-modal="false"
       class="create-batch-dialog"
       data-testid="create-batch-dialog"
@@ -536,7 +494,7 @@ onMounted(async () => {
           </div>
         </el-form-item>
 
-        <el-form-item label="同时载入受控测试包（可选）">
+        <el-form-item v-if="demoBuild" label="同时载入演示数据（可选）">
           <el-select
             v-model="createForm.samplePackageCode"
             clearable
@@ -655,71 +613,28 @@ onMounted(async () => {
   padding: 8px 20px 20px;
 }
 
-.batch-no-link {
-  appearance: none;
-  background: none;
-  border: none;
-  padding: 0;
-  color: var(--zpy-accent);
-  font-size: 13px;
-  cursor: pointer;
-  text-align: left;
+.batches { min-height: 92px; }
+.batch { display: grid; align-items: center; grid-template-columns: minmax(0,1fr) 152px 136px auto; gap: 12px; padding: 16px 0;
+  overflow-wrap: anywhere; font-size: 14px; border-bottom: 1px solid var(--zpy-line); }
+.batch-title,.batch-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.batch-title-link { appearance: none; border: none; padding: 0; font: inherit; font-weight: 600; color: var(--zpy-ink);
+  cursor: pointer; text-align: left; background: none; overflow-wrap: anywhere; }
+.batch-title-link:hover { text-decoration: underline; color: var(--zpy-accent); }
+.batch-actions .el-button { margin: 0; }
+.mini { display: block; color: var(--zpy-ink-2); font-size: 12px; margin-top: 5px; line-height: 1.6; }
+.num-danger { color: var(--zpy-danger); }
+.num-warning { color: var(--zpy-warning); }
+@media (max-width: 1160px) {
+  .batch { grid-template-columns: minmax(0,1fr) 150px auto; }
+  .stamp { grid-column: 1 / -1; order: 2; margin: -8px 0 0; }
 }
-
-.batch-no-link:hover {
-  text-decoration: underline;
+@media (max-width: 988px) {
+  .batch { grid-template-columns: 1fr; gap: 8px; }
+  .stamp { order: 0; margin: 0; }
+  .quality { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+  .filter-left, .keyword-input { max-width: 100%; }
+  .batch-actions { gap: 4px; }
 }
-
-.mono-period {
-  color: var(--zpy-ink-2);
-  font-size: 13px;
-}
-
-.revision-text {
-  font-weight: 600;
-  color: var(--zpy-accent);
-}
-
-.issue-counts {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--zpy-ink);
-}
-
-.issue-counts .sep {
-  color: var(--zpy-ink-3);
-  margin: 0 5px;
-  font-weight: 400;
-}
-
-.num-danger {
-  color: var(--zpy-danger);
-}
-
-.num-warning {
-  color: var(--zpy-warning);
-}
-
-.open-warning-sub {
-  font-size: 11px;
-  color: var(--zpy-ink-3);
-}
-
-.time-text {
-  font-size: 12px;
-  color: var(--zpy-ink-2);
-}
-
-.row-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.row-actions .el-button + .el-button {
-  margin-left: 0;
-}
-
 .create-scope-hint {
   display: flex;
   flex-wrap: wrap;

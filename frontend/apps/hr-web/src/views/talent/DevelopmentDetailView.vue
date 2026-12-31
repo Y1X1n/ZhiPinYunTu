@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useUnsavedChanges } from '../../components/talent/useUnsavedChanges';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -308,6 +309,12 @@ const activeEvidenceKey = ref('');
 const isPlanEditable = computed(() => plan.value?.status === 'DRAFT' && canDraft.value);
 const showEditBar = computed(() => isPlanEditable.value);
 const isDirty = computed(() => JSON.stringify(serializeDraft(editableDraft.value)) !== savedDraftJson.value);
+const canDiscardPlan = useUnsavedChanges(
+  () => (isPlanEditable.value && (isDirty.value || !!editNote.value.trim())) ||
+    !!commSummary.value.trim() || !!commNextReviewDate.value,
+  () => savingDraft.value || confirmLoading.value || commSaving.value || createLoading.value,
+  '发展计划或沟通记录还有未保存的修改，继续操作将放弃这些修改。',
+);
 const aiStages = computed<DevStageGroup[]>(() => plan.value?.aiDraft?.stages ?? []);
 const readonlyCurrentStages = computed<DevStageGroup[]>(
   () => (plan.value?.currentDraft ?? plan.value?.aiDraft)?.stages ?? [],
@@ -601,6 +608,9 @@ function stopPolling(): void {
 
 function applyPlanModel(raw: unknown): void {
   const model = parsePlanDetail(raw);
+  editNote.value = '';
+  commSummary.value = '';
+  commNextReviewDate.value = '';
   plan.value = model;
   selectedPlanId.value = model.id || null;
   const baseDraft = model.currentDraft ?? model.aiDraft ?? parseDraft(null, 'DRAFT');
@@ -704,6 +714,7 @@ async function selectPlanById(id: number): Promise<void> {
     }
   } catch (err) {
     if (seq !== selectPlanSeq) return;
+    if (plan.value) selectedPlanId.value = plan.value.id;
     planError.value = errText(err, '加载发展建议详情失败');
   } finally {
     if (seq === selectPlanSeq) planLoading.value = false;
@@ -739,12 +750,13 @@ async function loadPlanHistory(selectLatest: boolean): Promise<void> {
   }
 }
 
-function onPlanSelectChange(val: unknown): void {
+async function onPlanSelectChange(val: unknown): Promise<void> {
   const id = asNum(val);
-  if (id !== null) void selectPlanById(id);
+  if (id !== null && id !== selectedPlanId.value && await canDiscardPlan()) await selectPlanById(id);
 }
 
-function retryPlanArea(): void {
+async function retryPlanArea(): Promise<void> {
+  if (!await canDiscardPlan()) return;
   if (plan.value?.id) {
     void selectPlanById(plan.value.id);
   } else if (selectedPlanId.value) {
@@ -756,6 +768,7 @@ function retryPlanArea(): void {
 
 async function onGeneratePlan(): Promise<void> {
   if (!employeeId.value || createLoading.value || pollingActive.value) return;
+  if (!await canDiscardPlan()) return;
   const existingDraft =
     (plan.value?.status === 'DRAFT' ? planSummaries.value.find((s) => s.id === plan.value?.id) : null) ??
     planSummaries.value.find((s) => s.status === 'DRAFT') ??
@@ -1152,6 +1165,7 @@ function changeFieldsText(fields: string[]): string {
 }
 
 async function refreshAll(): Promise<void> {
+  if (!await canDiscardPlan()) return;
   if (!talentStore.context && !talentStore.loaded) await talentStore.load();
   await Promise.all([loadPositions(), loadDetail(false)]);
   if (!plan.value) await loadPlanHistory(true);
@@ -1615,7 +1629,7 @@ onBeforeUnmount(() => {
         class="section-alert"
       >
         <template #default>
-          <el-button size="small" @click="loadPlanHistory(true)">重试历史列表</el-button>
+          <el-button size="small" @click="loadPlanHistory(!plan)">重试历史列表</el-button>
         </template>
       </el-alert>
 
@@ -1680,7 +1694,7 @@ onBeforeUnmount(() => {
         </template>
       </el-alert>
 
-      <div v-loading="planLoading" class="plan-body" :class="{ 'is-min-h': planLoading }">
+      <div v-loading="planLoading || savingDraft || createLoading" class="plan-body" :class="{ 'is-min-h': planLoading }">
         <el-empty
           v-if="!plan && !planLoading && !planError && !pollingActive"
           description="尚未生成发展建议，可确认目标岗位与证据材料后点击「生成 AI 发展建议草稿」"
@@ -1876,7 +1890,7 @@ onBeforeUnmount(() => {
                 <el-input
                   v-model="editNote"
                   maxlength="500"
-                  placeholder="本次修改说明（选填，写入修订历史 editNote）"
+                  placeholder="本次修改说明（选填，将保留在修订历史中）"
                   class="edit-note-input"
                   data-testid="edit-note-input"
                 />
@@ -2549,7 +2563,7 @@ onBeforeUnmount(() => {
           <p v-if="confirmForm.shareWithEmployee">员工可见措施正文、依据类别和沟通纪要。请在确认前移除正文中的内部评价、分数与私人信息。</p>
           <p v-else>员工暂时无法查看这份建议。</p>
         </el-form-item>
-        <el-form-item label="修改 / 定稿说明（editNote，选填）">
+        <el-form-item label="修改 / 定稿说明（选填）">
           <el-input v-model="confirmForm.editNote" maxlength="500" placeholder="说明本次定稿的主要调整或沟通重点" />
         </el-form-item>
         <el-form-item label="讨论纪要摘要（可选；无措施条目时需填写）">

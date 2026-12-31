@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { useUnsavedChanges } from '../../components/talent/useUnsavedChanges';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { ElMessage } from 'element-plus';
 import type { InventoryBatch, InventoryIssue } from '../../api/inventory';
 import {
   approveInventoryBatch,
@@ -440,17 +441,11 @@ const comparison = computed(() => {
   ];
 });
 
-async function allowDiscard() {
-  if (!dirty.value) return true;
-  try {
-    await ElMessageBox.confirm('这名员工还有未保存的修改，继续会丢失这些修改。', '放弃本次修改？', {
-      confirmButtonText: '放弃修改', cancelButtonText: '继续编辑', type: 'warning',
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
+const allowDiscard = useUnsavedChanges(
+  () => dirty.value,
+  () => savingCalibration.value || actionSubmitting.value,
+  '这名员工还有未保存的修改，继续会丢失这些修改。',
+);
 
 async function chooseEmployee(row: Record<string, unknown>) {
   if (busy.value || row === selectedRow.value || !await allowDiscard()) return;
@@ -838,26 +833,7 @@ watch(batchId, () => {
   void initLoad();
 });
 
-function canNavigate() {
-  if (savingCalibration.value || actionSubmitting.value) {
-    ElMessage.info('操作正在保存，请稍候。');
-    return false;
-  }
-  return allowDiscard();
-}
-
-function protectChanges(event: BeforeUnloadEvent) {
-  if (dirty.value) {
-    event.preventDefault();
-    event.returnValue = true;
-  }
-}
-
-onBeforeRouteLeave(canNavigate);
-onBeforeRouteUpdate((to, from) => to.params.id === from.params.id || (!busy.value && canNavigate()));
-onBeforeUnmount(() => window.removeEventListener('beforeunload', protectChanges));
 onMounted(async () => {
-  window.addEventListener('beforeunload', protectChanges);
   await talentStore.load();
   await initLoad();
 });

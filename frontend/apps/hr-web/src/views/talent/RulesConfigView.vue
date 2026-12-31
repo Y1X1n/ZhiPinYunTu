@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useUnsavedChanges } from '../../components/talent/useUnsavedChanges';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -22,8 +23,9 @@ import {
   packageStatusTag,
   toText,
 } from '../../components/talent/kb/kbMeta';
+import { evidenceLevelMeta } from '../../components/talent/dev/devUtils';
 import { fieldLabel } from '../../components/talent/inventory/inventoryFields';
-import { entityLabel, potentialLabel, readinessLabel, severityLabel } from '../../components/talent/inventory/inventoryMeta';
+import { entityLabel, potentialLabel, readinessLabel, severityLabel, ruleNameLabel } from '../../components/talent/inventory/inventoryMeta';
 import RuleParamValue from '../../components/talent/kb/RuleParamValue.vue';
 
 type RuleSetCode = 'INVENTORY' | 'COACH_SCORE' | 'DEV_GATE';
@@ -53,15 +55,15 @@ interface InventoryRuleMeta {
 const INVENTORY_RULES: InventoryRuleMeta[] = [
   {
     code: 'R01_REQUIRED_MISSING',
-    name: '必填字段/必需表缺失',
+    name: '必填内容或工作表缺失',
     defaultSeverity: 'BLOCKER',
-    desc: '检查必需文件/Sheet 是否存在；逐行检查必填列是否空白并定位到 Sheet 与行号。',
+    desc: '检查文件和工作表是否齐全，标出必填内容缺失的工作表和行号。',
     allowInfo: false,
     paramLabels: { requiredRosterFields: '必填项目' },
   },
   {
     code: 'R02_DUPLICATE_KEY',
-    name: '主键重复（工号/部门岗位组合/项目码）',
+    name: '工号、部门岗位组合或项目编号重复',
     defaultSeverity: 'BLOCKER',
     desc: '检查同一版材料中是否有重复记录，可按来源行逐一核对。',
     allowInfo: false,
@@ -206,8 +208,20 @@ const selectedRule = computed<RuleConfigRow | null>(
 );
 const isDraft = computed(() => selectedRule.value?.status === 'DRAFT');
 const isEditable = computed(() => canManage.value && isDraft.value);
+const invalidParams = ref(new Set<string>());
+const busy = computed(() => saving.value || publishing.value || copying.value || trialLoading.value);
+function checkParam(key: string, invalid: boolean) {
+  if (invalid) invalidParams.value.add(key);
+  else invalidParams.value.delete(key);
+}
 const dirty = computed(
-  () => Boolean(selectedRule.value) && JSON.stringify(draftConfig.value) !== savedConfigSnapshot.value,
+  () => invalidParams.value.size > 0 ||
+    (Boolean(selectedRule.value) && JSON.stringify(draftConfig.value) !== savedConfigSnapshot.value),
+);
+
+const canDiscard = useUnsavedChanges(
+  () => dirty.value, () => busy.value,
+  '当前规则草稿尚未保存。继续操作将放弃本次修改，已保存的版本不受影响。',
 );
 
 function normalizeRuleRow(raw: Record<string, unknown>): RuleConfigRow {
@@ -313,6 +327,7 @@ function prepareDraftConfig(ruleSet: RuleSetCode, rawConfigJson: unknown): Recor
 }
 
 function applySelectedToEditor(): void {
+  invalidParams.value.clear();
   const row = selectedRule.value;
   if (!row) {
     draftConfig.value = {};
@@ -324,7 +339,9 @@ function applySelectedToEditor(): void {
   savedConfigSnapshot.value = JSON.stringify(prepared);
 }
 
+let ruleRequest = 0;
 async function loadRules(preferId?: number): Promise<void> {
+  const request = ++ruleRequest;
   rulesLoading.value = true;
   rulesError.value = '';
   saveError.value = '';
@@ -332,6 +349,7 @@ async function loadRules(preferId?: number): Promise<void> {
   actionMessageError.value = '';
   try {
     const rawList = await listRuleConfigs(activeRuleSet.value);
+    if (request !== ruleRequest) return;
     const list = (Array.isArray(rawList) ? rawList : [])
       .filter((r): r is Record<string, unknown> => isPlainObject(r))
       .map(normalizeRuleRow)
@@ -349,20 +367,20 @@ async function loadRules(preferId?: number): Promise<void> {
     selectedRuleId.value = nextId;
     applySelectedToEditor();
   } catch (err) {
+    if (request !== ruleRequest) return;
     ruleList.value = [];
     selectedRuleId.value = undefined;
     draftConfig.value = {};
     savedConfigSnapshot.value = '';
     rulesError.value = errMessage(err, '规则配置加载失败');
   } finally {
-    rulesLoading.value = false;
+    if (request === ruleRequest) rulesLoading.value = false;
   }
 }
 
 watch(activeRuleSet, () => {
-  if (dirty.value) {
-    ElMessage.info('已切换规则集，上一规则集未保存的本地修改未写入服务端');
-  }
+  ruleList.value = [];
+  invalidParams.value.clear();
   selectedRuleId.value = undefined;
   draftConfig.value = {};
   savedConfigSnapshot.value = '';
@@ -370,18 +388,7 @@ watch(activeRuleSet, () => {
 });
 
 async function onVersionSelectChange(nextId: number | undefined): Promise<void> {
-  if (nextId === selectedRuleId.value) return;
-  if (dirty.value) {
-    try {
-      await ElMessageBox.confirm(
-        '当前草稿存在未保存的本地修改，切换版本将放弃这些修改。确定切换吗？',
-        '放弃未保存修改',
-        { type: 'warning', confirmButtonText: '放弃并切换', cancelButtonText: '继续编辑', closeOnClickModal: false },
-      );
-    } catch {
-      return;
-    }
-  }
+  if (nextId === selectedRuleId.value || !await canDiscard()) return;
   selectedRuleId.value = nextId;
   saveError.value = '';
   publishError.value = '';
@@ -550,8 +557,7 @@ function onDevGateChange(key: 'minOfficialEvals' | 'minProjects', val: number | 
 /* ------------------------------ 草稿复制 / 保存 / 发布 ------------------------------ */
 
 async function onCopyDraft(): Promise<void> {
-  if (copying.value) return;
-  if (!canManage.value) return;
+  if (!canManage.value || rulesLoading.value || !await canDiscard()) return;
   copying.value = true;
   actionMessageError.value = '';
   try {
@@ -571,7 +577,7 @@ async function onCopyDraft(): Promise<void> {
 
 async function saveDraft(opts: { silent?: boolean } = {}): Promise<boolean> {
   const row = selectedRule.value;
-  if (!row || !isDraft.value || !canManage.value) return false;
+  if (!row || !isDraft.value || !canManage.value || invalidParams.value.size || saving.value) return false;
   if (activeRuleSet.value === 'COACH_SCORE' && hasNegativeWeight.value) {
     ElMessage.warning('权重不能为负数，请修正后再保存');
     return false;
@@ -597,14 +603,13 @@ const publishDisabled = computed(
   () =>
     !canPublishPerm.value ||
     !isDraft.value ||
-    publishing.value ||
-    saving.value ||
+    busy.value || rulesLoading.value || invalidParams.value.size > 0 ||
     (activeRuleSet.value === 'COACH_SCORE' && !weightValid.value),
 );
 
 async function onPublishRule(): Promise<void> {
   const row = selectedRule.value;
-  if (!row || !canPublishPerm.value || !isDraft.value) return;
+  if (!row || publishDisabled.value) return;
   if (activeRuleSet.value === 'COACH_SCORE' && !weightValid.value) {
     ElMessage.warning('5 维权重合计必须等于 100% 才能发布');
     return;
@@ -612,8 +617,8 @@ async function onPublishRule(): Promise<void> {
   try {
     await ElMessageBox.confirm(
       dirty.value
-        ? '当前存在未保存的修改，将先自动保存草稿再发布。发布后该版本设为生效配置（isActive），旧生效版本保留为历史已发布版本。确认继续？'
-        : '发布后该版本将设为生效配置（isActive），旧生效版本保留为历史已发布版本且不影响已锁定快照。确认发布？',
+        ? '当前存在未保存的修改，将先自动保存草稿再发布。发布后该版本设为生效配置，旧生效版本保留为历史已发布版本。确认继续？'
+        : '发布后该版本将设为生效配置，旧生效版本保留为历史已发布版本且不影响已锁定快照。确认发布？',
       '发布规则配置',
       { type: 'warning', confirmButtonText: '确认发布生效', cancelButtonText: '取消', closeOnClickModal: false },
     );
@@ -694,12 +699,12 @@ function onClickTrial(): void {
 
 async function startTrialRun(batchId?: number): Promise<void> {
   const row = selectedRule.value;
-  if (!row) return;
+  if (!row || busy.value || invalidParams.value.size) return;
   let bid = batchId;
   if (activeRuleSet.value === 'INVENTORY') {
     bid = manualBatchId.value ?? selectedBatchId.value ?? batchId;
     if (!bid) {
-      ElMessage.warning('请先选择要试跑的盘点批次 batchId');
+      ElMessage.warning('请先选择要试跑的盘点批次');
       return;
     }
   }
@@ -709,7 +714,7 @@ async function startTrialRun(batchId?: number): Promise<void> {
   trialError.value = '';
   trialResult.value = null;
   lastTrialBatchId.value = bid;
-  trialContextText.value = bid ? `试跑批次 batchId = ${bid}` : '参数试算（无需盘点批次）';
+  trialContextText.value = bid ? `试跑批次编号 ${bid}` : '参数试算（无需盘点批次）';
   autoSavedBeforeTrial.value = false;
 
   try {
@@ -735,44 +740,44 @@ function retryTrial(): void {
   void startTrialRun(lastTrialBatchId.value);
 }
 
-const trialWouldCreate = computed<Record<string, unknown> | null>(() => {
-  const res = trialResult.value;
-  if (!res || !isPlainObject(res.wouldCreateIssues)) return null;
-  return res.wouldCreateIssues;
+// Adapters mirror the three rule runners. Keep unrecognised keys inside technical details.
+const trialSummaryEntries = computed(() => {
+  const res = trialResult.value ?? {};
+  const labels: Record<string, string> = {
+    revision: '导入版本', totalIssues: '发现问题', overallScore: '综合得分',
+    weightSum: '权重合计（%）', sampleCheckpointCount: '样例检查点',
+    minOfficialEvals: '最低正式评价期数', minProjects: '最少核实项目数',
+    officialEvalCount: '样例评价期数', projectCount: '样例项目数', evidenceLevel: '样例证据情况',
+  };
+  return Object.entries(labels).filter(([key]) => res[key] != null).map(([key, label]) => ({
+    key: label,
+    text: key === 'evidenceLevel' ? evidenceLevelMeta(toText(res[key])).label : toText(res[key], '—'),
+  }));
 });
 
-function issueCountOf(key: string): number {
-  const w = trialWouldCreate.value;
-  if (!w) return 0;
-  const n = Number(w[key] ?? 0);
-  return Number.isFinite(n) ? n : 0;
+function trialRows(key: string) {
+  const rows = trialResult.value?.[key];
+  return Array.isArray(rows) ? rows.filter(isPlainObject) : [];
 }
 
-const trialSummaryEntries = computed<Array<{ key: string; text: string }>>(() => {
-  const res = trialResult.value;
-  if (!res) return [];
-  const out: Array<{ key: string; text: string }> = [];
-  for (const [k, v] of Object.entries(res)) {
-    if (k === 'wouldCreateIssues') continue;
-    if (v === null || typeof v === 'number' || typeof v === 'boolean' || typeof v === 'string') {
-      out.push({ key: k, text: v === null ? 'null' : String(v) });
-    } else if (Array.isArray(v)) {
-      out.push({ key: k, text: `数组（${v.length} 项）` });
-    } else if (isPlainObject(v)) {
-      out.push({ key: k, text: `对象（${Object.keys(v).length} 个键）` });
-    }
-  }
-  return out;
-});
+const trialIssues = computed(() => trialRows('issues').map(item => ({
+  title: INVENTORY_RULES.find(rule => rule.code === item.ruleCode)?.name || ruleNameLabel(toText(item.ruleCode)) || '请核对导入内容',
+  level: severityLabel(toText(item.severity)),
+  location: [item.sheetName ? entityLabel(toText(item.sheetName)) : '', item.rowIndex == null ? '' : `第 ${item.rowIndex} 行`,
+    fieldLabel(toText(item.fieldName)), toText(item.bizKey)].filter(Boolean).join(' · '),
+  detail: toText(item.detail),
+})));
 
-const trialSampleDiffs = computed<unknown[]>(() => {
-  const res = trialResult.value;
-  if (!res) return [];
-  for (const key of ['sampleDiffs', 'samples', 'sampleIssues']) {
-    if (Array.isArray(res[key])) return res[key] as unknown[];
-  }
-  return [];
-});
+const trialDimensions = computed(() => trialRows('dimensionScores').map(item => ({
+  name: COACH_DIMENSION_OPTIONS.find(d => d.code === item.dimensionCode)?.label
+    ?? toText(item.dimensionName, '评分维度'),
+  weight: toText(item.weight, '—'), score: toText(item.adjustedScore, '—'), raw: toText(item.rawScore, '—'),
+})));
+
+const trialScenarios = computed(() => trialRows('scenarios').map(item => ({
+  name: toText(item.scenario),
+  label: evidenceLevelMeta(toText(item.evidenceLevel)).label,
+})));
 
 const trialJsonText = computed(() => (trialResult.value ? JSON.stringify(trialResult.value, null, 2) : ''));
 
@@ -817,7 +822,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <el-tabs v-model="activeRuleSet" class="rule-set-tabs" data-testid="rule-set-tabs">
+    <el-tabs v-model="activeRuleSet" :before-leave="canDiscard" class="rule-set-tabs" data-testid="rule-set-tabs">
       <el-tab-pane v-for="opt in RULE_SET_OPTIONS" :key="opt.value" :label="opt.label" :name="opt.value" />
     </el-tabs>
 
@@ -830,7 +835,7 @@ onMounted(async () => {
               :model-value="selectedRuleId"
               placeholder="请选择规则配置版本"
               class="rule-version-select"
-              :loading="rulesLoading"
+              :loading="rulesLoading" :disabled="busy || rulesLoading"
               data-testid="rule-version-select"
               @update:model-value="onVersionSelectChange($event as number | undefined)"
             >
@@ -846,7 +851,7 @@ onMounted(async () => {
                   <el-tag size="small" :type="packageStatusTag(row.status)" effect="plain">
                     {{ packageStatusLabel(row.status) }}
                   </el-tag>
-                  <span class="version-id-hint zpy-num">ID {{ row.id }}</span>
+                  <span class="version-id-hint zpy-num">编号 {{ row.id }}</span>
                 </div>
               </el-option>
             </el-select>
@@ -865,7 +870,7 @@ onMounted(async () => {
         <div class="version-actions">
           <el-button
             v-if="canManage"
-            :loading="copying"
+            :loading="copying" :disabled="busy || rulesLoading || !!rulesError"
             data-testid="rule-copy-draft-btn"
             class="rule-copy-draft-btn"
             @click="onCopyDraft"
@@ -874,7 +879,7 @@ onMounted(async () => {
           </el-button>
           <el-button
             v-if="canManage"
-            :disabled="!selectedRule || trialLoading"
+            :disabled="!selectedRule || busy || rulesLoading || invalidParams.size > 0"
             data-testid="rule-trial-btn"
             class="rule-trial-btn"
             @click="onClickTrial"
@@ -885,7 +890,7 @@ onMounted(async () => {
             v-if="canManage"
             type="primary"
             plain
-            :disabled="!isEditable"
+            :disabled="!isEditable || busy || rulesLoading || invalidParams.size > 0"
             :loading="saving"
             data-testid="rule-save-btn"
             class="rule-save-btn"
@@ -907,6 +912,8 @@ onMounted(async () => {
         </div>
       </div>
 
+      <el-alert v-if="invalidParams.size" type="error" :closable="false"
+        title="参数格式有误。请先修正标红的内容，再保存、试跑或发布。" />
       <p class="rule-set-desc">{{ activeRuleSetMeta.desc }}</p>
 
       <el-alert
@@ -946,7 +953,7 @@ onMounted(async () => {
 
       <el-empty
         v-else-if="!rulesLoading && !ruleList.length"
-        :description="canManage ? `当前规则集（${activeRuleSet}）暂无配置版本，可点击右上角「基于当前复制草稿」初始化` : '当前规则集暂无可查看的已发布配置版本'"
+        :description="canManage ? `当前规则集（${activeRuleSetMeta.label}）暂无配置版本，可点击右上角「基于当前复制草稿」初始化` : '当前规则集暂无可查看的已发布配置版本'"
         :image-size="100"
       />
     </el-card>
@@ -968,7 +975,7 @@ onMounted(async () => {
                 <div class="rule-head-ctrl">
                   <el-switch
                     :model-value="Boolean(getRuleEntry(rule.code).enabled)"
-                    :disabled="!isEditable"
+                    :disabled="busy || !isEditable"
                     active-text="启用"
                     inactive-text="停用"
                     :data-testid="`rule-enabled-${rule.code}`"
@@ -983,7 +990,7 @@ onMounted(async () => {
               <el-select
                 v-if="isEditable && !rule.lockBlocker"
                 :model-value="toText(getRuleEntry(rule.code).severity, rule.defaultSeverity)"
-                :disabled="!isEditable || rule.lockBlocker"
+                :disabled="busy || !isEditable || rule.lockBlocker"
                 class="severity-select"
                 :data-testid="`rule-severity-${rule.code}`"
                 @update:model-value="onRuleSeverity(rule.code, String($event))"
@@ -1007,8 +1014,10 @@ onMounted(async () => {
                     <span v-if="!isEditable">{{ readableParameter(entry.value) }}</span>
                     <RuleParamValue
                       v-else
+                      :key="selectedRuleId"
+                      @invalid="checkParam(rule.code + '.' + entry.key, $event)"
                       :value="entry.value"
-                      :disabled="!isEditable"
+                      :disabled="busy || !isEditable"
                       @update:value="onParamUpdate(rule.code, entry.key, $event)"
                     />
                   </div>
@@ -1050,7 +1059,7 @@ onMounted(async () => {
                     :step="5"
                     :precision="2"
                     controls-position="right"
-                    :disabled="!isEditable"
+                    :disabled="busy || !isEditable"
                     :data-testid="`weight-input-${dim.code}`"
                     class="weight-input"
                     @update:model-value="onWeightChange(dim.code, $event)"
@@ -1087,7 +1096,7 @@ onMounted(async () => {
                     :max="100"
                     :step="5"
                     controls-position="right"
-                    :disabled="!isEditable"
+                    :disabled="busy || !isEditable"
                     :data-testid="`anchor-score-${lv}`"
                     class="full-width"
                     @update:model-value="onAnchorScoreChange(lv, $event)"
@@ -1110,7 +1119,7 @@ onMounted(async () => {
                     :min="0"
                     :max="100"
                     controls-position="right"
-                    :disabled="!isEditable"
+                    :disabled="busy || !isEditable"
                     @update:model-value="onDeductionChange(item.key, $event)"
                   />
                 </div>
@@ -1143,7 +1152,7 @@ onMounted(async () => {
                 :min="0"
                 :max="100"
                 controls-position="right"
-                :disabled="!isEditable"
+                :disabled="busy || !isEditable"
                 data-testid="dev-gate-minOfficialEvals"
                 class="gate-number-input"
                 @update:model-value="onDevGateChange('minOfficialEvals', $event)"
@@ -1157,7 +1166,7 @@ onMounted(async () => {
                 :min="0"
                 :max="100"
                 controls-position="right"
-                :disabled="!isEditable"
+                :disabled="busy || !isEditable"
                 data-testid="dev-gate-minProjects"
                 class="gate-number-input"
                 @update:model-value="onDevGateChange('minProjects', $event)"
@@ -1184,14 +1193,14 @@ onMounted(async () => {
 
     <!-- INVENTORY 试跑批次选择弹窗 -->
     <el-dialog
-      v-model="trialDialogVisible"
+      v-model="trialDialogVisible" append-to-body
       title="盘点规则试跑 · 选择盘点批次"
-      width="560px"
+      width="min(560px, 95vw)"
       class="trial-batch-dialog"
       data-testid="trial-batch-dialog"
     >
       <p class="trial-dialog-desc">
-        试跑在服务端以只读方式评估所选批次的暂存数据，<strong>不会写入任何 staging/issues 业务表</strong>。若当前草稿有未保存修改，将先自动保存再试跑。
+        试跑在服务端以只读方式评估所选批次的暂存数据，<strong>不会改动导入数据和问题记录</strong>。若当前草稿有未保存修改，将先自动保存再试跑。
       </p>
 
       <el-alert v-if="trialBatchError" type="error" :title="trialBatchError" show-icon :closable="false" class="trial-batch-alert">
@@ -1205,7 +1214,7 @@ onMounted(async () => {
 
       <div v-loading="trialBatchLoading">
         <el-form label-position="top" @submit.prevent="startTrialRun()">
-          <el-form-item label="选择已有盘点批次 batchId">
+          <el-form-item label="选择已有盘点批次">
             <el-select
               v-model="selectedBatchId"
               filterable
@@ -1221,13 +1230,13 @@ onMounted(async () => {
               />
             </el-select>
           </el-form-item>
-          <el-form-item label="或直接输入批次 ID（优先于上方下拉）">
+          <el-form-item label="或直接输入批次编号（优先于上方下拉）">
             <el-input-number v-model="manualBatchId" :min="1" controls-position="right" class="full-width" placeholder="选填" />
           </el-form-item>
         </el-form>
         <el-empty
           v-if="!trialBatchLoading && !trialBatches.length && !trialBatchError && !manualBatchId"
-          description="暂无盘点批次，可手动输入批次 ID 或先在盘点批次页创建"
+          description="暂无盘点批次，可手动输入批次编号 或先在盘点批次页创建"
           :image-size="80"
         />
       </div>
@@ -1241,13 +1250,13 @@ onMounted(async () => {
     </el-dialog>
 
     <!-- 试跑结果抽屉 -->
-    <el-drawer v-model="trialDrawerVisible" title="规则试跑结果（只读预览 · 未生效）" size="680px" data-testid="trial-result-drawer">
+    <el-drawer v-model="trialDrawerVisible" append-to-body title="规则试跑结果（只读预览）" size="min(680px, 100vw)" data-testid="trial-result-drawer">
       <div class="trial-result-body">
         <div class="trial-context-bar">
           <span>{{ trialContextText }}</span>
           <el-tag size="small" type="info" effect="plain">规则集 {{ activeRuleSetMeta.label }}</el-tag>
         </div>
-        <p class="trial-context-sub">规则版本：v{{ selectedRule?.versionNo }}（ID {{ selectedRule?.id }}）</p>
+        <p class="trial-context-sub">规则版本：v{{ selectedRule?.versionNo }}</p>
         <el-alert
           v-if="autoSavedBeforeTrial"
           type="success"
@@ -1267,18 +1276,18 @@ onMounted(async () => {
           </el-alert>
 
           <template v-else-if="trialResult">
-            <div v-if="trialWouldCreate" class="trial-issue-cards">
+            <div v-if="trialResult.ruleSet === 'INVENTORY'" class="trial-issue-cards">
               <div class="issue-stat is-blocker">
-                <span class="issue-label">BLOCKER 阻断</span>
-                <strong class="issue-num zpy-num">{{ issueCountOf('BLOCKER') }}</strong>
+                <span class="issue-label">阻断</span>
+                <strong class="issue-num zpy-num">{{ trialResult.blockerCount ?? '—' }}</strong>
               </div>
               <div class="issue-stat is-warning">
-                <span class="issue-label">WARNING 警告</span>
-                <strong class="issue-num zpy-num">{{ issueCountOf('WARNING') }}</strong>
+                <span class="issue-label">提示</span>
+                <strong class="issue-num zpy-num">{{ trialResult.warningCount ?? '—' }}</strong>
               </div>
               <div class="issue-stat is-info">
-                <span class="issue-label">INFO 提示</span>
-                <strong class="issue-num zpy-num">{{ issueCountOf('INFO') }}</strong>
+                <span class="issue-label">线索</span>
+                <strong class="issue-num zpy-num">{{ trialResult.infoCount ?? '—' }}</strong>
               </div>
             </div>
 
@@ -1289,16 +1298,32 @@ onMounted(async () => {
               </div>
             </div>
 
-            <div v-if="trialSampleDiffs.length" class="trial-samples-block">
-              <h4 class="samples-title">命中差异样例（{{ trialSampleDiffs.length }}）</h4>
-              <div v-for="(sample, idx) in trialSampleDiffs.slice(0, 30)" :key="idx" class="sample-card">
-                <div class="sample-index zpy-num">#{{ idx + 1 }}</div>
-                <pre class="json-pre compact">{{ JSON.stringify(sample, null, 2) }}</pre>
+            <section v-if="trialIssues.length">
+              <h4 class="samples-title">问题定位（显示 {{ trialIssues.length }} 条，最多 100 条）</h4>
+              <article v-for="(item, i) in trialIssues" :key="i" class="sample-card">
+                <strong>{{ item.level }} · {{ item.title }}</strong>
+                <div>{{ item.location }}</div>
+                <div v-if="item.detail">{{ item.detail }}</div>
+              </article>
+            </section>
+            <section v-if="trialDimensions.length">
+              <h4 class="samples-title">各维度得分</h4>
+              <div v-for="dim in trialDimensions" :key="dim.name" class="sample-card">
+                <strong>{{ dim.name }} · {{ dim.score }} 分</strong>
+                <div>权重 {{ dim.weight }}% · 扣分前 {{ dim.raw }} 分</div>
               </div>
-            </div>
+            </section>
+            <section v-if="trialScenarios.length">
+              <h4 class="samples-title">不同证据条件下的判断</h4>
+              <div v-for="item in trialScenarios" :key="item.name" class="trial-kv-row">
+                <span>{{ item.name }}</span><strong>{{ item.label }}</strong>
+              </div>
+            </section>
+            <el-alert v-if="!trialSummaryEntries.length && !trialIssues.length && !trialDimensions.length && !trialScenarios.length"
+              type="warning" :closable="false" title="本次没有可用的试算结果，请重新试跑。" />
 
             <el-collapse class="trial-json-collapse">
-              <el-collapse-item title="查看完整试跑返回 JSON" name="trial-json">
+              <el-collapse-item title="查看技术详情" name="trial-json">
                 <pre class="json-pre">{{ trialJsonText }}</pre>
               </el-collapse-item>
             </el-collapse>
@@ -1847,7 +1872,7 @@ onMounted(async () => {
 
 .trial-kv-row {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 40%) minmax(0, 1fr);
   gap: 10px;
   padding: 7px 12px;
   border-bottom: 1px solid var(--zpy-line);
@@ -1875,6 +1900,8 @@ onMounted(async () => {
 }
 
 .sample-card {
+  overflow-wrap: anywhere;
+  line-height: 1.8;
   padding: 8px 10px;
   border: 1px solid var(--zpy-line);
   border-radius: var(--zpy-radius-sm);

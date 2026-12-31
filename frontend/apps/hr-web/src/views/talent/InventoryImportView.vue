@@ -21,6 +21,8 @@ import {
 import { useTalentStore } from '../../stores/talent';
 import InventoryRowFacts from '../../components/talent/inventory/InventoryRowFacts.vue';
 import { buildDirectory, fieldLabel, inventoryFields } from '../../components/talent/inventory/inventoryFields';
+import { useUnsavedChanges } from '../../components/talent/useUnsavedChanges';
+import { demoBuild } from '../../components/talent/delivery';
 import InventoryBatchHeader from '../../components/talent/inventory/InventoryBatchHeader.vue';
 import {
   CATEGORY_OPTIONS,
@@ -444,13 +446,17 @@ function openAckDialog(row: InventoryIssue): void {
   ackDialogVisible.value = true;
 }
 
-function fillAckTemplate(): void {
-  const target = ackIssue.value;
-  ackNote.value = `已与业务部门核实：${target ? `${target.ruleCode} 涉及 ${target.bizKey || '相关数据'}，` : ''}情况属实，差异原因已线下确认并留存说明材料。`;
+const canDiscardAck = useUnsavedChanges(
+  () => ackDialogVisible.value && !!ackNote.value.trim(),
+  () => ackSubmitting.value,
+  '核实说明还未提交，继续会丢失已填写的内容。',
+);
+async function closeAck() {
+  if (await canDiscardAck()) ackDialogVisible.value = false;
 }
 
 async function submitAck(): Promise<void> {
-  if (!batch.value || !ackIssue.value) return;
+  if (ackSubmitting.value || !batch.value || !ackIssue.value) return;
   ackError.value = '';
   if (!ackValid.value) {
     ackError.value = '核实说明不能为空且至少填写 5 个字';
@@ -709,7 +715,7 @@ onMounted(async () => {
   await talentStore.load();
   const b = await refreshBatch();
   if (b) {
-    await Promise.all([loadReconcile(), loadIssues(), loadSuccessorCount(), loadSamples()]);
+    await Promise.all([loadReconcile(), loadIssues(), loadSuccessorCount(), demoBuild && canImportOps.value ? loadSamples() : undefined]);
   }
 });
 </script>
@@ -744,7 +750,7 @@ onMounted(async () => {
         <div class="card-header">
           <div>
             <h3 class="card-title">材料归集与规则检查</h3>
-            <p class="card-sub-desc">支持单份多 Sheet .xlsx 或一次多份 .csv；每次上传或载入测试包都会递增修订版（R+1）并完整保留旧版留档。</p>
+            <p class="card-sub-desc">上传一份多工作表 Excel 文件或多份 CSV 文件。每次导入会生成新版本，原版本保留。</p>
           </div>
           <div class="header-btns">
             <el-button
@@ -791,7 +797,7 @@ onMounted(async () => {
         <template v-if="canImportOps">
           <div class="import-grid">
             <div class="upload-panel">
-              <div class="panel-label">方式一：上传盘点文件</div>
+              <div class="panel-label">上传盘点文件</div>
               <el-upload
                 ref="uploadRef"
                 v-model:file-list="uploadFileList"
@@ -822,8 +828,8 @@ onMounted(async () => {
               </div>
             </div>
 
-            <div class="sample-panel">
-              <div class="panel-label">方式二：一键载入受控测试包（开箱演示）</div>
+            <div v-if="demoBuild" class="sample-panel">
+              <div class="panel-label">使用演示数据</div>
               <div class="sample-select-row">
                 <el-select
                   v-model="selectedSampleCode"
@@ -866,7 +872,7 @@ onMounted(async () => {
                 <el-button size="small" @click="loadSamples">重试</el-button>
               </div>
               <div v-else-if="!samplesLoading && samples.length === 0" class="zpy-eyebrow sample-empty-tip">
-                暂无可用测试包枚举（不影响手动上传 Excel/CSV）
+                暂无示例数据，可上传文件。
               </div>
             </div>
           </div>
@@ -921,7 +927,7 @@ onMounted(async () => {
             </el-tooltip>
             <span v-if="file.encoding" class="zpy-eyebrow">编码 {{ file.encoding }}</span>
             <span v-if="asArray(file.sheetNames).length" class="zpy-eyebrow">
-              Sheet：{{ asArray(file.sheetNames).join('、') }}
+              工作表：{{ asArray(file.sheetNames).join('、') }}
             </span>
           </div>
         </div>
@@ -1188,9 +1194,9 @@ onMounted(async () => {
 
                 <el-table-column label="位置" min-width="155">
                   <template #default="{ row }">
-                    <span v-if="row.sheetName" class="zpy-num loc-text">{{ row.sheetName }}!第{{ row.rowIndex ?? '-' }}行</span>
+                    <span v-if="row.sheetName" class="zpy-num loc-text">{{ entityLabel(row.sheetName) }}{{ row.rowIndex != null ? ` · 第 ${row.rowIndex} 行` : '' }}</span>
                     <span v-else class="cell-sub">全局 / 汇总</span>
-                    <div v-if="row.sheetName" class="cell-sub">含表头第 {{ row.rowIndex ?? '-' }} 行</div>
+                    <div v-if="row.sheetName && row.rowIndex != null" class="cell-sub">含表头第 {{ row.rowIndex ?? '-' }} 行</div>
                   </template>
                 </el-table-column>
 
@@ -1409,7 +1415,7 @@ onMounted(async () => {
 
     <!-- ACK 弹窗 -->
     <el-dialog
-      v-model="ackDialogVisible"
+      v-model="ackDialogVisible" :before-close="closeAck"
       title="填写核实说明"
       width="min(560px, 94vw)"
       :close-on-click-modal="false"
@@ -1428,7 +1434,7 @@ onMounted(async () => {
         <el-form label-position="top" @submit.prevent>
           <el-form-item required label="核实说明（至少 5 个字，提交后状态变为已说明）">
             <el-input
-              v-model="ackNote"
+              v-model="ackNote" :disabled="ackSubmitting"
               type="textarea"
               :rows="4"
               maxlength="500"
@@ -1440,14 +1446,14 @@ onMounted(async () => {
               <span :class="{ 'ack-invalid-hint': ackNote.trim().length > 0 && !ackValid }" class="zpy-eyebrow">
                 当前 {{ ackNote.trim().length }} 字<span v-if="!ackValid">（还需至少 {{ Math.max(0, 5 - ackNote.trim().length) }} 个字）</span>
               </span>
-              <el-button size="small" link type="primary" @click="fillAckTemplate">填入参考模板</el-button>
+              <span>请写明核实对象、依据和实际结论。</span>
             </div>
           </el-form-item>
         </el-form>
         <el-alert v-if="ackError" type="error" :title="ackError" :closable="false" show-icon data-testid="ack-error-alert" />
       </template>
       <template #footer>
-        <el-button @click="ackDialogVisible = false">取消</el-button>
+        <el-button @click="closeAck">取消</el-button>
         <el-button
           type="primary"
           :disabled="!ackValid"
@@ -2146,4 +2152,5 @@ onMounted(async () => {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+.upload-panel:only-child { grid-column: 1 / -1; }
 </style>

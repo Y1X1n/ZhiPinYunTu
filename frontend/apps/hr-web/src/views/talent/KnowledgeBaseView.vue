@@ -492,7 +492,7 @@ onMounted(async () => {
   <section class="talent-kb-view talent-view-root page-stage">
     <div class="page-head">
       <div class="page-head-main">
-        <div class="zpy-eyebrow kb-eyebrow">统一知识与规则底座 · GJ-KB</div>
+        <div class="zpy-eyebrow kb-eyebrow">人才管理</div>
         <h1 class="page-head-title zpy-display">知识与胜任锚点库</h1>
         <p class="page-head-desc">
           管理五类知识条目的版本包、结构化字段与发布快照；草稿可编辑与试检索，发布后锁定供对练、盘点与发展环节引用。

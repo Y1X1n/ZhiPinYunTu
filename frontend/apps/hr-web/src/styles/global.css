@@ -190,7 +190,8 @@ body {
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    /* Do not leave fixed dialogs anchored to the content box after the animation. */
+    transform: none;
   }
 }
 
