@@ -35,9 +35,9 @@ interface RuleSetOption {
 }
 
 const RULE_SET_OPTIONS: RuleSetOption[] = [
-  { value: 'INVENTORY', label: '盘点校验规则', desc: '12 条确定性盘点校验规则（代码口径固定，开放开关、严重级别与阈值参数）' },
+  { value: 'INVENTORY', label: '盘点校验规则', desc: '共 12 项检查。可在草稿中设置是否启用、严重级别和阈值。' },
   { value: 'COACH_SCORE', label: '对练反馈权重', desc: '识人反馈 5 维权重、1–5 级锚点映射分与合规扣分参数' },
-  { value: 'DEV_GATE', label: '发展证据门禁', desc: 'AI 发展建议生成前的正式评价期数与已核实项目经历最低要求' },
+  { value: 'DEV_GATE', label: '发展证据要求', desc: 'AI 发展建议生成前的正式评价期数与已核实项目经历最低要求' },
 ];
 
 interface InventoryRuleMeta {
@@ -69,9 +69,9 @@ const INVENTORY_RULES: InventoryRuleMeta[] = [
   },
   {
     code: 'R03_TYPE_OR_ENUM_INVALID',
-    name: '数值/枚举/日期格式或取值非法',
+    name: '数值、等级或日期有误',
     defaultSeverity: 'BLOCKER',
-    desc: '校验人数非负整数、绩效/潜力枚举取值、日期格式合法性，保留原始填报值。',
+    desc: '检查人数是否为非负整数、等级是否在可选范围内、日期格式是否正确。',
     allowInfo: false,
     paramLabels: { allowedPerfGrades: '允许绩效等级集合', allowedPotentialGrades: '允许潜力等级集合' },
   },
@@ -1014,7 +1014,7 @@ onMounted(async () => {
                   </div>
                 </div>
               </div>
-              <p v-else class="params-empty-hint">当前配置未声明额外参数项，规则按代码内置默认阈值执行。</p>
+              <p v-else class="params-empty-hint">当前使用默认设置。</p>
             </div>
 
             <el-collapse class="json-collapse">

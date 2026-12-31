@@ -458,7 +458,7 @@ onMounted(() => {
                   <span>绩效 {{ row.latestPerf || '—' }}</span>
                   <span>/ 潜力 {{ potentialLabel(row.latestPotential) }}</span>
                 </span>
-                <span class="eval-sub">仅已审批快照 · 共 {{ row.officialEvalCount }} 期</span>
+                <span class="eval-sub">已生效评价 · 共 {{ row.officialEvalCount }} 期</span>
               </div>
               <span v-else class="no-eval-text">暂无已审批评价</span>
             </template>

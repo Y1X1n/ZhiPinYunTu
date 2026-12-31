@@ -859,7 +859,7 @@ function onAddActionConfirm(payload: { stage: string; action: DevActionItem }): 
     editableDraft.value.stages.push(group);
   }
   group.actions.push({ ...payload.action, stage: payload.stage });
-  ElMessage.success('已添加到管理者修改稿，点击「保存修改」后写入服务端');
+  ElMessage.success('已添加到管理者修改稿，请点击「保存修改」使其生效');
 }
 
 async function onSaveDraft(): Promise<void> {
@@ -1272,7 +1272,7 @@ onBeforeUnmount(() => {
                 <span class="num-badge zpy-num">01</span>
                 <span class="card-title">已审批正式评价</span>
               </div>
-              <el-tag size="small" type="success" effect="plain">仅已审批快照</el-tag>
+              <el-tag size="small" type="success" effect="plain">仅展示已生效评价</el-tag>
             </div>
 
             <div v-if="officialEvaluations.length > 0" class="card-body-inner">
@@ -1558,7 +1558,7 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="gate-boundary">
-            仅读取已审批正式评价快照（表 19），不读取未审批校准草稿、AI 线索或面试分数；不生成固定人才标签。
+            只使用审批生效的正式评价，不读取未审批校准草稿、AI 线索或面试分数；不生成固定人才标签。
           </div>
         </aside>
       </div>
@@ -1703,7 +1703,6 @@ onBeforeUnmount(() => {
               <span v-if="plan.confirmedAt" class="meta-muted">确认于 <span class="zpy-num">{{ formatDateTime(plan.confirmedAt) }}</span></span>
             </div>
             <div class="plan-meta-right">
-              <span class="meta-muted">乐观锁版本 <span class="zpy-num">{{ plan.version }}</span></span>
               <el-button
                 v-if="!showEditBar"
                 size="small"
@@ -1948,7 +1947,7 @@ onBeforeUnmount(() => {
                 :closable="true"
                 class="save-success-alert"
                 data-testid="save-success-alert"
-                :title="`已保存为第 ${saveResult.revision ?? '—'} 版：新增 ${saveResult.added} / 删除 ${saveResult.removed} / 修改 ${saveResult.modified} 项（乐观锁版本 ${saveResult.version}）`"
+                :title="`已保存为第 ${saveResult.revision ?? '—'} 版：新增 ${saveResult.added} / 删除 ${saveResult.removed} / 修改 ${saveResult.modified} 项`"
               >
                 <template #default>
                   <ul v-if="saveResult.changes.length > 0" class="diff-change-list">
@@ -1964,7 +1963,7 @@ onBeforeUnmount(() => {
                 type="warning"
                 show-icon
                 :closable="true"
-                title="保存成功，但内容守卫给出以下提示（不阻断管理者保存）"
+                title="已保存。请核对以下内容提示。"
                 class="section-alert"
                 data-testid="save-warnings-alert"
               >
@@ -2226,7 +2225,7 @@ onBeforeUnmount(() => {
                 </p>
               </el-tab-pane>
 
-              <el-tab-pane label="冻结证据与守卫说明" name="snapshot">
+              <el-tab-pane label="生成依据与检查结果" name="snapshot">
                 <div class="snapshot-facts">
                   <div class="snapshot-fact">
                     <span class="k">目标岗位</span>
@@ -2247,7 +2246,7 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div v-if="plan.guardReport" class="guard-box soft-panel">
-                  <h5 class="sub-title">AI 引用与反标签守卫报告（管理者内部可见）</h5>
+                  <h5 class="sub-title">AI 引用和不当标签检查（仅管理者可见）</h5>
                   <div class="guard-metrics">
                     <span>总检查条目：<b class="zpy-num">{{ guardMetricText('totalItems') }}</b></span>
                     <span>剔除违规条目：<b class="zpy-num">{{ guardMetricText('droppedItems') }}</b></span>
@@ -2539,7 +2538,7 @@ onBeforeUnmount(() => {
         show-icon
         :closable="false"
         title="当前存在未保存的本地修改"
-        description="点击确认定稿时，系统会先自动保存当前未保存的修改，再基于最新乐观锁版本执行定稿。"
+        description="确认后，系统会先保存当前修改，再核对版本并定稿。"
         class="section-alert"
       />
       <el-form label-position="top" @submit.prevent>

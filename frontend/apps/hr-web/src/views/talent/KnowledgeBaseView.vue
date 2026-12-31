@@ -605,7 +605,6 @@ onMounted(async () => {
           <el-tag v-if="currentPackage.isDefault" size="small" type="primary" effect="plain">默认知识包</el-tag>
           <span class="pkg-meta-text">条目数 <strong class="zpy-num">{{ items.length }}</strong></span>
           <span v-if="currentPackage.publishedAt" class="pkg-meta-text">发布时间 {{ formatTime(currentPackage.publishedAt) }}</span>
-          <span class="pkg-meta-text pkg-lock-version">乐观锁版本 <span class="zpy-num">{{ currentPackage.version }}</span></span>
         </div>
         <p v-if="currentPackage.remark" class="pkg-remark">{{ currentPackage.remark }}</p>
       </div>
