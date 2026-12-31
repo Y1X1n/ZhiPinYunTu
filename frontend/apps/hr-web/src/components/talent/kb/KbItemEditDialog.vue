@@ -310,7 +310,7 @@ async function onSave(): Promise<void> {
   <el-drawer
     v-model="drawerVisible"
     :title="isEdit ? `编辑知识条目 · ${item?.itemCode ?? ''}` : '新增知识条目'"
-    size="720px"
+    size="min(720px, 100vw)"
     destroy-on-close
     class="kb-item-edit-drawer"
     data-testid="kb-item-edit-drawer"

@@ -216,7 +216,7 @@ const pageTitle = computed(() => (typeof route.meta.title === 'string' ? route.m
         </div>
       </el-header>
       <el-main class="layout-main">
-        <div class="page-stage">
+        <div class="page-stage" :class="{ 'talent-content': talentMode }">
           <router-view :key="route.path.startsWith('/talent/') ? route.path : undefined" />
         </div>
       </el-main>
@@ -468,4 +468,9 @@ const pageTitle = computed(() => (typeof route.meta.title === 'string' ? route.m
 .recruiting summary { padding: 14px 10px; font-size: 14px; color: var(--zpy-ink-2); cursor: pointer; }
 .layout-nav .menu-group { margin-bottom: 12px; }
 .layout-nav .menu-group-label { color: var(--zpy-ink-2); }
+.talent-content {
+  --zpy-ink-3: #606775;
+  --el-text-color-secondary: #606775;
+  --el-text-color-placeholder: #666e7c;
+}
 </style>

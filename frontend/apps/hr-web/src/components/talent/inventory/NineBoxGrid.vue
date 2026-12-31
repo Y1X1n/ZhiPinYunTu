@@ -156,7 +156,7 @@ function openCell(perfBand: string, potentialBand: string): void {
     <el-drawer
       v-model="drawerVisible"
       :title="activeCell ? `${activeCell.perfLabel || perfBandLabel(activeCell.perfBand)} × ${activeCell.potentialLabel || potentialBandLabel(activeCell.potentialBand)} · 格内员工` : '格内员工'"
-      size="520px"
+      size="min(520px, 100vw)"
       class="nine-cell-drawer"
       data-testid="nine-cell-drawer"
     >

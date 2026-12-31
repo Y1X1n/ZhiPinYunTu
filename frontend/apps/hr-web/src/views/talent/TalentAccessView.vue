@@ -10,6 +10,9 @@ import {
   listTalentMembers,
   updateTalentMemberRole,
 } from '../../api/talentMember';
+import { getMembers } from '../../api/member';
+import { listDevEmployees } from '../../api/development';
+import { useUnsavedChanges } from '../../components/talent/useUnsavedChanges';
 import { useTalentStore } from '../../stores/talent';
 import { errMessage } from '../../components/talent/kb/kbMeta';
 
@@ -22,7 +25,7 @@ interface RoleOption {
 
 const ROLE_OPTIONS: RoleOption[] = [
   { value: 'HR_MANAGER', label: '人力资源管理人员', tagType: 'primary', desc: '盘点批次管理、发展建议、知识规则维护与角色指派（按授权权限点）' },
-  { value: 'BIZ_MANAGER', label: '业务管理者', tagType: 'warning', desc: '管辖本部门及下级部门数据，必须指定管辖部门 scopeOrgId' },
+  { value: 'BIZ_MANAGER', label: '业务管理者', tagType: 'warning', desc: '管辖本部门及下级部门数据，必须指定管辖部门' },
   { value: 'INTERVIEWER', label: '面试官 / 员工', tagType: 'info', desc: '参与本人对练；绑定员工档案后可填报本人发展意愿' },
   { value: 'REVIEWER', label: '盘点复核审批人', tagType: 'success', desc: '盘点批次复核与审批（强制禁自审）' },
 ];
@@ -148,7 +151,9 @@ const displayedRows = computed<TalentMemberRoleRow[]>(() =>
   }),
 );
 
+let memberRequest = 0;
 async function loadMembers(silent = false): Promise<void> {
+  const request = ++memberRequest;
   if (!silent) loading.value = true;
   loadError.value = '';
   pageActionError.value = '';
@@ -162,9 +167,11 @@ async function loadMembers(silent = false): Promise<void> {
     if (roleFilter.value) params.roleCode = roleFilter.value;
     if (enabledFilter.value) params.enabled = enabledFilter.value;
     const res = await listTalentMembers(params);
+    if (request !== memberRequest) return;
     rows.value = Array.isArray(res?.items) ? res.items : [];
     total.value = Number(res?.total ?? rows.value.length) || 0;
   } catch (err) {
+    if (request !== memberRequest) return;
     const msg = errMessage(err, '成员角色列表加载失败');
     if (silent && rows.value.length) {
       pageActionError.value = msg;
@@ -174,7 +181,7 @@ async function loadMembers(silent = false): Promise<void> {
       total.value = 0;
     }
   } finally {
-    loading.value = false;
+    if (request === memberRequest) loading.value = false;
   }
 }
 
@@ -203,11 +210,8 @@ function onPageSizeChange(nextSize: number): void {
 }
 
 function employeeBindingText(row: TalentMemberRoleRow): string {
-  if (row.employeeNo && row.employeeId !== null && row.employeeId !== undefined) {
-    return `${row.employeeNo}（ID ${row.employeeId}）`;
-  }
   if (row.employeeNo) return String(row.employeeNo);
-  if (row.employeeId !== null && row.employeeId !== undefined) return `员工 ID ${row.employeeId}`;
+  if (row.employeeId !== null && row.employeeId !== undefined) return `员工档案编号 ${row.employeeId}`;
   return '';
 }
 
@@ -215,7 +219,7 @@ function scopeText(row: TalentMemberRoleRow): string {
   if (row.scopeOrgName) return row.scopeOrgName;
   if (row.scopeOrgId !== null && row.scopeOrgId !== undefined) {
     const found = flatOrgOptions.value.find((o) => o.id === row.scopeOrgId);
-    return found ? found.orgName : `部门 ID ${row.scopeOrgId}`;
+    return found ? found.orgName : `部门编号 ${row.scopeOrgId}`;
   }
   return '全公司';
 }
@@ -303,18 +307,110 @@ const editForm = reactive({
   enabled: true,
 });
 
+interface DirectoryOption { id: number; label: string }
+
+const memberChoices = ref<DirectoryOption[]>([]);
+const directoryLoading = ref(false);
+const directoryError = ref(false);
+let directoryRequest = 0;
+async function loadDirectory() {
+  const request = ++directoryRequest;
+  directoryLoading.value = true;
+  directoryError.value = false;
+  memberChoices.value = [];
+  try {
+    const directory = await getMembers();
+    if (request !== directoryRequest) return;
+    if (directory.companyId !== talentStore.context?.companyId) throw new Error();
+    const owner = rows.value.find(row => row.userId === directory.ownerUserId);
+    memberChoices.value = [
+      { id: directory.ownerUserId, label: [owner?.nickname, '企业主账号'].filter(Boolean).join(' · ') },
+      ...directory.members.map(member => ({
+        id: member.userId, label: [member.nickname || '企业成员', member.phone].filter(Boolean).join(' · '),
+      })),
+    ];
+  } catch {
+    if (request === directoryRequest) directoryError.value = true;
+  } finally {
+    if (request === directoryRequest) directoryLoading.value = false;
+  }
+}
+
+const canFindEmployee = computed(() => talentStore.hasPerm('dev:view'));
+const employeeChoices = ref<DirectoryOption[]>([]);
+const boundEmployee = ref<DirectoryOption>();
+const findingEmployee = ref(false);
+const employeeSearchError = ref(false);
+const moreEmployees = ref(false);
+let employeeRequest = 0;
+const visibleEmployees = computed(() => {
+  const bound = boundEmployee.value;
+  if (bound && editForm.employeeId === bound.id && !employeeChoices.value.some(option => option.id === bound.id)) {
+    return [bound, ...employeeChoices.value];
+  }
+  return employeeChoices.value;
+});
+
+function rememberEmployee(id?: number) {
+  boundEmployee.value = visibleEmployees.value.find(item => item.id === id);
+}
+
+async function findEmployee(text: string) {
+  const request = ++employeeRequest;
+  const keyword = text.trim();
+  employeeChoices.value = [];
+  findingEmployee.value = false;
+  employeeSearchError.value = false;
+  moreEmployees.value = false;
+  if (!keyword || !canFindEmployee.value || !dialogVisible.value) return;
+  findingEmployee.value = true;
+  try {
+    const result = await listDevEmployees({ keyword, page: 1, pageSize: 20 });
+    if (request !== employeeRequest) return;
+    employeeChoices.value = result.items.map(item => ({
+      id: Number(item.employeeId),
+      label: [item.displayName, item.employeeNo, item.orgName, item.positionName].filter(Boolean).join(' · '),
+    })).filter(item => Number.isSafeInteger(item.id) && item.id > 0 && item.label);
+    moreEmployees.value = result.total > result.items.length;
+  } catch {
+    if (request === employeeRequest) employeeSearchError.value = true;
+  } finally {
+    if (request === employeeRequest) findingEmployee.value = false;
+  }
+}
+
+const roleSnapshot = ref('');
+const canCloseRole = useUnsavedChanges(
+  () => dialogVisible.value && roleSnapshot.value !== JSON.stringify(editForm),
+  () => dialogSaving.value,
+  '本次角色指派还没有保存，继续将丢失这些修改。',
+);
+async function closeRole() {
+  if (await canCloseRole()) dialogVisible.value = false;
+}
+function showRoleForm(row?: TalentMemberRoleRow) {
+  roleSnapshot.value = JSON.stringify(editForm);
+  boundEmployee.value = row?.employeeId ? { id: row.employeeId, label: employeeBindingText(row) } : undefined;
+  void findEmployee('');
+  if (!row) void loadDirectory();
+  dialogError.value = '';
+  dialogVisible.value = true;
+  void nextTick(() => formRef.value?.clearValidate());
+  if (!orgTreeRaw.value.length && !orgLoading.value) void loadOrgTree();
+}
+
 const formRules: FormRules = {
   userId: [
     {
       required: true,
       validator: (_rule, value, callback) => {
         if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
-          callback(new Error('请填写有效的用户 ID（正整数 uid）'));
+          callback(new Error('请选择本企业成员'));
         } else {
           callback();
         }
       },
-      trigger: 'blur',
+      trigger: 'change',
     },
   ],
   roleCode: [{ required: true, message: '请选择业务角色', trigger: 'change' }],
@@ -322,7 +418,7 @@ const formRules: FormRules = {
     {
       validator: (_rule, value, callback) => {
         if (editForm.roleCode === 'BIZ_MANAGER' && (value === undefined || value === null || value === '')) {
-          callback(new Error('业务管理者（BIZ_MANAGER）必须指定管辖部门'));
+          callback(new Error('业务管理者必须指定管辖部门'));
         } else {
           callback();
         }
@@ -341,10 +437,7 @@ function openCreateDialog(): void {
   editForm.employeeId = undefined;
   editForm.extraPermissions = [];
   editForm.enabled = true;
-  dialogError.value = '';
-  dialogVisible.value = true;
-  void nextTick(() => formRef.value?.clearValidate());
-  if (!orgTreeRaw.value.length && !orgLoading.value) void loadOrgTree();
+  showRoleForm();
 }
 
 function openEditDialog(row: TalentMemberRoleRow): void {
@@ -356,10 +449,7 @@ function openEditDialog(row: TalentMemberRoleRow): void {
   editForm.employeeId = row.employeeId ?? undefined;
   editForm.extraPermissions = rowExtraPerms(row);
   editForm.enabled = row.enabled;
-  dialogError.value = '';
-  dialogVisible.value = true;
-  void nextTick(() => formRef.value?.clearValidate());
-  if (!orgTreeRaw.value.length && !orgLoading.value) void loadOrgTree();
+  showRoleForm(row);
 }
 
 function onRoleCodeChange(): void {
@@ -367,15 +457,15 @@ function onRoleCodeChange(): void {
 }
 
 async function onSubmitDialog(): Promise<void> {
-  if (dialogSaving.value) return;
-  if (!formRef.value) return;
+  if (dialogSaving.value || !formRef.value || !dialogVisible.value) return;
   try {
     await formRef.value.validate();
   } catch {
     return;
   }
+  if (dialogSaving.value || !dialogVisible.value) return;
   if (typeof editForm.userId !== 'number' || editForm.userId <= 0) {
-    ElMessage.warning('请填写有效的用户 ID');
+    ElMessage.warning('请选择本企业成员');
     return;
   }
 
@@ -427,7 +517,7 @@ onMounted(async () => {
         <div class="zpy-eyebrow access-eyebrow">权限治理 · 业务子角色与数据范围</div>
         <h1 class="page-head-title zpy-display">业务角色与数据权限</h1>
         <p class="page-head-desc">
-          按行管理企业成员的人才业务子角色、管辖部门范围、员工档案绑定与附加权限点（同一用户可拥有多行角色，权限取并集）。
+          为企业成员分配角色、指定管辖部门或绑定员工档案。成员拥有多个角色时，各角色的权限合并生效。
         </p>
       </div>
       <div class="page-head-side">
@@ -519,13 +609,13 @@ onMounted(async () => {
           class="member-role-table"
           data-testid="member-role-table"
         >
-          <el-table-column label="用户 ID" width="95">
+          <el-table-column label="成员编号" width="88">
             <template #default="{ row }">
               <span class="zpy-num">{{ row.userId }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="成员昵称 / 脱敏手机号" min-width="170">
+          <el-table-column label="成员与联系方式" min-width="135">
             <template #default="{ row }">
               <div class="member-cell">
                 <span class="member-nickname">{{ row.nickname || `用户 ${row.userId}` }}</span>
@@ -534,7 +624,7 @@ onMounted(async () => {
             </template>
           </el-table-column>
 
-          <el-table-column label="业务角色" min-width="165">
+          <el-table-column label="业务角色" min-width="140">
             <template #default="{ row }">
               <div class="role-cell">
                 <el-tag size="small" :type="roleTagType(row.roleCode)" effect="light">{{ roleLabel(row.roleCode) }}</el-tag>
@@ -542,7 +632,7 @@ onMounted(async () => {
             </template>
           </el-table-column>
 
-          <el-table-column label="数据范围部门" min-width="145">
+          <el-table-column label="管辖范围" min-width="104">
             <template #default="{ row }">
               <el-tag
                 v-if="row.roleCode === 'BIZ_MANAGER' && row.scopeOrgId == null"
@@ -556,14 +646,14 @@ onMounted(async () => {
             </template>
           </el-table-column>
 
-          <el-table-column label="绑定员工档案" min-width="155">
+          <el-table-column label="员工档案" min-width="104">
             <template #default="{ row }">
               <span v-if="employeeBindingText(row)" class="employee-bind-text">{{ employeeBindingText(row) }}</span>
               <span v-else class="muted-text">未绑定</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="附加权限" min-width="230">
+          <el-table-column label="附加权限" min-width="125">
             <template #default="{ row }">
               <div v-if="rowExtraPerms(row).length" class="extra-perm-chips">
                 <el-tag
@@ -603,7 +693,7 @@ onMounted(async () => {
             </template>
           </el-table-column>
 
-          <el-table-column v-if="canManage" label="操作" width="160" fixed="right">
+          <el-table-column v-if="canManage" label="操作" width="150">
             <template #default="{ row }">
               <div class="row-actions">
                 <el-button
@@ -660,9 +750,9 @@ onMounted(async () => {
 
     <!-- 新增 / 编辑业务角色弹窗 -->
     <el-dialog
-      v-model="dialogVisible"
-      :title="dialogMode === 'edit' ? `编辑业务角色（记录 ID ${editingRow?.id}）` : '新增业务角色指派'"
-      width="600px"
+      v-model="dialogVisible" append-to-body :before-close="closeRole" :close-on-click-modal="false"
+      :title="dialogMode === 'edit' ? '编辑业务角色' : '新增业务角色指派'"
+      width="min(600px, 94vw)"
       class="member-role-dialog"
       data-testid="member-role-dialog"
     >
@@ -678,24 +768,25 @@ onMounted(async () => {
       />
 
       <el-form
-        ref="formRef"
+        ref="formRef" :disabled="dialogSaving"
         :model="editForm"
         :rules="formRules"
         label-position="top"
         @submit.prevent="onSubmitDialog"
       >
         <div class="form-grid two-col">
-          <el-form-item label="用户编号" prop="userId" required>
-            <el-input-number
-              v-model="editForm.userId"
-              :min="1"
-              :disabled="dialogMode === 'edit'"
-              controls-position="right"
-              placeholder="请输入用户 ID"
-              class="full-width"
-              data-testid="member-userid-input"
-            />
-            <div class="field-hint">请填本企业成员的用户编号（纯数字）；需已是本企业成员</div>
+          <el-form-item label="企业成员" prop="userId" required>
+            <span v-if="editingRow">{{ editingRow.nickname || '企业成员' }} · {{ editingRow.phoneMasked || '未登记手机' }}</span>
+            <template v-else>
+              <el-select v-model="editForm.userId" filterable :loading="directoryLoading" class="full-width"
+                placeholder="搜索昵称或手机尾号" data-testid="member-userid-input">
+                <el-option v-for="member in memberChoices" :key="member.id" :value="member.id" :label="member.label" />
+              </el-select>
+              <div v-if="directoryError" class="org-error-line" role="alert">
+                暂时无法加载本企业成员
+                <el-button link type="primary" @click="loadDirectory">重试</el-button>
+              </div>
+            </template>
           </el-form-item>
 
           <el-form-item label="业务角色" prop="roleCode" required>
@@ -729,17 +820,20 @@ onMounted(async () => {
           <div v-else class="field-hint">部门范围包含所选部门及其全部下级部门</div>
         </el-form-item>
 
-        <el-form-item label="绑定员工档案编号（选填）" prop="employeeId">
-          <el-input-number
-            v-model="editForm.employeeId"
-            :min="1"
-            controls-position="right"
-            placeholder="留空表示不绑定员工档案"
-            class="full-width"
-            data-testid="member-employeeid-input"
-          />
+        <el-form-item label="绑定员工档案（选填）" prop="employeeId">
+          <el-select v-if="canFindEmployee" v-model="editForm.employeeId" filterable remote clearable
+            :remote-method="findEmployee" :loading="findingEmployee" @change="rememberEmployee"
+            placeholder="输入工号或姓名查找" no-data-text="未找到可查看的员工，请核对工号或姓名"
+            class="full-width" data-testid="member-employeeid-input">
+            <el-option v-for="emp in visibleEmployees" :key="emp.id" :value="emp.id" :label="emp.label" />
+          </el-select>
+          <el-input-number v-else v-model="editForm.employeeId" :min="1" :precision="0"
+            controls-position="right" placeholder="填写已核实的档案编号，或留空" class="full-width" />
+          <span v-if="employeeSearchError" role="alert" class="org-error-line">查询失败，请重新输入工号或姓名。</span>
+          <span v-else-if="moreEmployees" class="field-hint">仅列出前 20 个匹配项，可输入完整工号缩小范围。</span>
           <div class="field-hint highlight-hint">
-            员工档案 ID（talent_employees.id），绑定后该账号可在「我的发展意愿」本人填报；已被他人绑定的员工档案会返回冲突提示（43104）
+            <template v-if="!canFindEmployee">当前角色无权查询发展档案，请向人力资源部门核对档案编号。</template>
+            绑定后成员可填报本人的发展意愿。请确认姓名和工号，同一档案只能绑定一个账号。
           </div>
         </el-form-item>
 
@@ -776,7 +870,7 @@ onMounted(async () => {
       </el-form>
 
       <template #footer>
-        <el-button :disabled="dialogSaving" @click="dialogVisible = false">取消</el-button>
+        <el-button :disabled="dialogSaving" @click="closeRole">取消</el-button>
         <el-button type="primary" :loading="dialogSaving" data-testid="member-dialog-submit" @click="onSubmitDialog">
           {{ dialogMode === 'edit' ? '保存修改' : '确认指派' }}
         </el-button>

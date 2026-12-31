@@ -196,7 +196,7 @@ body {
 }
 
 .page-stage {
-  animation: zpy-rise var(--zpy-dur) var(--zpy-ease) both;
+  animation: zpy-rise var(--zpy-dur) var(--zpy-ease) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {

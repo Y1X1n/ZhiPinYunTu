@@ -1602,7 +1602,7 @@ onBeforeUnmount(() => {
             </el-select>
           </div>
           <span class="gen-context">
-            生成目标：<b>{{ selectedTargetPosition?.positionName || '未指定（由后端默认匹配）' }}</b> · 关联意愿：
+            生成目标：<b>{{ selectedTargetPosition?.positionName || '未指定，将按现有信息匹配' }}</b> · 关联意愿：
             <b>{{ latestEffectiveWish ? `V${latestEffectiveWish.versionNo ?? '—'}` : '无有效意愿' }}</b>
           </span>
         </div>
@@ -2291,7 +2291,7 @@ onBeforeUnmount(() => {
     <el-dialog
       v-model="projectDialogVisible"
       title="补充已核实项目经历"
-      width="680px"
+      width="min(680px, 94vw)"
       :close-on-click-modal="false"
       class="project-dialog"
     >
@@ -2346,7 +2346,7 @@ onBeforeUnmount(() => {
     </el-dialog>
 
     <!-- 意愿历史抽屉 -->
-    <el-drawer v-model="wishDrawerVisible" title="员工发展意愿历史版本" size="620px" data-testid="wish-history-drawer">
+    <el-drawer v-model="wishDrawerVisible" title="员工发展意愿历史版本" size="min(620px, 100vw)" data-testid="wish-history-drawer">
       <p class="drawer-desc">意愿版本只插新行、不删历史；撤回操作也会生成一条「已撤回」版本记录。</p>
       <el-alert
         v-if="wishDrawerError"
@@ -2392,7 +2392,7 @@ onBeforeUnmount(() => {
     <el-drawer
       v-model="evidenceDrawerVisible"
       title="建议依据与证据原文"
-      size="600px"
+      size="min(600px, 100vw)"
       data-testid="evidence-drawer"
       class="evidence-drawer"
     >
@@ -2475,7 +2475,7 @@ onBeforeUnmount(() => {
     <el-drawer
       v-model="revisionDrawerVisible"
       title="修订历史与版本恢复"
-      size="660px"
+      size="min(660px, 100vw)"
       data-testid="revisions-drawer"
       class="revisions-drawer"
     >
@@ -2539,7 +2539,7 @@ onBeforeUnmount(() => {
     <el-dialog
       v-model="confirmDialogVisible"
       title="确认定稿并用于沟通"
-      width="580px"
+      width="min(580px, 94vw)"
       :close-on-click-modal="false"
       data-testid="confirm-plan-dialog"
     >
@@ -3127,6 +3127,12 @@ onBeforeUnmount(() => {
 
 .history-plan-select {
   width: 330px;
+  max-width: 100%;
+}
+.plan-toolbar-left, .history-select-block { min-width: 0; max-width: 100%; }
+@media (max-width: 680px) {
+  .history-select-block { flex-wrap: wrap; width: 100%; }
+  .history-plan-select { width: 100%; }
 }
 
 .gen-context {
