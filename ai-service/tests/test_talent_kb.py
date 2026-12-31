@@ -245,7 +245,8 @@ def test_remove_milvus_unavailable_returns_503(monkeypatch: pytest.MonkeyPatch) 
 def test_search_milvus_failure_returns_200_db_fallback_needed(
     monkeypatch: pytest.MonkeyPatch, exc_kind: str
 ) -> None:
-    # 走真实本地 ONNX 编码（同时证明 ONNX 编码成功但 Milvus 失败时仍降级）
+    # Isolate the vector-store failure. Real ONNX and Milvus run in the integration test below.
+    monkeypatch.setattr(embedding, "embed_texts", lambda texts, **kw: [[0.01] * 512 for _ in texts])
     def _raise(*args: Any, **kwargs: Any) -> Any:
         if exc_kind == "ai_error":
             raise AIError(

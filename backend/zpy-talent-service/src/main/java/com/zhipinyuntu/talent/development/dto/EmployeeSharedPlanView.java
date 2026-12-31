@@ -30,6 +30,10 @@ public record EmployeeSharedPlanView(
             String managerSummary,
             String employeeFeedback,
             String nextReviewDate,
-            String createdAt) {
+            String createdAt,
+            String actionKey,
+            String actionStatus,
+            String ownerRole,
+            String reviewResult) {
     }
 }

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""G3 E2E：人才盘点确定性规则、人数对账、比例与梯队、敏感列忽略、校准审批与触发器（零 LLM 成本）。"""
+"""G3 E2E：人才盘点确定性规则、人数对账、比例与梯队、敏感列忽略、校准审批与触发器（零 LLM 成本）。
+仅由 run_all_gj_e2e.py 在隔离栈中运行。请用 --only 选择阶段并补齐依赖。
+"""
 from __future__ import annotations
 
 import subprocess
@@ -26,11 +28,7 @@ def collect_issues(client, batch_id: int, severity: str | None = None) -> list[d
     return items
 
 
-def psql(sql: str, db: str = "zpy") -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["docker", "exec", "zpy-postgres", "psql", "-U", "zpy", "-d", db, "-t", "-A", "-c", sql],
-        capture_output=True, text=True, timeout=30,
-    )
+from gj_run import record_ids, psql, scalar
 
 
 def upload_one(client, title: str, file_bytes: bytes, filename: str, scope_mode: str = "COMPANY", scope_org_id=None) -> tuple[dict, dict]:
@@ -126,6 +124,19 @@ def main() -> int:
         counter.check(mr["rosterRowCount"] != mr["reportedHeadcount"] or mr["diff"] != 0, "对账行同时展示底表人数与上报人数差异", mr)
 
     st_hm = hr.data("GET", f"/talent/inventory/batches/{hm_id}/stats", params={"mode": "RAW"})
+    dedup = hr.data("GET", f"/talent/inventory/batches/{hm_id}/stats", params={"mode": "DEDUP_PREVIEW"})
+    counter.check(dedup.get("mode") == "DEDUP_PREVIEW" and bool(st_hm.get("dataHash"))
+                  and st_hm["dataHash"] == dedup.get("dataHash"), "去重预览与原始统计使用同一批底表")
+    counter.check(dedup["headcount"] == st_hm["distinctEmployeeCount"] < st_hm["headcount"]
+                  and dedup["headcount"] + dedup["duplicateRowCount"] + dedup["missingEmployeeNoCount"]
+                  == st_hm["headcount"], "去重预览可从原始人数扣除重复与空工号行复算")
+    for stats in (st_hm, dedup):
+        cells = stats["nineBox"]["cells"]
+        denominator = stats["nineBoxDenominator"]
+        counter.check(len(cells) == 9 and sum(c["count"] for c in cells) == denominator
+                      and all(c["denominator"] == denominator and c["count"] == len(c["employeeNos"]) for c in cells)
+                      and denominator + stats["nineBoxExcludedCount"] == stats["headcount"],
+                      f"{stats['mode']} 九格合计、明细人数、分母与未入格人数一致")
     rec_sum = rec_hm.get("summary", {}).get("rosterRows")
     if rec_sum is not None:
         counter.check(int(st_hm["headcount"]) == int(rec_sum), "默认 RAW 分布总人数与对账底表行数一致（未偷偷去重）")
@@ -315,6 +326,7 @@ def main() -> int:
     b_done = hr.data("GET", f"/talent/inventory/batches/{rt_id}")
     counter.check(b_done["status"] == "APPROVED", "批准后批次为 APPROVED")
 
+    record_ids(batchId=rt_id, revision=int(b_done["currentRevision"]))
     st_off = hr.data("GET", f"/talent/inventory/batches/{rt_id}/stats", params={"mode": "OFFICIAL"})
     counter.check(int(st_off.get("headcount", 0)) >= 1, "正式生效分布 OFFICIAL 可查询且人数>0")
 
@@ -339,22 +351,37 @@ def main() -> int:
             "expectedVersion": b_con_p["version"], "submitSnapshotHash": b_con_p.get("submitSnapshotHash"),
         }, expect_code=None)
 
+    from guojin_checks import two_approvers
+    actors = [cli.data("GET", "/talent/me/context") for cli in (reviewer,c["reviewer2"])]
+    if not two_approvers(actors,int(ctx["companyId"]),hr.data("GET", "/talent/me/context")["userId"]):
+        counter.check(False,"并发前必须有两位有权且独立的审批人")
+        return counter.summary("g3")
+    counter.check(do_approve(biz_app).get("code")==20003,"部门审批人不得批准全公司批次")
     with ThreadPoolExecutor(max_workers=2) as pool:
         fut1 = pool.submit(do_approve, reviewer)
-        fut2 = pool.submit(do_approve, biz_app)
+        fut2 = pool.submit(do_approve, c["reviewer2"])
         r1 = fut1.result()
         r2 = fut2.result()
     succ_codes = sum(1 for r in (r1, r2) if r.get("code") == 0)
-    counter.check(succ_codes >= 1, "并发审批至少一次成功完成")
+    counter.check(succ_codes == 2, "两次有权请求均成功，后者幂等返回")
+    counter.check(do_approve(biz_app).get("code")==20003,"部门审批人不能借幂等响应读出全公司批次")
     cnt_con = psql(f"SELECT count(*) FROM talent_svc.talent_official_evaluations WHERE batch_id = {con_id};")
     cnt_distinct = psql(f"SELECT count(DISTINCT employee_id) FROM talent_svc.talent_official_evaluations WHERE batch_id = {con_id};")
     counter.check(cnt_con.stdout.strip() == cnt_distinct.stdout.strip(), "并发/重复审批不会产生重复正式评价记录", (cnt_con.stdout.strip(), cnt_distinct.stdout.strip()))
 
+    company_id = int(ctx["companyId"])
+    revision = int(b_con_p["currentRevision"])
+    employees = scalar(f"SELECT count(*) FROM talent_svc.talent_inventory_staging_rows WHERE batch_id={con_id} AND revision={revision} AND entity_type='EMPLOYEE'")
+    counter.check(cnt_con.returncode == cnt_distinct.returncode == 0 and employees.isdigit()
+                  and int(employees)>0 and employees==cnt_con.stdout.strip(), "所有员工均有且只有一个正式快照")
+    counter.check(scalar(f"SELECT count(*) FROM talent_svc.talent_inventory_approvals WHERE batch_id={con_id} AND revision={revision} AND action='APPROVE'")=="1", "同版只有一条批准记录")
+    counter.check(scalar(f"SELECT count(*) FROM talent_svc.talent_audit_events WHERE company_id={company_id} AND target_type='INVENTORY_BATCH' AND target_id='{con_id}' AND action='INV_APPROVED'")=="1", "本次并发审批只产生一条目标审计")
+
     # 触发器拒绝 UPDATE / DELETE（真实 PG 执行，预期非零退出）
-    upd_trig = psql(f"UPDATE talent_svc.talent_official_evaluations SET performance_rating='D' WHERE batch_id={con_id};")
+    upd_trig = psql(f"BEGIN; UPDATE talent_svc.talent_official_evaluations SET performance_rating='D' WHERE batch_id={con_id}; ROLLBACK;")
     counter.check(upd_trig.returncode != 0 and "append-only" in (upd_trig.stderr + upd_trig.stdout),
                   "触发器拦截对正式评价快照的 UPDATE", (upd_trig.returncode, upd_trig.stderr[:120]))
-    del_trig = psql("DELETE FROM talent_svc.talent_audit_events WHERE id IN (SELECT id FROM talent_svc.talent_audit_events LIMIT 1);")
+    del_trig = psql(f"BEGIN; DELETE FROM talent_svc.talent_audit_events WHERE company_id={company_id} AND target_id='{con_id}' AND action='INV_APPROVED'; ROLLBACK;")
     counter.check(del_trig.returncode != 0 and "append-only" in (del_trig.stderr + del_trig.stdout),
                   "触发器拦截对审计事件表的 DELETE", (del_trig.returncode, del_trig.stderr[:120]))
 
@@ -363,10 +390,23 @@ def main() -> int:
     counter.check(hr_insights_meta.get("code") == 0 and "dataFacts" in (hr_insights_meta.get("data") or {}),
                   "AI 解读接口的 dataFacts 由规则事实提供（即使未生成 AI 也可读）", hr_insights_meta.get("code"))
 
+    # A separate synthetic batch for UI pagination. It is never submitted.
+    roster = [["工号", "姓名", "部门编码", "岗位编码", "职级", "绩效等级", "潜力等级"]]
+    roster.extend([["GJ0003", "合成回归", "IB", "IB-EXEC", "VP", "B", "MEDIUM"] for _ in range(51)])
+    group, uploaded = upload_one(hr, "重复来源分页复核", build_xlsx([("员工底表", roster)]), "group.xlsx")
+    group_id = int(group["id"])
+    duplicates = hr.data("GET", f"/talent/inventory/batches/{group_id}/issues",
+                         params={"ruleCode": "R02_DUPLICATE_KEY", "pageSize": 100})
+    counter.check(uploaded.get("code") == 0 and duplicates["total"] == 51
+                  and all(i["relatedTruncated"] and not i["relatedRowIds"] for i in duplicates["items"]),
+                  "51 行重复组仅按页读取")
+    record_ids(duplicateBatchId=group_id)
+
     for cli in c.values():
         cli.close()
     return counter.summary("e2e_talent_g3_inventory")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from gj_run import run_stage
+    raise SystemExit(run_stage(main, 'g3'))

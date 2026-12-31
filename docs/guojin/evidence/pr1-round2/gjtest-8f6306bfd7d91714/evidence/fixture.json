@@ -1,0 +1,23 @@
+{
+  "name": "fixture",
+  "status": "PASS",
+  "exitCode": 0,
+  "cases": [
+    {
+      "id": "WISH_VALID",
+      "assertions": 1,
+      "status": "PASS"
+    },
+    {
+      "id": "WISH_ABSENT",
+      "assertions": 1,
+      "status": "PASS"
+    }
+  ],
+  "passed": 2,
+  "failed": 0,
+  "failedSections": 0,
+  "executionErrors": 0,
+  "elapsedMs": 383,
+  "runId": "gjtest-8f6306bfd7d91714"
+}

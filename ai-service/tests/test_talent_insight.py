@@ -547,3 +547,31 @@ def test_development_llm_errors_mapped_to_ai_error(install_llm, exc: Exception, 
     assert resp.status_code == status_code
     assert resp.json()["code"] == code
     assert resp.json()["requirement"] == "AI-DVP-01"
+
+
+@pytest.mark.parametrize("overall,proposed,expected", [
+    ("SUFFICIENT", "HIGH", "HIGH"),
+    ("PARTIAL", "HIGH", "MEDIUM"),
+    ("PARTIAL", "LOW", "LOW"),
+    ("PARTIAL", "MEDIUM", "MEDIUM"),
+])
+def test_development_action_strength_matches_frozen_evidence(install_llm, overall, proposed, expected):
+    action = _valid_action("MS-TRN-IB", "TRAINING", "SHORT_TERM", "EVAL:10", "岗位训练", evidenceLevel=proposed)
+    fake = install_llm(FakeLLMClient([{"actions": [action]}]))
+    payload = _dev_payload(overall)
+    if overall == "PARTIAL":
+        payload["projects"] = []
+        payload["evidenceAssessment"]["checks"].update(
+            hasProjectEvidence=False, hasValidWish=True, hasCompetencyStandard=True
+        )
+    else:
+        payload["evidenceAssessment"]["missingItems"] = []
+    response = client.post(DEV_URL, json=payload, headers=AUTH_HEADERS)
+    assert response.status_code == 200
+    data = response.json()
+    assert len(fake.calls) == 1
+    assert data["outcomeType"] == "DRAFT"
+    assert data["missingEvidence"] == payload["evidenceAssessment"]["missingItems"]
+    item, = [a for stage in data["stages"] for a in stage["actions"]]
+    assert item["evidenceLevel"] == expected
+    assert ("待核实" in item["rationale"]) == (overall == "PARTIAL")

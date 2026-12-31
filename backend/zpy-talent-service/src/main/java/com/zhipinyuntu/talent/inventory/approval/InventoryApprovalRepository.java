@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -113,16 +114,16 @@ public class InventoryApprovalRepository {
         this.objectMapper = objectMapper;
     }
 
-    public Optional<BatchInfo> findBatch(long batchId) {
-        return jdbcClient.sql(BATCH_COLUMNS + " WHERE id = :id")
-                .param("id", batchId)
+    public Optional<BatchInfo> findBatch(long companyId, long batchId) {
+        return jdbcClient.sql(BATCH_COLUMNS + " WHERE company_id = :company AND id = :id")
+                .param("company", companyId).param("id", batchId)
                 .query((rs, rn) -> mapBatch(rs))
                 .optional();
     }
 
-    public Optional<BatchInfo> findBatchForUpdate(long batchId) {
-        return jdbcClient.sql(BATCH_COLUMNS + " WHERE id = :id FOR UPDATE")
-                .param("id", batchId)
+    public Optional<BatchInfo> findBatchForUpdate(long companyId, long batchId) {
+        return jdbcClient.sql(BATCH_COLUMNS + " WHERE company_id = :company AND id = :id FOR UPDATE")
+                .param("company", companyId).param("id", batchId)
                 .query((rs, rn) -> mapBatch(rs))
                 .optional();
     }
@@ -409,16 +410,65 @@ public class InventoryApprovalRepository {
                 .single();
     }
 
+    public record ProjectMatch(long rowId, Map<String,Object> incoming, String name, String type, String role,
+                               String outcome, List<Object> tags, String verification,
+                               LocalDate startDate, LocalDate endDate) {}
+
+    private static final String PROJECT_FROM = """
+            FROM talent_svc.talent_inventory_staging_rows s
+            JOIN talent_svc.talent_employees e ON e.company_id=:company AND e.employee_no=
+                COALESCE(NULLIF(trim(s.parsed_json->>'employee_no'),''),s.parsed_json->>'employeeNo',s.biz_key)
+            JOIN talent_svc.talent_employee_projects p ON p.company_id=:company AND p.employee_id=e.id
+                AND p.project_code=COALESCE(NULLIF(trim(s.parsed_json->>'project_code'),''),
+                    NULLIF(trim(s.parsed_json->>'projectCode'),''),'PRJ-IMP-'||s.id)
+            WHERE s.batch_id=:batch AND s.revision=:rev AND s.entity_type='PROJECT'
+            """;
+
+    public List<ProjectMatch> matchedProjects(long company, long batch, int rev) {
+        return jdbcClient.sql("""
+                SELECT s.id,s.parsed_json::text,p.project_name,p.project_type,p.role_in_project,
+                       p.outcome_summary,p.skill_tags::text,p.verification_status,p.start_date,p.end_date
+                """ + PROJECT_FROM + " ORDER BY p.id FOR UPDATE OF p")
+                .param("company",company).param("batch",batch).param("rev",rev)
+                .query((rs,i) -> new ProjectMatch(rs.getLong(1),parseMap(objectMapper,rs.getString(2)),
+                        rs.getString(3),rs.getString(4),rs.getString(5),rs.getString(6),
+                        InventoryApprovalSupport.parseList(objectMapper,rs.getString(7)),rs.getString(8),
+                        rs.getObject(9, LocalDate.class),rs.getObject(10, LocalDate.class))).list();
+    }
+
+    /** Called only after locking and comparing every matched row in the approval transaction. */
+    public int verifyMatchedProjects(long company, long batch, int rev, long verifier) {
+        return jdbcClient.sql("WITH matched AS (SELECT p.id " + PROJECT_FROM + """
+                )
+                UPDATE talent_svc.talent_employee_projects AS project
+                SET verification_status='VERIFIED', verified_by=:verifier, updated_at=now()
+                FROM matched
+                WHERE project.id=matched.id AND project.company_id=:company
+                  AND project.verification_status='UNVERIFIED'
+                """)
+                .param("company",company).param("batch",batch).param("rev",rev)
+                .param("verifier",verifier).update();
+    }
+
+    public int recordProjectSources(long company, long batch, int rev) {
+        return jdbcClient.sql("""
+                INSERT INTO talent_svc.talent_project_import_sources(project_id,batch_id,revision,staging_row_id)
+                SELECT p.id,s.batch_id,s.revision,s.id
+                """ + PROJECT_FROM)
+                .param("company",company).param("batch",batch).param("rev",rev).update();
+    }
+
     public void insertProject(long companyId, long employeeId, String projectCode, String projectName,
-                              String projectType, String roleInProject, String outcomeSummary, String skillTagsJson,
+                              String projectType, String roleInProject, LocalDate startDate, LocalDate endDate,
+                              String outcomeSummary, String skillTagsJson,
                               long sourceBatchId, long verifiedBy) {
         jdbcClient.sql("""
                         INSERT INTO talent_svc.talent_employee_projects (
                           company_id, employee_id, project_code, project_name, project_type, role_in_project,
-                          outcome_summary, skill_tags, source_type, verification_status, source_batch_id, verified_by
+                          start_date, end_date, outcome_summary, skill_tags, source_type, verification_status, source_batch_id, verified_by
                         ) VALUES (
                           :companyId, :employeeId, :projectCode, :projectName, :projectType, :roleInProject,
-                          :outcomeSummary, :skillTags::jsonb, 'IMPORT', 'VERIFIED', :sourceBatchId, :verifiedBy
+                          :startDate, :endDate, :outcomeSummary, :skillTags::jsonb, 'IMPORT', 'VERIFIED', :sourceBatchId, :verifiedBy
                         )
                         ON CONFLICT (company_id, employee_id, project_code) DO NOTHING
                         """)
@@ -428,6 +478,8 @@ public class InventoryApprovalRepository {
                 .param("projectName", projectName)
                 .param("projectType", projectType)
                 .param("roleInProject", roleInProject)
+                .param("startDate", startDate)
+                .param("endDate", endDate)
                 .param("outcomeSummary", outcomeSummary)
                 .param("skillTags", skillTagsJson == null || skillTagsJson.isBlank() ? "[]" : skillTagsJson)
                 .param("sourceBatchId", sourceBatchId)

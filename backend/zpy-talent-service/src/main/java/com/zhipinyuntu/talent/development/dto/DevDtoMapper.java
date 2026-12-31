@@ -9,6 +9,7 @@ import com.zhipinyuntu.talent.development.model.DevModels.EvalInfo;
 import com.zhipinyuntu.talent.development.model.DevModels.PlanInfo;
 import com.zhipinyuntu.talent.development.model.DevModels.PositionInfo;
 import com.zhipinyuntu.talent.development.model.DevModels.ProjectInfo;
+import com.zhipinyuntu.talent.development.FrozenEvidence;
 import com.zhipinyuntu.talent.development.model.DevModels.RevisionInfo;
 import com.zhipinyuntu.talent.development.model.DevModels.WishInfo;
 
@@ -78,6 +79,7 @@ public final class DevDtoMapper {
         m.put("successorReadiness", e.successorReadiness());
         m.put("approvedAt", DevJson.iso(e.approvedAt()));
         m.put("batchId", e.batchId());
+        m.put("batchRevision", e.batchRevision());
         return m;
     }
 
@@ -132,6 +134,14 @@ public final class DevDtoMapper {
         m.put("managerSummary", c.managerSummary());
         m.put("employeeFeedback", c.employeeFeedback());
         m.put("nextReviewDate", DevJson.iso(c.nextReviewDate()));
+        if (c.followUp()!=null) {
+            var f = c.followUp();
+            m.put("actionKey",f.actionKey());
+            m.put("confirmedRevision",f.confirmedRevision());
+            m.put("actionStatus",f.actionStatus());
+            m.put("ownerRole",f.ownerRole());
+            m.put("reviewResult",f.reviewResult());
+        }
         m.put("createdAt", DevJson.iso(c.createdAt()));
         return m;
     }
@@ -249,6 +259,7 @@ public final class DevDtoMapper {
             draft.put("stages", List.of());
         }
         // 仅保留建议正文结构（outcomeType / stages），不夹带任何内部字段
+        FrozenEvidence index = FrozenEvidence.of(p);
         Map<String, Object> cleanDraft = new LinkedHashMap<>();
         if (draft.get("outcomeType") != null) {
             cleanDraft.put("outcomeType", draft.get("outcomeType"));
@@ -273,7 +284,9 @@ public final class DevDtoMapper {
                     for (Object ao : actions) {
                         Map<String, Object> a = DevJson.asMap(ao);
                         if (a != null) {
-                            cleanActions.add(copyActionContent(a));
+                            var content = copyActionContent(a);
+                            content.put("evidenceRefs", index.project(a.get("evidenceRefs"), false));
+                            cleanActions.add(content);
                         }
                     }
                 }
@@ -288,7 +301,11 @@ public final class DevDtoMapper {
             for (CommInfo c : communications) {
                 commViews.add(new EmployeeSharedPlanView.CommunicationView(
                         c.id(), c.feedbackSource(), c.managerSummary(), c.employeeFeedback(),
-                        DevJson.iso(c.nextReviewDate()), DevJson.iso(c.createdAt())));
+                        DevJson.iso(c.nextReviewDate()), DevJson.iso(c.createdAt()),
+                        c.followUp()==null ? null : c.followUp().actionKey(),
+                        c.followUp()==null ? null : c.followUp().actionStatus(),
+                        c.followUp()==null ? null : c.followUp().ownerRole(),
+                        c.followUp()==null ? null : c.followUp().reviewResult()));
             }
         }
 
@@ -309,7 +326,7 @@ public final class DevDtoMapper {
         Map<String, Object> out = new LinkedHashMap<>();
         String[] allowedKeys = {
                 "actionKey", "stage", "actionType", "measureId", "isCustom", "title", "rationale",
-                "evidenceRefs", "actionDetail", "expectedOutcome", "prerequisites",
+                "manualUncited", "actionDetail", "expectedOutcome", "prerequisites",
                 "durationHint", "reviewMilestone", "evidenceLevel", "riskNote"
         };
         for (String k : allowedKeys) {

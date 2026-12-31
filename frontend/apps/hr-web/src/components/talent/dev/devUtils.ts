@@ -14,6 +14,8 @@ export interface DevActionItem {
   actionType: string;
   measureId: string | null;
   isCustom: boolean;
+  manualUncited?: boolean;
+  evidenceCategories?: string[];
   title: string;
   rationale: string;
   evidenceRefs: DevEvidenceRef[];
@@ -51,6 +53,10 @@ export interface GuideItem {
 }
 
 export interface CommunicationItem {
+  actionKey: string;
+  actionStatus: string;
+  ownerRole: string;
+  reviewResult: string;
   id: number | null;
   feedbackSource: string;
   authorUserId: number | null;
@@ -477,6 +483,9 @@ export function parseAction(v: unknown, fallbackStage: string, indexHint = 0): D
     actionType: asStr(rec.actionType).trim() || 'TRAINING',
     measureId,
     isCustom: asBool(rec.isCustom),
+    manualUncited: asBool(rec.manualUncited),
+    evidenceCategories: asArray(rec.evidenceRefs).map(asRecord)
+      .filter((r) => r && !r.id && !r.refId).map((r) => asStr(r?.label)).filter(Boolean),
     title: asStr(rec.title),
     rationale: asStr(rec.rationale),
     evidenceRefs: refs,
@@ -703,10 +712,41 @@ export function parseGuide(v: unknown): GuideItem[] {
   return out;
 }
 
+// Local event IDs also work when a development build is served over plain HTTP.
+export function newCommunicationId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function actionProgress(stages: DevStageGroup[], entries: CommunicationItem[], today?: string) {
+  const date = today ?? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  const latest = new Map<string, CommunicationItem>();
+  for (const item of entries) {
+    if (!item.actionKey || item.feedbackSource !== 'MANAGER_RECORDED') continue;
+    if ((item.id ?? 0) > (latest.get(item.actionKey)?.id ?? 0)) latest.set(item.actionKey, item);
+  }
+  return stages.flatMap((stage) => stage.actions)
+    .filter((a) => a.actionKey && !a.actionKey.startsWith('legacy-'))
+    .map((a) => {
+      const last = latest.get(a.actionKey);
+      const status = last?.actionStatus || '';
+      const deadline = last?.nextReviewDate || '';
+      const statusText = status === 'DONE' ? '已完成' : status === 'BLOCKED' ? '受阻'
+        : status === 'IN_PROGRESS' ? '进行中' : '未开始';
+      return { key: a.actionKey, title: a.title, status, statusText, deadline,
+        overdue: !!deadline && deadline < date && status !== 'DONE',
+        owner: last?.ownerRole === 'MANAGER' ? '经理' : last?.ownerRole === 'EMPLOYEE' ? '员工' : '待指定',
+        previousId: last?.id ?? null, result: last?.reviewResult ?? '' };
+    }).sort((a,b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'));
+}
+
 export function parseCommunication(v: unknown): CommunicationItem {
   const rec = asRecord(v) ?? {};
   return {
     id: asNum(rec.id),
+    actionKey: asStr(rec.actionKey),
+    actionStatus: asStr(rec.actionStatus),
+    ownerRole: asStr(rec.ownerRole),
+    reviewResult: asStr(rec.reviewResult),
     feedbackSource: asStr(rec.feedbackSource ?? rec.sourceType),
     authorUserId: asNum(rec.authorUserId),
     managerSummary: asStr(rec.managerSummary),
@@ -905,88 +945,21 @@ export function evidenceFieldRows(rec: Record<string, unknown>): Array<{ label: 
 export function matchEvidenceRecord(
   ref: DevEvidenceRef,
   snapshot: Record<string, unknown>,
-  fallbackDetail: Record<string, unknown> | null,
-): { record: Record<string, unknown> | null; inWhitelist: boolean | null } {
-  const refId = ref.id;
-  const rawId = refId.includes(':') ? refId.slice(refId.indexOf(':') + 1) : refId;
-
-  const whitelistArr = snapshot.allowedRefIds ?? snapshot.allowedRefIdsList ?? asRecord(snapshot.meta)?.allowedRefIds;
-  let inWhitelist: boolean | null = null;
-  if (Array.isArray(whitelistArr)) {
-    inWhitelist = whitelistArr.some((x) => asStr(x) === refId || asStr(x) === rawId);
-  }
-
-  const matchInList = (list: unknown[], kind: string): Record<string, unknown> | null => {
-    for (const item of list) {
-      const rec = asRecord(item);
-      if (!rec) continue;
-      const itemRefId = asStr(rec.refId);
-      if (itemRefId && (itemRefId === refId || itemRefId === `${ref.type}:${rawId}`)) return rec;
-      if (kind === 'COMPETENCY') {
-        if (itemCodeMatches(asStr(rec.itemCode ?? rec.code), rawId, refId)) return rec;
-      } else {
-        const idVal = asStr(rec.id ?? rec.evalId ?? rec.projectId ?? rec.wishId);
-        if (idVal && (idVal === rawId || idVal === refId)) {
-          if (!ref.type || kind === ref.type || itemRefId.startsWith(`${ref.type}:`)) return rec;
-        }
-      }
-    }
-    return null;
+): { record: Record<string, unknown> | null; inWhitelist: boolean } {
+  const missing = { record: null, inWhitelist: false };
+  if (!asArray(snapshot.allowedRefIds).includes(ref.id)) return missing;
+  const groups: Record<string, [unknown[], string]> = {
+    EVAL: [asArray(snapshot.officialEvaluations), 'evalId'],
+    PROJECT: [asArray(snapshot.projects), 'projectId'],
+    COMPETENCY: [asArray(snapshot.competencyRequirements), 'itemCode'],
+    WISH: [[snapshot.wish], 'wishId'],
   };
-
-  const containers: Record<string, unknown>[] = [snapshot];
-  for (const key of ['inputs', 'evidence', 'snapshot', 'data', 'evidenceInputs']) {
-    const sub = asRecord(snapshot[key]);
-    if (sub) containers.push(sub);
-  }
-
-  for (const c of containers) {
-    for (const mapKey of ['refMap', 'refs', 'evidenceMap', 'byRefId']) {
-      const m = asRecord(c[mapKey]);
-      if (m) {
-        const direct = asRecord(m[refId]) ?? asRecord(m[rawId]);
-        if (direct) return { record: direct, inWhitelist };
-      }
-    }
-    const groups: Array<[string[], unknown, string]> = [
-      [['officialEvaluations', 'evaluations'], c.officialEvaluations ?? c.evaluations, 'EVAL'],
-      [['projects'], c.projects, 'PROJECT'],
-      [['wishes'], c.wishes, 'WISH'],
-      [['wish'], c.wish, 'WISH'],
-      [['competencyRequirements', 'competencies'], c.competencyRequirements ?? c.competencies, 'COMPETENCY'],
-    ];
-    for (const [, val, kind] of groups) {
-      const list = Array.isArray(val) ? val : asRecord(val) ? [val] : [];
-      const found = matchInList(list, kind);
-      if (found) return { record: found, inWhitelist };
-    }
-    for (const val of Object.values(c)) {
-      if (Array.isArray(val) && val.length > 0 && isRecord(val[0]) && 'refId' in val[0]) {
-        const found = matchInList(val, ref.type);
-        if (found) return { record: found, inWhitelist };
-      }
-    }
-  }
-
-  if (fallbackDetail) {
-    const fbGroups: Array<[unknown, string]> = [
-      [fallbackDetail.officialEvaluations, 'EVAL'],
-      [fallbackDetail.projects, 'PROJECT'],
-      [fallbackDetail.wishes, 'WISH'],
-      [fallbackDetail.competencyRequirements, 'COMPETENCY'],
-    ];
-    for (const [list, kind] of fbGroups) {
-      if (Array.isArray(list)) {
-        const found = matchInList(list, kind);
-        if (found) return { record: found, inWhitelist };
-      }
-    }
-  }
-
-  return { record: null, inWhitelist };
-}
-
-function itemCodeMatches(itemCode: string, rawId: string, refId: string): boolean {
-  if (!itemCode) return false;
-  return itemCode === rawId || itemCode === refId;
+  if (!Object.prototype.hasOwnProperty.call(groups, ref.type)) return missing;
+  const [group, key] = groups[ref.type];
+  const matches = group.map(asRecord).filter((item) =>
+    item && asStr(item[key]) && ref.id === ref.type + ':' + asStr(item[key]));
+  const row = matches[0];
+  if (matches.length !== 1 || !row || row.refId !== ref.id ||
+      (row.employeeId != null && asStr(row.employeeId) !== asStr(snapshot.employeeId))) return missing;
+  return { record: row, inWhitelist: true };
 }

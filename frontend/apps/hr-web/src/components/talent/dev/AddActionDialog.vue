@@ -266,7 +266,7 @@ function confirmAdd(): void {
   <el-dialog
     v-model="dialogVisible"
     title="添加发展措施"
-    width="700px"
+    width="min(700px, 94vw)"
     :close-on-click-modal="false"
     append-to-body
     class="add-action-dialog"

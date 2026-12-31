@@ -64,6 +64,7 @@ class TalentAiTaskProcessorTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(talentHubClient.isCurrentCoachTask(anyLong(),anyString(),anyString())).thenReturn(true);
         processor = new TalentAiTaskProcessor(hubTaskRepository, talentHubClient, realQuotaGate,
                 objectMapper, sleeps::add);
     }
@@ -76,7 +77,7 @@ class TalentAiTaskProcessorTest {
     void coach_success_postsExactContractBodyAndMarksDone() throws Exception {
         when(hubTaskRepository.insertIfAbsent(eq("TALENT_COACH_EVALUATE"), eq("1001"), eq("evt-c1"),
                 anyString(), eq("trace-c1"))).thenReturn(Optional.of(11L));
-        when(talentHubClient.fetchCoachInput(1001L, "trace-c1")).thenReturn(coachInput());
+        when(talentHubClient.fetchCoachInput(1001L, "tok-coach-1", "trace-c1")).thenReturn(coachInput());
         JsonNode aiResult = coachAiResult();
         when(talentHubClient.coachEvaluate(any(JsonNode.class), eq("trace-c1"))).thenReturn(aiResult);
 
@@ -125,7 +126,7 @@ class TalentAiTaskProcessorTest {
                 .thenReturn(Optional.of(11L));
         ObjectNode input = coachInput();
         input.put("traceId", "inner-input-trace");
-        when(talentHubClient.fetchCoachInput(1001L, "trace-env")).thenReturn(input);
+        when(talentHubClient.fetchCoachInput(1001L, "tok-coach-t", "trace-env")).thenReturn(input);
         when(talentHubClient.coachEvaluate(any(JsonNode.class), eq("trace-env"))).thenReturn(coachAiResult());
 
         processor.handleCoachCompleted(coachEnvelope("evt-c-t", "trace-env", 1001, "tok-coach-t"));
@@ -253,10 +254,10 @@ class TalentAiTaskProcessorTest {
     }
 
     @Test
-    void concurrentSameBizLock_secondDifferentEventSkipped_andLockReleasedAfterFinish() throws Exception {
+    void concurrentSameAttempt_secondDifferentEventSkipped_andLockReleasedAfterFinish() throws Exception {
         when(hubTaskRepository.insertIfAbsent(eq("TALENT_COACH_EVALUATE"), eq("1001"), anyString(),
                 anyString(), anyString())).thenReturn(Optional.of(11L));
-        when(talentHubClient.fetchCoachInput(eq(1001L), anyString())).thenReturn(coachInput());
+        when(talentHubClient.fetchCoachInput(eq(1001L), anyString(), anyString())).thenReturn(coachInput());
 
         CountDownLatch aiEntered = new CountDownLatch(1);
         CountDownLatch releaseAi = new CountDownLatch(1);
@@ -272,12 +273,12 @@ class TalentAiTaskProcessorTest {
                     processor.handleCoachCompleted(coachEnvelope("evt-c1", "trace-1", 1001, "tok-1")));
             assertThat(aiEntered.await(2, TimeUnit.SECONDS)).isTrue();
 
-            // 第二个不同 eventId、相同 bizId 的消息在第一个 AI 未完成时应立即返回（不阻塞、不执行）
+            // 第二个不同 eventId、同一场次同一任务的消息在第一个 AI 未完成时应立即返回（不阻塞、不执行）
             Future<?> second = executor.submit(() ->
-                    processor.handleCoachCompleted(coachEnvelope("evt-c2", "trace-2", 1001, "tok-2")));
+                    processor.handleCoachCompleted(coachEnvelope("evt-c2", "trace-2", 1001, "tok-1")));
             second.get(2, TimeUnit.SECONDS);
 
-            verify(talentHubClient, times(1)).fetchCoachInput(anyLong(), anyString());
+            verify(talentHubClient, times(1)).fetchCoachInput(anyLong(), anyString(), anyString());
             verify(talentHubClient, times(1)).coachEvaluate(any(JsonNode.class), anyString());
             verify(hubTaskRepository, times(1)).insertIfAbsent(anyString(), anyString(), anyString(),
                     anyString(), anyString());
@@ -304,7 +305,7 @@ class TalentAiTaskProcessorTest {
     void lockReleasedAfterFailure_allowsSubsequentNewEventSameBiz() {
         when(hubTaskRepository.insertIfAbsent(eq("TALENT_COACH_EVALUATE"), eq("1001"), anyString(),
                 anyString(), anyString())).thenReturn(Optional.of(11L));
-        when(talentHubClient.fetchCoachInput(eq(1001L), anyString())).thenReturn(coachInput());
+        when(talentHubClient.fetchCoachInput(eq(1001L), anyString(), anyString())).thenReturn(coachInput());
         when(talentHubClient.coachEvaluate(any(JsonNode.class), anyString()))
                 .thenThrow(new TalentHubException("AI 失败: status=403", false, 403))
                 .thenReturn(coachAiResult());
@@ -331,7 +332,7 @@ class TalentAiTaskProcessorTest {
     void coach_ai503ThreeTimes_sendsFailedCallbackOnceAndMarksFailed() {
         when(hubTaskRepository.insertIfAbsent(anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(Optional.of(11L));
-        when(talentHubClient.fetchCoachInput(eq(1001L), anyString())).thenReturn(coachInput());
+        when(talentHubClient.fetchCoachInput(eq(1001L), anyString(), anyString())).thenReturn(coachInput());
         when(talentHubClient.coachEvaluate(any(JsonNode.class), anyString()))
                 .thenThrow(new TalentHubException("AI 对练报告评估失败: status=503", true, 503));
 
@@ -355,7 +356,7 @@ class TalentAiTaskProcessorTest {
     void coach_ai403NonRetryable_calledOnceWithoutSleepAndSendsFailedCallback() {
         when(hubTaskRepository.insertIfAbsent(anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(Optional.of(11L));
-        when(talentHubClient.fetchCoachInput(eq(1001L), anyString())).thenReturn(coachInput());
+        when(talentHubClient.fetchCoachInput(eq(1001L), anyString(), anyString())).thenReturn(coachInput());
         when(talentHubClient.coachEvaluate(any(JsonNode.class), anyString()))
                 .thenThrow(new TalentHubException("AI 对练报告评估失败: status=403 bad token", false, 403));
 
@@ -375,7 +376,7 @@ class TalentAiTaskProcessorTest {
     void coach_plainUpstreamExceptionWith403Message_notRetried() {
         when(hubTaskRepository.insertIfAbsent(anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(Optional.of(11L));
-        when(talentHubClient.fetchCoachInput(eq(1001L), anyString())).thenReturn(coachInput());
+        when(talentHubClient.fetchCoachInput(eq(1001L), anyString(), anyString())).thenReturn(coachInput());
         when(talentHubClient.coachEvaluate(any(JsonNode.class), anyString()))
                 .thenThrow(new UpstreamException("AI 对练评估失败: status=403 Token 配错"));
 
@@ -458,7 +459,7 @@ class TalentAiTaskProcessorTest {
     void failureCallback_errorMessageTruncatedTo300Chars() {
         when(hubTaskRepository.insertIfAbsent(anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(Optional.of(11L));
-        when(talentHubClient.fetchCoachInput(eq(1001L), anyString())).thenReturn(coachInput());
+        when(talentHubClient.fetchCoachInput(eq(1001L), anyString(), anyString())).thenReturn(coachInput());
         String longMsg = "上游模型超时详情:" + "x".repeat(600);
         when(talentHubClient.coachEvaluate(any(JsonNode.class), anyString()))
                 .thenThrow(new TalentHubException(longMsg, false, 502));
@@ -477,7 +478,7 @@ class TalentAiTaskProcessorTest {
     void failureCallbackThrows_exceptionSwallowedAndStillMarksHubFailed() {
         when(hubTaskRepository.insertIfAbsent(anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(Optional.of(11L));
-        when(talentHubClient.fetchCoachInput(eq(1001L), anyString())).thenReturn(coachInput());
+        when(talentHubClient.fetchCoachInput(eq(1001L), anyString(), anyString())).thenReturn(coachInput());
         when(talentHubClient.coachEvaluate(any(JsonNode.class), anyString()))
                 .thenThrow(new TalentHubException("status=403", false, 403));
         doThrow(new RuntimeException("callback network down")).when(talentHubClient)
@@ -494,7 +495,7 @@ class TalentAiTaskProcessorTest {
     void aiReturnsNonObjectResult_treatedAsFailureAndSendsFailedCallback() {
         when(hubTaskRepository.insertIfAbsent(anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(Optional.of(11L));
-        when(talentHubClient.fetchCoachInput(eq(1001L), anyString())).thenReturn(coachInput());
+        when(talentHubClient.fetchCoachInput(eq(1001L), anyString(), anyString())).thenReturn(coachInput());
         when(talentHubClient.coachEvaluate(any(JsonNode.class), anyString()))
                 .thenReturn(objectMapper.createArrayNode().add("bad"));
 
@@ -570,7 +571,7 @@ class TalentAiTaskProcessorTest {
     void fetchInputFailure_sendsFailedCallbackWithoutCallingAi() {
         when(hubTaskRepository.insertIfAbsent(anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(Optional.of(11L));
-        when(talentHubClient.fetchCoachInput(eq(1001L), anyString()))
+        when(talentHubClient.fetchCoachInput(eq(1001L), anyString(), anyString()))
                 .thenThrow(new TalentHubException("talent-service 拉取输入快照 Result.code 非 0: code=40010", false, 200));
 
         processor.handleCoachCompleted(coachEnvelope("evt-gf", "trace-gf", 1001, "tok-gf"));
@@ -637,7 +638,7 @@ class TalentAiTaskProcessorTest {
     void markDoneDbFailureAfterSuccessfulCallback_doesNotSendFailedCallback() {
         when(hubTaskRepository.insertIfAbsent(anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(Optional.of(11L));
-        when(talentHubClient.fetchCoachInput(eq(1001L), anyString())).thenReturn(coachInput());
+        when(talentHubClient.fetchCoachInput(eq(1001L), anyString(), anyString())).thenReturn(coachInput());
         when(talentHubClient.coachEvaluate(any(JsonNode.class), anyString())).thenReturn(coachAiResult());
         when(hubTaskRepository.markDone(eq(11L), anyString())).thenThrow(new RuntimeException("db write fail"));
 
@@ -658,7 +659,7 @@ class TalentAiTaskProcessorTest {
         when(mockQuotaGate.acquire(anyBoolean(), eq(120L))).thenReturn(true);
         when(hubTaskRepository.insertIfAbsent(anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(Optional.of(21L));
-        when(talentHubClient.fetchCoachInput(anyLong(), anyString())).thenReturn(coachInput());
+        when(talentHubClient.fetchCoachInput(anyLong(), anyString(), anyString())).thenReturn(coachInput());
         when(talentHubClient.fetchInventoryInput(anyLong(), anyString())).thenReturn(inventoryInput());
         when(talentHubClient.fetchDevPlanInput(anyLong(), anyString())).thenReturn(devInput());
         when(talentHubClient.coachEvaluate(any(JsonNode.class), anyString())).thenReturn(coachAiResult());
@@ -686,7 +687,7 @@ class TalentAiTaskProcessorTest {
         when(mockQuotaGate.acquire(true, 50L)).thenReturn(false);
         when(hubTaskRepository.insertIfAbsent(anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(Optional.of(22L));
-        when(talentHubClient.fetchCoachInput(eq(1001L), anyString())).thenReturn(coachInput());
+        when(talentHubClient.fetchCoachInput(eq(1001L), anyString(), anyString())).thenReturn(coachInput());
         TalentAiTaskProcessor p = new TalentAiTaskProcessor(hubTaskRepository, talentHubClient, mockQuotaGate,
                 objectMapper, sleeps::add);
 
@@ -706,7 +707,7 @@ class TalentAiTaskProcessorTest {
         when(mockQuotaGate.acquire(true, 80L)).thenReturn(true);
         when(hubTaskRepository.insertIfAbsent(anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(Optional.of(23L));
-        when(talentHubClient.fetchCoachInput(eq(1001L), anyString())).thenReturn(coachInput());
+        when(talentHubClient.fetchCoachInput(eq(1001L), anyString(), anyString())).thenReturn(coachInput());
         when(talentHubClient.coachEvaluate(any(JsonNode.class), anyString()))
                 .thenThrow(new TalentHubException("status=403", false, 403));
         TalentAiTaskProcessor p = new TalentAiTaskProcessor(hubTaskRepository, talentHubClient, mockQuotaGate,
@@ -731,7 +732,7 @@ class TalentAiTaskProcessorTest {
         verifyNoInteractions(talentHubClient);
 
         // 第二次同 biz 新 eventId 不被残留锁阻塞
-        when(talentHubClient.fetchCoachInput(eq(1001L), anyString())).thenReturn(coachInput());
+        when(talentHubClient.fetchCoachInput(eq(1001L), anyString(), anyString())).thenReturn(coachInput());
         when(talentHubClient.coachEvaluate(any(JsonNode.class), anyString())).thenReturn(coachAiResult());
         processor.handleCoachCompleted(coachEnvelope("evt-db2", "t-db2", 1001, "tk-db"));
         verify(hubTaskRepository).markDone(eq(31L), anyString());
@@ -880,5 +881,103 @@ class TalentAiTaskProcessorTest {
     private String rawDevPayload(String payloadJson) {
         return "{\"eventId\":\"bad-d\",\"eventType\":\"talent.devplan.requested\",\"traceId\":\"tb\",\"payload\":"
                 + payloadJson + "}";
+    }
+
+    @Test
+    void delayedCoachTaskSkipsQuotaModelAndCallback() {
+        var worker = new TalentAiTaskProcessor(hubTaskRepository,talentHubClient,mockQuotaGate,objectMapper,sleeps::add);
+        when(hubTaskRepository.insertIfAbsent(anyString(),anyString(),anyString(),anyString(),anyString()))
+                .thenReturn(Optional.of(101L));
+        when(talentHubClient.fetchCoachInput(1001L,"old","delayed"))
+                .thenReturn(objectMapper.createObjectNode().put("applied",false).put("reason","STALE_OR_STATUS_MISMATCH"));
+        worker.handleCoachCompleted(coachEnvelope("evt-late","delayed",1001,"old"));
+        verifyNoInteractions(mockQuotaGate);
+        verify(talentHubClient,never()).coachEvaluate(any(),anyString());
+        verify(talentHubClient,never()).postCoachReportResult(anyLong(),any(),anyString());
+        verify(hubTaskRepository).markFailed(eq(101L),contains("失效"));
+    }
+
+    @Test
+    void supersededDuringBackoffDoesNotStartAnotherEvaluation() {
+        when(hubTaskRepository.insertIfAbsent(anyString(),anyString(),anyString(),anyString(),anyString()))
+                .thenReturn(Optional.of(102L));
+        when(talentHubClient.fetchCoachInput(1001L,"old","backoff"))
+                .thenReturn(coachInput(),objectMapper.createObjectNode().put("applied",false));
+        when(talentHubClient.coachEvaluate(any(),eq("backoff")))
+                .thenThrow(new TalentHubException("synthetic",true,503));
+        processor.handleCoachCompleted(coachEnvelope("evt-retry","backoff",1001,"old"));
+        verify(talentHubClient,times(2)).fetchCoachInput(1001L,"old","backoff");
+        verify(talentHubClient,times(1)).coachEvaluate(any(),eq("backoff"));
+        verify(talentHubClient,never()).postCoachReportResult(anyLong(),any(),anyString());
+        verify(hubTaskRepository).markFailed(eq(102L),contains("失效"));
+    }
+
+    @Test
+    void replacementIsNotDroppedWhileOldInputIsStillInFlight() throws Exception {
+        var waiting = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(hubTaskRepository.insertIfAbsent(anyString(),anyString(),anyString(),anyString(),anyString()))
+                .thenReturn(Optional.of(103L),Optional.of(104L));
+        when(talentHubClient.fetchCoachInput(1001L,"old","late")).thenAnswer(call -> {
+            waiting.countDown();
+            release.await(5,TimeUnit.SECONDS);
+            return objectMapper.createObjectNode().put("applied",false);
+        });
+        when(talentHubClient.fetchCoachInput(1001L,"new","retry")).thenReturn(coachInput());
+        when(talentHubClient.coachEvaluate(any(),eq("retry"))).thenReturn(coachAiResult());
+        var pool = Executors.newSingleThreadExecutor();
+        try {
+            var old=pool.submit(()->processor.handleCoachCompleted(coachEnvelope("evt-old","late",1001,"old")));
+            assertThat(waiting.await(3,TimeUnit.SECONDS)).isTrue();
+            processor.handleCoachCompleted(coachEnvelope("evt-new","retry",1001,"new"));
+            verify(hubTaskRepository).markDone(eq(104L),anyString());
+            release.countDown();
+            old.get(5,TimeUnit.SECONDS);
+            verify(hubTaskRepository).markFailed(eq(103L),contains("失效"));
+            verify(talentHubClient,times(1)).coachEvaluate(any(),anyString());
+            verify(talentHubClient,times(1)).postCoachReportResult(anyLong(),any(),anyString());
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void taskSupersededDuringQuotaWaitReleasesPermitAndSkipsModelAndCallback() throws Exception {
+        var worker = new TalentAiTaskProcessor(hubTaskRepository,talentHubClient,mockQuotaGate,objectMapper,sleeps::add);
+        var queued = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        var active = new java.util.concurrent.atomic.AtomicReference<>("a");
+        when(hubTaskRepository.insertIfAbsent(anyString(),anyString(),anyString(),anyString(),anyString()))
+                .thenReturn(Optional.of(105L),Optional.of(106L));
+        when(talentHubClient.fetchCoachInput(eq(1001L),anyString(),anyString())).thenReturn(coachInput());
+        lenient().when(talentHubClient.isCurrentCoachTask(eq(1001L),anyString(),anyString()))
+                .thenAnswer(call->active.get().equals(call.getArgument(1)));
+        when(mockQuotaGate.acquireTimeoutMs()).thenReturn(5000L);
+        when(mockQuotaGate.acquire(true,5000L)).thenAnswer(call->{
+            if (queued.getCount()==0) return true;
+            queued.countDown();
+            return resume.await(5,TimeUnit.SECONDS);
+        });
+        when(talentHubClient.coachEvaluate(any(),anyString())).thenReturn(coachAiResult());
+        var pool = Executors.newSingleThreadExecutor();
+        try {
+            var old=pool.submit(()->worker.handleCoachCompleted(coachEnvelope("evt-A","late",1001,"a")));
+            assertThat(queued.await(3,TimeUnit.SECONDS)).isTrue();
+            active.set("b");
+            worker.handleCoachCompleted(coachEnvelope("evt-B","retry",1001,"b"));
+            resume.countDown();
+            old.get(5,TimeUnit.SECONDS);
+            verify(mockQuotaGate,times(2)).release(true);
+            verify(talentHubClient,never()).coachEvaluate(any(),eq("late"));
+            verify(talentHubClient,never()).postCoachReportResult(anyLong(),any(),eq("late"));
+            verify(talentHubClient).coachEvaluate(any(),eq("retry"));
+            verify(talentHubClient).postCoachReportResult(eq(1001L),any(),eq("retry"));
+            verify(hubTaskRepository).markFailed(eq(105L),contains("失效"));
+            verify(hubTaskRepository).markDone(eq(106L),anyString());
+        } finally {
+            resume.countDown();
+            pool.shutdownNow();
+        }
     }
 }

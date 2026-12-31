@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { readableMeasure } from '../kb/kbMeta';
 import { computed } from 'vue';
 import {
   actionTypeLabel,
@@ -22,6 +23,11 @@ const props = withDefaults(
 const emit = defineEmits<{
   'inspect-refs': [action: DevActionItem, ref?: DevEvidenceRef];
 }>();
+
+const actionDescription = computed(() => {
+  const action = props.action;
+  return action.isCustom ? action.actionDetail : readableMeasure(action.actionDetail || '');
+});
 
 const prerequisiteText = computed(() => {
   const items = (props.action.prerequisites || []).map((p) => p.trim()).filter(Boolean);
@@ -70,7 +76,13 @@ function openRef(ref: DevEvidenceRef): void {
       </div>
       <div class="field-row full">
         <dt>具体做法</dt>
-        <dd>{{ dash(action.actionDetail) }}</dd>
+        <dd>
+          {{ dash(actionDescription) }}
+          <details v-if="actionDescription !== action.actionDetail && action.actionDetail">
+            <summary>核对原文</summary>
+            {{ action.actionDetail }}
+          </details>
+        </dd>
       </div>
       <div class="field-row full">
         <dt>预期产出</dt>
@@ -113,7 +125,8 @@ function openRef(ref: DevEvidenceRef): void {
           <span v-else class="ref-capsule is-static">{{ refItem.label || refItem.id }}</span>
         </template>
       </div>
-      <span v-else class="refs-empty">—</span>
+      <span v-else-if="action.manualUncited" class="refs-empty">人工补充，未引证</span>
+      <span v-else class="refs-empty">{{ action.evidenceCategories?.join('、') || '—' }}</span>
     </footer>
   </article>
 </template>
@@ -270,4 +283,5 @@ function openRef(ref: DevEvidenceRef): void {
     grid-template-columns: 1fr;
   }
 }
+summary { color: var(--zpy-accent); cursor: pointer; font-size: 13px; }
 </style>

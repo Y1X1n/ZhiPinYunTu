@@ -4,6 +4,7 @@ import com.zhipinyuntu.talent.inventory.core.model.InventoryRefData;
 import com.zhipinyuntu.talent.inventory.core.model.IssueDraft;
 import com.zhipinyuntu.talent.inventory.core.model.LevelInfo;
 import com.zhipinyuntu.talent.inventory.core.model.PositionInfo;
+import com.zhipinyuntu.talent.inventory.core.model.ProjectFields;
 import com.zhipinyuntu.talent.inventory.core.model.RawRowRecord;
 import com.zhipinyuntu.talent.inventory.core.model.RuleSettings;
 import com.zhipinyuntu.talent.inventory.core.parser.InventoryParser;
@@ -34,11 +35,12 @@ public class InventoryRuleEngine {
 
     public RuleEvalResult evaluate(List<RawRowRecord> rows, InventoryRefData ref, Map<String, RuleSettings> settings) {
         List<RawRowRecord> safeRows = rows == null ? List.of() : rows;
-        Map<String, RuleSettings> cfg = settings == null || settings.isEmpty() ? RuleSettings.defaults() : settings;
+        Map<String, RuleSettings> cfg = new LinkedHashMap<>(RuleSettings.defaults());
+        if (settings != null) cfg.putAll(settings);
         List<RawRowRecord> emp = byEntity(safeRows, "EMPLOYEE");
         List<RawRowRecord> est = byEntity(safeRows, "ESTABLISHMENT");
         List<RawRowRecord> succ = byEntity(safeRows, "SUCCESSOR");
-        List<RawRowRecord> proj = byEntity(safeRows, "PROJECT");
+        List<RawRowRecord> proj = projectScope(byEntity(safeRows, "PROJECT"), emp);
         List<RawRowRecord> ctrl = byEntity(safeRows, "CONTROL_SUM");
 
         List<IssueDraft> out = new ArrayList<>();
@@ -53,6 +55,9 @@ public class InventoryRuleEngine {
                     ? l.stream().map(String::valueOf).toList()
                     : RuleSettings.defaults().get("R01_REQUIRED_MISSING").params().get("requiredRosterFields") instanceof List<?> dl
                         ? dl.stream().map(String::valueOf).toList() : List.of();
+            checkRequired(est, List.of("org_code", "position_code", "authorized_headcount", "reported_headcount"), s, out);
+            checkRequired(succ, List.of("position_code", "candidate_employee_no", "readiness"), s, out);
+            checkRequired(proj, List.of("employee_no", "project_code", "project_name", "role_in_project"), s, out);
             if (emp.isEmpty()) {
                 out.add(issue(s, "R01_REQUIRED_MISSING", "MISSING", "EMPLOYEE", null, "EMPLOYEE", null,
                         null, "员工底表", null, null, "员工底表无有效数据行"));
@@ -61,38 +66,15 @@ public class InventoryRuleEngine {
                 out.add(issue(s, "R01_REQUIRED_MISSING", "MISSING", "ESTABLISHMENT", null, "ESTABLISHMENT", null,
                         null, "ESTABLISHMENT", null, null, "缺少岗位编制与人数上报表数据"));
             }
-            for (RawRowRecord r : emp) {
-                for (String f : fields) {
-                    Object v = r.parsedMap().get(f);
-                    if (v == null || String.valueOf(v).isBlank()) {
-                        out.add(issue(s, "R01_REQUIRED_MISSING", "MISSING", "EMPLOYEE", r, f, r.bizKey(),
-                                str(r.parsedMap().get("org_code")), r.rawMap().get(f), null, null,
-                                "必填字段缺失：" + fieldLabel(f)));
-                    }
-                }
-            }
+            checkRequired(emp, fields, s, out);
         }
 
         // R02 主键重复
         if (enabled(cfg, "R02_DUPLICATE_KEY")) {
             RuleSettings s = cfg.get("R02_DUPLICATE_KEY");
-            Map<String, List<RawRowRecord>> groups = new LinkedHashMap<>();
-            for (RawRowRecord r : emp) {
-                Object no = r.parsedMap().get("employee_no");
-                if (no != null && !String.valueOf(no).isBlank()) {
-                    groups.computeIfAbsent(String.valueOf(no), k -> new ArrayList<>()).add(r);
-                }
-            }
-            for (Map.Entry<String, List<RawRowRecord>> e : groups.entrySet()) {
-                if (e.getValue().size() > 1) {
-                    String rowsText = e.getValue().stream().map(x -> String.valueOf(x.rowIndex())).reduce((a, b) -> a + "、" + b).orElse("");
-                    for (RawRowRecord r : e.getValue()) {
-                        out.add(issue(s, "R02_DUPLICATE_KEY", "FORMAT", "EMPLOYEE", r, "employee_no", e.getKey(),
-                                str(r.parsedMap().get("org_code")), e.getKey(), null, BigDecimal.valueOf(e.getValue().size()),
-                                "工号重复出现 " + e.getValue().size() + " 次（第 " + rowsText + " 行）"));
-                    }
-                }
-            }
+            checkDuplicates(emp, "employee_no", "工号", s, out);
+            checkDuplicates(est, "org_code+position_code", "部门与岗位组合", s, out);
+            checkDuplicates(proj, "employee_no+project_code", "员工与项目组合", s, out);
         }
 
         // R03 格式/枚举非法
@@ -107,19 +89,23 @@ public class InventoryRuleEngine {
                 checkNonNegativeInt(s, out, r, "authorized_headcount");
                 checkNonNegativeInt(s, out, r, "reported_headcount");
                 checkNonNegativeInt(s, out, r, "min_successors");
+                String flag = r.rawMap().get("is_key_position");
+                if (flag != null && !flag.isBlank() && !(r.parsedMap().get("is_key_position") instanceof Boolean)) {
+                    out.add(issue(s, "R03_TYPE_OR_ENUM_INVALID", "FORMAT", "ESTABLISHMENT", r,
+                            "is_key_position", r.bizKey(), str(r.parsedMap().get("org_code")), flag,
+                            null, null, "是否关键岗位须填写是或否，留空时使用岗位设置"));
+                }
             }
+            for (RawRowRecord r : succ) {
+                checkEnum(s, out, r, "readiness", List.of("READY_NOW", "READY_1Y", "READY_2Y", "NOT_READY"), "上岗准备度");
+            }
+            for (RawRowRecord r : ctrl) checkNonNegativeInt(s, out, r, "control_headcount");
             for (RawRowRecord r : proj) {
-                String sd = str(r.parsedMap().get("start_date"));
-                String ed = str(r.parsedMap().get("end_date"));
-                if (sd != null && ed != null && sd.matches("\\d{4}-\\d{2}-\\d{2}") && ed.matches("\\d{4}-\\d{2}-\\d{2}")) {
-                    try {
-                        if (LocalDate.parse(sd).isAfter(LocalDate.parse(ed))) {
-                            out.add(issue(s, "R03_TYPE_OR_ENUM_INVALID", "FORMAT", "PROJECT", r, "end_date", r.bizKey(),
-                                    null, ed, null, null, "项目结束日期早于开始日期（" + sd + " > " + ed + "）"));
-                        }
-                    } catch (Exception ignored) {
-                        // 日期格式无效忽略，由其它规则提示
-                    }
+                LocalDate start = checkDate(r, "start_date", s, out);
+                LocalDate end = checkDate(r, "end_date", s, out);
+                if (start != null && end != null && end.isBefore(start)) {
+                    out.add(issue(s, "R03_TYPE_OR_ENUM_INVALID", "FORMAT", "PROJECT", r, "end_date", r.bizKey(),
+                            null, end.toString(), null, null, "项目结束日期早于开始日期"));
                 }
             }
         }
@@ -199,90 +185,22 @@ public class InventoryRuleEngine {
             }
         }
 
-        // R06 总人数不一致
-        if (enabled(cfg, "R06_TOTAL_HEADCOUNT_MISMATCH") && !ctrl.isEmpty()) {
-            RuleSettings s = cfg.get("R06_TOTAL_HEADCOUNT_MISMATCH");
-            long controlSum = 0;
-            boolean any = false;
-            for (RawRowRecord r : ctrl) {
-                Integer h = intVal(r.parsedMap().get("control_headcount"));
-                if (h != null) {
-                    controlSum += h;
-                    any = true;
-                }
-            }
-            if (any && controlSum != emp.size()) {
-                out.add(issue(s, "R06_TOTAL_HEADCOUNT_MISMATCH", "HEADCOUNT", "CONTROL_SUM", ctrl.get(0),
-                        "control_headcount", "ALL", null, String.valueOf(controlSum), BigDecimal.valueOf(emp.size()),
-                        BigDecimal.valueOf(controlSum), "底表总人数 " + emp.size() + " 与汇总控制自报人数 " + controlSum + " 不一致"));
-            }
+        // R06 / R07 / R08 共享全量与部门口径，空部门的行仍计入总数，另由 R01 报错。
+        Counts totals = new Counts();
+        Map<String, Counts> byOrg = new TreeMap<>();
+        for (RawRowRecord employee : emp) {
+            totals.add(employee);
+            String org = strOrBlank(employee.parsedMap().get("org_code"));
+            if (!org.isBlank()) byOrg.computeIfAbsent(org, ignored -> new Counts()).add(employee);
         }
-
-        // R07 单项比例越界
-        if (enabled(cfg, "R07_RATIO_OUT_OF_RANGE")) {
-            RuleSettings s = cfg.get("R07_RATIO_OUT_OF_RANGE");
-            int potDenom = 0, high = 0, perfDenom = 0, aboveA = 0;
-            for (RawRowRecord r : emp) {
-                String pot = str(r.parsedMap().get("potential_level"));
-                if (pot != null && POT_VALUES.contains(pot)) {
-                    potDenom++;
-                    if ("HIGH".equals(pot)) high++;
-                }
-                String perf = str(r.parsedMap().get("performance_rating"));
-                if (perf != null && PERF_VALUES.contains(perf)) {
-                    perfDenom++;
-                    if ("S".equals(perf) || "A".equals(perf)) aboveA++;
-                }
-            }
-            if (potDenom > 0) {
-                double maxP = s.doubleParam("highPotentialMaxPct", 20.0);
-                double minP = s.doubleParam("highPotentialMinPct", 0.0);
-                double pct = high * 100.0 / potDenom;
-                if (pct > maxP + 1e-6 || (minP > 0 && pct < minP - 1e-6)) {
-                    out.add(issue(s, "R07_RATIO_OUT_OF_RANGE", "RATIO", null, null, "potential_level", "HIGH_POTENTIAL",
-                            null, pctText(pct, high, potDenom), BigDecimal.valueOf(pct).setScale(1, RoundingMode.HALF_UP),
-                            BigDecimal.valueOf(maxP), "高潜占比 " + pctText(pct, high, potDenom) + " 超出参考区间 ["
-                            + (minP > 0 ? minP : 0) + "%, " + maxP + "%]"));
-                }
-            }
-            if (perfDenom > 0) {
-                double maxP = s.doubleParam("perfAboveAMaxPct", 30.0);
-                double pct = aboveA * 100.0 / perfDenom;
-                if (pct > maxP + 1e-6) {
-                    out.add(issue(s, "R07_RATIO_OUT_OF_RANGE", "RATIO", null, null, "performance_rating", "PERF_ABOVE_A",
-                            null, pctText(pct, aboveA, perfDenom), BigDecimal.valueOf(pct).setScale(1, RoundingMode.HALF_UP),
-                            BigDecimal.valueOf(maxP), "S+A 高绩效占比 " + pctText(pct, aboveA, perfDenom) + " 超出参考上限 " + maxP + "%"));
-                }
-            }
-        }
-
-        // R08 比例加总异常
-        if (enabled(cfg, "R08_RATIO_SUM_OR_SELF_REPORT_MISMATCH") && !ctrl.isEmpty()) {
-            RuleSettings s = cfg.get("R08_RATIO_SUM_OR_SELF_REPORT_MISMATCH");
-            List<BigDecimal> vals = new ArrayList<>();
-            for (RawRowRecord r : ctrl) {
-                String raw = r.rawMap().get("reported_high_potential_pct");
-                if (raw != null && !raw.isBlank()) {
-                    try {
-                        vals.add(new BigDecimal(raw.replace("%", "").trim()));
-                    } catch (NumberFormatException ignored) {
-                        // 非数值跳过
-                    }
-                }
-            }
-            if (vals.size() >= 2) {
-                BigDecimal sum = vals.stream().reduce(BigDecimal.ZERO, BigDecimal::add);
-                double tol = s.doubleParam("ratioTolerancePct", 0.5);
-                if (sum.subtract(BigDecimal.valueOf(100)).abs().doubleValue() > tol) {
-                    out.add(issue(s, "R08_RATIO_SUM_OR_SELF_REPORT_MISMATCH", "RATIO", "CONTROL_SUM", ctrl.get(0),
-                            "reported_high_potential_pct", "SUM", null, sum + "%", sum, BigDecimal.valueOf(100),
-                            "上报比例加总为 " + sum + "%，与 100% 偏差超过容差 " + tol + "%"));
-                }
-            }
+        if (!ctrl.isEmpty()) checkControls(totals, byOrg, ctrl, cfg, out);
+        RuleSettings ratioRule = cfg.get("R07_RATIO_OUT_OF_RANGE");
+        if (ratioRule.enabled()) {
+            checkRatios(ratioRule, totals, null, out);
+            byOrg.forEach((org, counts) -> checkRatios(ratioRule, counts, org, out));
         }
 
         // R09 关键岗位后备缺口
-        Map<String, String> readinessByNominee = new LinkedHashMap<>();
         if (enabled(cfg, "R09_KEY_POSITION_SUCCESSOR_GAP")) {
             RuleSettings s = cfg.get("R09_KEY_POSITION_SUCCESSOR_GAP");
             Map<String, RawRowRecord> keyEst = new LinkedHashMap<>();
@@ -296,8 +214,10 @@ public class InventoryRuleEngine {
             for (Map.Entry<String, RawRowRecord> e : keyEst.entrySet()) {
                 String pc = e.getKey();
                 RawRowRecord estRow = e.getValue();
-                int minSucc = intVal(estRow.parsedMap().get("min_successors")) != null
-                        ? intVal(estRow.parsedMap().get("min_successors")) : s.intParam("minSuccessorsPerKeyPosition", 2);
+                Integer reportedMin = intVal(estRow.parsedMap().get("min_successors"));
+                PositionInfo position = posMap.get(pc);
+                int minSucc = reportedMin != null ? reportedMin
+                        : position != null ? position.minSuccessors() : s.intParam("minSuccessorsPerKeyPosition", 2);
                 int minReady = s.intParam("minReadyNowPerKeyPosition", 0);
                 Set<String> incumbents = new HashSet<>();
                 for (RawRowRecord r : emp) {
@@ -311,12 +231,11 @@ public class InventoryRuleEngine {
                     if (!pc.equals(str(sr.parsedMap().get("position_code")))) continue;
                     String cand = str(sr.parsedMap().get("candidate_employee_no"));
                     String rd = str(sr.parsedMap().get("readiness"));
-                    if (cand == null || cand.isBlank() || incumbents.contains(cand)) continue;
-                    if (!VALID_READINESS.contains(rd)) continue;
+                    if (cand == null || cand.isBlank() || !empNos.contains(cand) || incumbents.contains(cand)) continue;
+                    if (rd == null || !VALID_READINESS.contains(rd)) continue;
                     nominees.add(cand);
                     if ("READY_NOW".equals(rd)) readyNowSet.add(cand);
                 }
-                readinessByNominee.put(pc, nominees.size() + "/" + readyNowSet.size());
                 if (nominees.size() < minSucc || readyNowSet.size() < minReady) {
                     out.add(issue(s, "R09_KEY_POSITION_SUCCESSOR_GAP", "SUCCESSOR", "ESTABLISHMENT", estRow,
                             "successors", pc, str(estRow.parsedMap().get("org_code")),
@@ -372,8 +291,13 @@ public class InventoryRuleEngine {
         if (enabled(cfg, "R11_LOGIC_CONFLICT")) {
             RuleSettings s = cfg.get("R11_LOGIC_CONFLICT");
             Map<String, RawRowRecord> empByNo = new HashMap<>();
-            for (RawRowRecord r : emp) empByNo.put(str(r.parsedMap().get("employee_no")), r);
-            int minTenure = s.intParam("minReadyNowTenureMonths", 12);
+            Set<String> employeesByPosition = new HashSet<>();
+            for (RawRowRecord r : emp) {
+                String employee = str(r.parsedMap().get("employee_no"));
+                empByNo.put(employee, r);
+                employeesByPosition.add(groupKey(employee, str(r.parsedMap().get("position_code"))));
+            }
+            int minTenure = s.intParam("minReadyNowTenureMonths", s.intParam("minLevelTenureMonthsForReadyNow", 12));
             int maxNom = s.intParam("maxConcurrentNominations", 3);
             Map<String, List<RawRowRecord>> byCand = new HashMap<>();
             for (RawRowRecord sr : succ) {
@@ -383,14 +307,7 @@ public class InventoryRuleEngine {
                 if (cand == null || cand.isBlank()) continue;
                 byCand.computeIfAbsent(cand, k -> new ArrayList<>()).add(sr);
                 // 本岗现任者检查
-                boolean selfNom = false;
-                for (RawRowRecord er : emp) {
-                    if (cand.equals(str(er.parsedMap().get("employee_no"))) && pc != null && pc.equals(str(er.parsedMap().get("position_code")))) {
-                        selfNom = true;
-                        break;
-                    }
-                }
-                if (selfNom) {
+                if (pc != null && !pc.isBlank() && employeesByPosition.contains(groupKey(cand, pc))) {
                     out.add(issue(s, "R11_LOGIC_CONFLICT", "LOGIC", "SUCCESSOR", sr, "candidate_employee_no", sr.bizKey(),
                             null, cand, null, null, "后备候选人是该岗位现任者本人：" + cand));
                 }
@@ -402,7 +319,11 @@ public class InventoryRuleEngine {
                 }
             }
             for (Map.Entry<String, List<RawRowRecord>> e : byCand.entrySet()) {
-                long validCount = e.getValue().stream().filter(r -> VALID_READINESS.contains(str(r.parsedMap().get("readiness")))).count();
+                long validCount = e.getValue().stream().filter(r -> {
+                    String rd = str(r.parsedMap().get("readiness"));
+                    return rd != null && VALID_READINESS.contains(rd);
+                }).map(r -> str(r.parsedMap().get("position_code")))
+                        .filter(pc -> pc != null && !pc.isBlank()).distinct().count();
                 if (validCount > maxNom && !e.getValue().isEmpty()) {
                     out.add(issue(s, "R11_LOGIC_CONFLICT", "LOGIC", "SUCCESSOR", e.getValue().get(0),
                             "candidate_employee_no", e.getKey(), null, String.valueOf(validCount),
@@ -484,11 +405,196 @@ public class InventoryRuleEngine {
         return 100;
     }
 
+    private static void checkRequired(List<RawRowRecord> rows, List<String> fields, RuleSettings rule,
+                                      List<IssueDraft> out) {
+        for (RawRowRecord r : rows) {
+            for (String field : fields) {
+                String raw = r.rawMap().get(field);
+                // 有原值但解析失败归入 R03，不能同时说它缺失。
+                if ((raw == null || raw.isBlank()) && strOrBlank(r.parsedMap().get(field)).isBlank()) {
+                    out.add(issue(rule, "R01_REQUIRED_MISSING", "MISSING", r.entityType(), r, field, r.bizKey(),
+                            str(r.parsedMap().get("org_code")), raw, null, null, "必填字段缺失：" + fieldLabel(field)));
+                }
+            }
+        }
+    }
+
+    private static String strOrBlank(Object value) {
+        return value == null ? "" : value.toString().strip();
+    }
+
+    private static LocalDate checkDate(RawRowRecord r, String field, RuleSettings rule, List<IssueDraft> out) {
+        String date = strOrBlank(r.parsedMap().get(field));
+        try {
+            return ProjectFields.date(r.parsedMap(), field, "start_date".equals(field) ? "startDate" : "endDate");
+        } catch (java.time.format.DateTimeParseException ex) {
+            out.add(issue(rule, "R03_TYPE_OR_ENUM_INVALID", "FORMAT", r.entityType(), r, field,
+                    r.bizKey(), null, date, null, null, fieldLabel(field) + "须为有效日期 YYYY-MM-DD"));
+            return null;
+        }
+    }
+
+    private static final class Counts {
+        int rows;
+        int valid;
+        int high;
+        int perfValid;
+        int aboveA;
+        int low;
+        int levelValid;
+        final Map<String, Integer> levels = new TreeMap<>();
+
+        void add(RawRowRecord row) {
+            rows++;
+            String pot = strOrBlank(row.parsedMap().get("potential_level"));
+            if (POT_VALUES.contains(pot)) valid++;
+            if ("HIGH".equals(pot)) high++;
+            String perf = strOrBlank(row.parsedMap().get("performance_rating"));
+            if (PERF_VALUES.contains(perf)) perfValid++;
+            if ("S".equals(perf) || "A".equals(perf)) aboveA++;
+            if ("C".equals(perf) || "D".equals(perf)) low++;
+            String level = strOrBlank(row.parsedMap().get("job_level"));
+            if (!level.isBlank()) {
+                levelValid++;
+                levels.merge(level, 1, Integer::sum);
+            }
+        }
+    }
+
+    private static void checkRatios(RuleSettings rule, Counts c, String org, List<IssueDraft> out) {
+        checkRatio(rule, org, "potential_level", "HIGH_POTENTIAL", "高潜", c.high, c.valid,
+                rule.doubleParam("highPotentialMinPct", 0), rule.doubleParam("highPotentialMaxPct", 20), out);
+        checkRatio(rule, org, "performance_rating", "PERF_ABOVE_A", "S+A 高绩效", c.aboveA, c.perfValid,
+                rule.doubleParam("perfAboveAMinPct", 0), rule.doubleParam("perfAboveAMaxPct", 30), out);
+        checkRatio(rule, org, "performance_rating", "PERF_LOW", "C+D 低绩效", c.low, c.perfValid,
+                0, rule.doubleParam("lowPerfMaxPct", 100), out);
+        double max = rule.doubleParam("levelMaxPct", 100);
+        if (max < 100) {
+            c.levels.forEach((level, count) -> checkRatio(rule, org, "job_level", "LEVEL:" + level,
+                    "职级 " + level, count, c.levelValid, 0, max, out));
+        }
+    }
+
+    private static void checkRatio(RuleSettings rule, String org, String field, String key, String label,
+                                   int count, int total, double min, double max, List<IssueDraft> out) {
+        if (total == 0) return;
+        BigDecimal numerator = BigDecimal.valueOf(count * 100L);
+        BigDecimal denominator = BigDecimal.valueOf(total);
+        boolean below = numerator.compareTo(BigDecimal.valueOf(min).multiply(denominator)) < 0;
+        if (!below && numerator.compareTo(BigDecimal.valueOf(max).multiply(denominator)) <= 0) return;
+        String scope = org == null ? "全批次" : "部门 " + org;
+        String value = pctText(count * 100.0 / total, count, total);
+        out.add(issue(rule, "R07_RATIO_OUT_OF_RANGE", "RATIO", null, null, field, key, org, value,
+                numerator.divide(denominator, 1, RoundingMode.HALF_UP), BigDecimal.valueOf(below ? min : max),
+                scope + " " + label + "占比 " + value + " 超出参考区间 [" + min + "%, " + max + "%]"));
+    }
+
+    private static void checkControls(Counts totals, Map<String, Counts> byOrg, List<RawRowRecord> controls,
+                                      Map<String, RuleSettings> cfg, List<IssueDraft> out) {
+        String headRule = "R06_TOTAL_HEADCOUNT_MISMATCH";
+        String rateRule = "R08_RATIO_SUM_OR_SELF_REPORT_MISMATCH";
+        RuleSettings r6 = cfg.get(headRule);
+        RuleSettings r8 = cfg.get(rateRule);
+        BigDecimal sum = BigDecimal.ZERO;
+        RawRowRecord firstShare = null;
+        boolean invalidShare = false;
+        for (var row : controls) {
+            String org = strOrBlank(row.parsedMap().get("org_code"));
+            boolean all = org.isBlank() || "ALL".equalsIgnoreCase(org);
+            String key = all ? "ALL" : org;
+            Counts c = all ? totals : byOrg.getOrDefault(org, new Counts());
+            Integer reported = intVal(row.parsedMap().get("control_headcount"));
+            if (r6 != null && r6.enabled() && reported != null && reported >= 0
+                    && Math.abs(c.rows - reported) > r6.intParam("toleranceRows", 0)) {
+                out.add(issue(r6, headRule, "HEADCOUNT", "CONTROL_SUM", row, "control_headcount", key,
+                        all ? null : org, reported.toString(), BigDecimal.valueOf(c.rows), BigDecimal.valueOf(reported),
+                        key + " 底表 " + c.rows + " 人，上报 " + reported + " 人"));
+            }
+            if (r8 == null || !r8.enabled()) continue;
+            for (String field : List.of("reported_high_potential_pct", "reported_share_pct")) {
+                String raw = strOrBlank(row.rawMap().get(field));
+                if (raw.isEmpty()) continue;
+                boolean share = field.equals("reported_share_pct");
+                String number = raw.replaceFirst("[%％]$", "").strip();
+                if (!number.matches("[0-9]{1,3}([.][0-9]+)?") || new BigDecimal(number).compareTo(BigDecimal.valueOf(100)) > 0) {
+                    if (share) invalidShare = true;
+                    out.add(issue(r8, rateRule, "RATIO", "CONTROL_SUM", row, field, key, all ? null : org,
+                            raw, null, null, "上报百分比必须在 0 至 100 之间"));
+                    continue;
+                }
+                BigDecimal pct = new BigDecimal(number);
+                if (share) {
+                    if (firstShare == null) firstShare = row;
+                    sum = sum.add(pct);
+                    continue;
+                }
+                // 先交叉相乘比较，避免先舍入导致临界值误报。
+                BigDecimal denominator = BigDecimal.valueOf(c.valid);
+                BigDecimal numerator = BigDecimal.valueOf(c.high * 100L);
+                BigDecimal tolerance = BigDecimal.valueOf(r8.doubleParam("ratioTolerancePct", r8.doubleParam("tolerancePct", 0.1)));
+                if (c.valid == 0 || pct.multiply(denominator).subtract(numerator).abs()
+                        .compareTo(tolerance.multiply(denominator)) > 0) {
+                    BigDecimal actual = c.valid == 0 ? null : numerator.divide(denominator, 1, RoundingMode.HALF_UP);
+                    out.add(issue(r8, rateRule, "RATIO", "CONTROL_SUM", row, field, key, all ? null : org,
+                            raw, actual, pct, key + " 上报高潜占比 " + pct + "%，"
+                                    + (actual == null ? "无有效潜力记录，无法核对" : "底表 " + actual + "%（" + c.high + "/" + c.valid + "）")));
+                }
+            }
+        }
+        if (firstShare != null && !invalidShare) {
+            BigDecimal target = BigDecimal.valueOf(r8.doubleParam("expectedSumPct", 100));
+            if (sum.subtract(target).abs().compareTo(BigDecimal.valueOf(r8.doubleParam("sumTolerancePct", 0.1))) > 0) {
+                out.add(issue(r8, rateRule, "RATIO", "CONTROL_SUM", firstShare, "reported_share_pct", "SUM",
+                        null, sum + "%", sum, target, "上报结构占比合计 " + sum + "%，应为 " + target + "%"));
+            }
+        }
+    }
+
+    // Project sheets have no authoritative department. Only the same revision's
+    // roster may attribute a project to a single department. Fail closed otherwise.
+    private static List<RawRowRecord> projectScope(List<RawRowRecord> projects, List<RawRowRecord> roster) {
+        if (projects.isEmpty()) return projects;
+        Map<String, String> orgByNo = new HashMap<>();
+        for (var row : roster) {
+            String no = RawRowRecord.identity("EMPLOYEE", row.parsedMap());
+            if (no != null) orgByNo.merge(no, strOrBlank(row.parsedMap().get("org_code")),
+                    (a, b) -> a.equals(b) ? a : "");
+        }
+        return projects.stream().map(row -> {
+            var fields = new LinkedHashMap<>(row.parsedMap());
+            String org = orgByNo.get(RawRowRecord.identity("EMPLOYEE", fields));
+            fields.remove("org_code");
+            if (org != null && !org.isBlank()) fields.put("org_code", org);
+            return new RawRowRecord(row.entityType(), row.sheetName(), row.rowIndex(), row.bizKey(), row.rawMap(), fields);
+        }).toList();
+    }
+
+    private static void checkDuplicates(List<RawRowRecord> rows, String field, String label,
+                                        RuleSettings settings, List<IssueDraft> out) {
+        Map<String, List<RawRowRecord>> groups = new LinkedHashMap<>();
+        for (RawRowRecord row : rows) {
+            String key = RawRowRecord.identity(row.entityType(), row.parsedMap());
+            if (key != null) groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(row);
+        }
+        groups.forEach((key, group) -> {
+            if (group.size() < 2) return;
+            String indices = group.stream().limit(10).map(r -> String.valueOf(r.rowIndex()))
+                    .collect(java.util.stream.Collectors.joining("、"));
+            String detail = label + "重复出现 " + group.size() + " 次（第 " + indices
+                    + (group.size() > 10 ? " 等行）" : " 行）");
+            for (RawRowRecord row : group) {
+                out.add(issue(settings, "R02_DUPLICATE_KEY", "FORMAT", row.entityType(), row,
+                        field, key, str(row.parsedMap().get("org_code")), key, null,
+                        BigDecimal.valueOf(group.size()), detail));
+            }
+        });
+    }
+
     private static void checkEnum(RuleSettings s, List<IssueDraft> out, RawRowRecord r, String field, List<String> valid, String label) {
         Object v = r.parsedMap().get(field);
         if (v == null || String.valueOf(v).isBlank()) return;
         if (!valid.contains(String.valueOf(v))) {
-            out.add(issue(s, "R03_TYPE_OR_ENUM_INVALID", "FORMAT", "EMPLOYEE", r, field, r.bizKey(),
+            out.add(issue(s, "R03_TYPE_OR_ENUM_INVALID", "FORMAT", r.entityType(), r, field, r.bizKey(),
                     str(r.parsedMap().get("org_code")), r.rawMap().get(field), null, null,
                     label + "取值非法：\"" + r.rawMap().get(field) + "\"（允许 " + String.join("/", valid) + "）"));
         }
@@ -545,6 +651,15 @@ public class InventoryRuleEngine {
     private static String fieldLabel(String f) {
         return switch (f) {
             case "employee_no" -> "工号";
+            case "project_code" -> "项目编码";
+            case "project_name" -> "项目名称";
+            case "role_in_project" -> "承担角色";
+            case "candidate_employee_no" -> "后备员工工号";
+            case "readiness" -> "上岗准备度";
+            case "start_date" -> "开始日期";
+            case "end_date" -> "结束日期";
+            case "authorized_headcount" -> "核定编制人数";
+            case "reported_headcount" -> "上报在岗人数";
             case "org_code" -> "部门编码";
             case "position_code" -> "岗位编码";
             case "job_level" -> "职级";

@@ -200,6 +200,15 @@ const dimensionRows = computed<DimensionRow[]>(() => {
   });
 });
 
+const totalWeight = computed(() => dimensionRows.value.reduce((sum, row) => sum + row.weight, 0));
+const scoreEquation = computed(() => {
+  const rows = dimensionRows.value;
+  const weights = totalWeight.value;
+  if (!rows.length || weights <= 0 || overallScore.value === null) return '';
+  const terms = rows.map(row => String(row.adjustedScore) + ' × ' + row.weight).join(' + ');
+  return '(' + terms + ') ÷ ' + Number(weights.toFixed(6)) + ' ≈ ' + formatScore(overallScore.value);
+});
+
 const checkpoints = computed<CheckpointRow[]>(() =>
   asArray(reportRoot.value?.checkpoints).map((item, index) => {
     const obj = asRecord(item) ?? {};
@@ -761,7 +770,7 @@ onMounted(() => {
       <div class="report-topbar-main">
         <el-button link @click="goHall">← 返回对练大厅</el-button>
         <div>
-          <p class="zpy-eyebrow">识人对练 · 反馈总览与证据回放（GJ-COA）</p>
+          <p class="zpy-eyebrow">识人对练 · 反馈总览与证据回放</p>
           <h1 class="zpy-display report-title">
             {{ toStr(sessionDetail?.scenarioName) || toStr(reportData?.scenarioName) || '对练反馈报告' }}
             <span class="title-id zpy-num">#{{ sessionId }}</span>
@@ -846,13 +855,23 @@ onMounted(() => {
 
         <section class="overview-grid">
           <div class="zpy-card score-card" data-testid="overall-score-card">
-            <p class="zpy-eyebrow">综合训练参考分（AI 原始结果）</p>
+            <p class="zpy-eyebrow">综合训练参考分（规则复算）</p>
             <div class="big-score-row">
               <span class="big-score zpy-num">{{ overallScore !== null ? formatScore(overallScore) : '—' }}</span>
               <span class="score-out-of zpy-num">/ 100</span>
             </div>
-            <p class="score-formula-note">按锚点映射分与维度权重确定性计算，非模型自由打分。</p>
-            <p class="score-formula-detail">计算口径：各考察点按覆盖状态与锚点等级映射为分值 → 维度内平均得原始锚点分 → 规则扣分调节 → 按维度权重加权平均（四舍五入保留 1 位小数）。</p>
+            <p class="score-formula-note">未触及的考察点按零分计。各维度扣分后按权重汇总，四舍五入至一位小数。</p>
+            <el-alert v-if="dimensionRows.length !== 5" type="warning" :closable="false"
+                      title="历史口径缺少完整五维记录，仅供回顾，无法按现规则比较。" />
+            <details v-if="scoreEquation" class="score-math" data-testid="score-calculation">
+              <summary>查看本次得分算式</summary>
+              <p class="score-formula-detail">各维度调整分乘以权重，求和后除以总权重。</p>
+              <div class="zpy-num">{{ scoreEquation }}</div>
+            </details>
+            <el-alert
+              v-if="guardReportObj?.overallScoreRecalculated" type="warning" show-icon :closable="false"
+              title="上报总分缺失或与复算分相差超过 0.1 分，已采用复算分。"
+            />
 
             <div class="latest-review-strip">
               <div class="latest-review-title">
@@ -867,7 +886,7 @@ onMounted(() => {
                 </div>
                 <p class="latest-review-comment">{{ latestReview.comment }}</p>
               </template>
-              <p v-else class="muted-inline">暂无人工复核意见，当前仅展示 AI 原始评估结果。</p>
+              <p v-else class="muted-inline">暂无人工复核意见。</p>
             </div>
 
             <div v-if="reportRoot?.summary" class="report-summary-box">
@@ -879,7 +898,7 @@ onMounted(() => {
           <div class="zpy-card dimensions-card" data-testid="dimension-bars-card">
             <div class="card-head-row">
               <div>
-                <p class="zpy-eyebrow">五维锚点得分与规则调整</p>
+                <p class="zpy-eyebrow">{{ dimensionRows.length }} 个维度的锚点得分与规则调整</p>
                 <h2 class="card-title zpy-display">维度得分条形图</h2>
               </div>
               <div class="bar-legend">
@@ -894,9 +913,8 @@ onMounted(() => {
                 <div class="dimension-bar-head">
                   <div class="dimension-name-wrap">
                     <strong>{{ dim.name }}</strong>
-                    <span class="dimension-code-label">{{ dim.code }}</span>
                   </div>
-                  <el-tag size="small" effect="plain" type="info">权重 <span class="zpy-num">{{ dim.weight }}</span>%</el-tag>
+                  <el-tag size="small" effect="plain" type="info">权重 <span class="zpy-num">{{ dim.weight }}</span>{{ totalWeight === 100 ? '%' : '' }}</el-tag>
                 </div>
                 <div class="bar-track-group">
                   <div class="bar-track bar-track-raw"><div class="bar-fill bar-fill-raw" :style="{ width: dim.widthRaw }" /></div>
@@ -916,10 +934,9 @@ onMounted(() => {
         <section class="zpy-card report-section-card" data-testid="missed-checkpoints-card">
           <div class="card-head-row">
             <div>
-              <p class="zpy-eyebrow">GJ-COA-07 · 遗漏与未深挖考察点</p>
+              <p class="zpy-eyebrow">遗漏与未深挖考察点</p>
               <h2 class="card-title zpy-display">遗漏考察点清单与示范追问</h2>
             </div>
-            <span class="card-head-meta">MISSING 完全未触及 · SHALLOW 追问深度不足</span>
           </div>
 
           <el-empty
@@ -931,7 +948,7 @@ onMounted(() => {
           <div v-else class="missed-groups-grid">
             <div class="missed-group missing-group">
               <div class="missed-group-head">
-                <el-tag type="danger" effect="dark" size="small">MISSING</el-tag>
+                <el-tag type="danger" effect="dark" size="small">未触及</el-tag>
                 <strong>完全未触及（{{ missedGroups.missing.length }}）</strong>
               </div>
               <el-empty v-if="!missedGroups.missing.length" description="无完全未触及的考察点" :image-size="48" />
@@ -955,7 +972,7 @@ onMounted(() => {
 
             <div class="missed-group shallow-group">
               <div class="missed-group-head">
-                <el-tag type="warning" effect="dark" size="small">SHALLOW</el-tag>
+                <el-tag type="warning" effect="dark" size="small">追问不足</el-tag>
                 <strong>问了但没问透（{{ missedGroups.shallow.length }}）</strong>
               </div>
               <el-empty v-if="!missedGroups.shallow.length" description="无追问深度不足的考察点" :image-size="48" />
@@ -983,7 +1000,7 @@ onMounted(() => {
         <section class="two-col-feedback-grid">
           <div class="zpy-card report-section-card">
             <p class="zpy-eyebrow">表现亮点</p>
-            <h2 class="card-title zpy-display">本场优势 strengths</h2>
+            <h2 class="card-title zpy-display">本场优势</h2>
             <el-empty v-if="!strengths.length" description="报告未列出突出优势项" :image-size="52" />
             <ul v-else class="feedback-list strengths-list">
               <li v-for="(item, index) in strengths" :key="index">{{ item }}</li>
@@ -992,7 +1009,7 @@ onMounted(() => {
 
           <div class="zpy-card report-section-card" data-testid="improvement-card">
             <p class="zpy-eyebrow">针对性提升</p>
-            <h2 class="card-title zpy-display">改进建议 improvementSuggestions</h2>
+            <h2 class="card-title zpy-display">改进建议</h2>
             <el-empty v-if="!improvements.length" description="报告未列出额外改进建议" :image-size="52" />
             <div v-else class="improvement-list">
               <div v-for="imp in improvements" :key="imp.key" class="improvement-item">
@@ -1023,8 +1040,8 @@ onMounted(() => {
 
         <!-- 吸引沟通与合规反馈 -->
         <section class="zpy-card report-section-card" data-testid="attraction-feedback-card">
-          <p class="zpy-eyebrow">GJ-COA-05 / 07 · 反向提问回应与职业合规</p>
-          <h2 class="card-title zpy-display">人才吸引沟通与合规反馈 attractionFeedback</h2>
+          <p class="zpy-eyebrow">反向提问回应与职业合规</p>
+          <h2 class="card-title zpy-display">人才吸引沟通与合规反馈</h2>
 
           <div class="attraction-layout">
             <div class="attraction-main">
@@ -1077,11 +1094,11 @@ onMounted(() => {
           <div class="card-head-row">
             <div>
               <p class="zpy-eyebrow">逐字证据定位</p>
-              <h2 class="card-title zpy-display">各考察点锚点判定与证据 quote</h2>
+              <h2 class="card-title zpy-display">各考察点评分依据</h2>
             </div>
             <span class="card-head-meta">点击证据引文可平滑滚动到对应轮次并高亮</span>
           </div>
-          <el-empty v-if="!checkpoints.length" description="报告未返回逐项 checkpoints 明细" :image-size="56" />
+          <el-empty v-if="!checkpoints.length" description="暂无考察点明细" :image-size="56" />
           <el-collapse v-else v-model="checkpointCollapseActive" class="checkpoint-collapse">
             <el-collapse-item v-for="cp in checkpoints" :key="cp.code" :name="cp.code">
               <template #title>
@@ -1113,7 +1130,7 @@ onMounted(() => {
                   <p>{{ cp.suggestedFollowUp }}</p>
                 </div>
                 <div class="cp-evidence-block">
-                  <span class="cp-sub-label">证据原话 evidence（须逐字存在于面试官确认文本）</span>
+                  <span class="cp-sub-label">面试官提问原文</span>
                   <div v-if="cp.evidence.length" class="evidence-chip-row">
                     <button
                       v-for="(ev, idx) in cp.evidence"
@@ -1126,7 +1143,7 @@ onMounted(() => {
                       第 {{ resolveEvidenceTurnNo(ev) ?? '?' }} 轮 · 「{{ ev.quote }}」
                     </button>
                   </div>
-                  <p v-else class="muted-inline">无可通过逐字守卫的有效证据（MISSING 项证据强制为空）</p>
+                  <p v-else class="muted-inline">未找到可核对的提问原文。</p>
                 </div>
               </div>
             </el-collapse-item>
@@ -1143,42 +1160,45 @@ onMounted(() => {
 
           <p class="guard-visible-summary" data-testid="guard-summary-line">
             校验摘要：AI 输出共 <strong class="zpy-num">{{ toStr(guardReportObj?.totalItems, '—') }}</strong> 项，规则校验剔除
-            <strong class="zpy-num">{{ toStr(guardReportObj?.droppedItems, '—') }}</strong> 项无效证据/引用 · retrievalMode：{{ retrievalModeText }}
+            <strong class="zpy-num">{{ toStr(guardReportObj?.droppedItems, '—') }}</strong> 项无效证据/引用
           </p>
 
           <el-collapse v-model="guardCollapseActive" class="guard-collapse">
-            <el-collapse-item title="展开 guardReport 与 ruleMetrics 校验摘要（防幻觉与证据剔除记录）" name="guard">
+            <el-collapse-item title="查看评分与证据核对记录" name="guard">
               <div class="guard-summary-grid">
-                <div class="guard-kv"><span>retrievalMode</span><strong>{{ retrievalModeText }}</strong></div>
-                <div class="guard-kv"><span>AI 输出总项数 totalItems</span><strong class="zpy-num">{{ toStr(guardReportObj?.totalItems, '—') }}</strong></div>
-                <div class="guard-kv"><span>规则校验剔除数 droppedItems</span><strong class="zpy-num">{{ toStr(guardReportObj?.droppedItems, '—') }}</strong></div>
-                <div class="guard-kv"><span>守卫重试次数 retryCount</span><strong class="zpy-num">{{ toStr(guardReportObj?.retryCount, '—') }}</strong></div>
+                <div class="guard-kv"><span>检索方式</span><strong>{{ retrievalModeText }}</strong></div>
+                <div class="guard-kv"><span>AI 输出项数</span><strong class="zpy-num">{{ toStr(guardReportObj?.totalItems, '—') }}</strong></div>
+                <div class="guard-kv"><span>校验未通过项数</span><strong class="zpy-num">{{ toStr(guardReportObj?.droppedItems, '—') }}</strong></div>
+                <div class="guard-kv"><span>重新检查次数</span><strong class="zpy-num">{{ toStr(guardReportObj?.retryCount, '—') }}</strong></div>
               </div>
               <p class="guard-plain-desc">
                 本次 AI 输出共 <strong class="zpy-num">{{ toStr(guardReportObj?.totalItems, '—') }}</strong> 项，规则校验剔除
                 <strong class="zpy-num">{{ toStr(guardReportObj?.droppedItems, '—') }}</strong> 项无效证据/引用；引文必须能在面试官确认文本中逐字找到。
               </p>
               <div v-if="guardWarnings.length" class="guard-warnings">
-                <strong>守卫提示：</strong>
+                <strong>核对提示</strong>
                 <ul class="compact-list"><li v-for="(w, i) in guardWarnings" :key="i">{{ w }}</li></ul>
               </div>
+              <details><summary>技术明细</summary>
               <div v-if="visitedNodes.length" class="visited-nodes-block">
-                <span class="cp-sub-label">LangGraph 已执行节点 visitedNodes</span>
+                <span class="cp-sub-label">处理步骤</span>
                 <div class="tag-wrap">
                   <el-tag v-for="node in visitedNodes" :key="node" size="small" effect="plain" type="primary">{{ node }}</el-tag>
                 </div>
               </div>
               <div v-if="guardReportObj" class="json-pre-wrap">
-                <span class="cp-sub-label">guardReport 原始 JSON</span>
+                <span class="cp-sub-label">证据检查记录</span>
                 <pre class="json-pre">{{ formatJsonPreview(guardReportObj) }}</pre>
               </div>
               <div v-if="ruleMetricsObj" class="json-pre-wrap">
-                <span class="cp-sub-label">ruleMetrics 确定性规则指标与扣分明细</span>
+                <span class="cp-sub-label">评分指标与扣分明细</span>
                 <pre class="json-pre">{{ formatJsonPreview(ruleMetricsObj) }}</pre>
               </div>
+              </details>
             </el-collapse-item>
           </el-collapse>
-          <p class="model-meta-line">模型标识：{{ modelText }} · Prompt 版本：{{ promptVersionText }}<span v-if="traceIdText"> · TraceID：{{ traceIdText }}</span></p>
+          <details><summary>生成记录</summary>
+          <p class="model-meta-line">模型标识：{{ modelText }} · 提示词版本：{{ promptVersionText }}<span v-if="traceIdText"> · 记录编号 {{ traceIdText }}</span></p></details>
         </section>
 
         <!-- 回放列表 -->
@@ -1245,17 +1265,17 @@ onMounted(() => {
                 <div class="replay-turn-title">
                   <span class="turn-index-badge zpy-num">第 {{ turn.turnNo }} 轮</span>
                   <el-tag size="small" effect="plain" :type="turn.channel === 'VOICE' ? 'warning' : 'info'">
-                    {{ turn.channel === 'VOICE' ? '语音输入（VOICE）' : '文字输入（TEXT）' }}
+                    {{ turn.channel === 'VOICE' ? '语音输入' : '文字输入' }}
                   </el-tag>
                   <el-tag v-if="turn.responseSource === 'RULE_TEMPLATE'" size="small" type="warning" effect="plain">规则模板应答（离线）</el-tag>
                   <span class="turn-time zpy-num">{{ formatDateTime(turn.occurredAt) }}</span>
                 </div>
                 <div class="tag-wrap">
                   <el-tag v-for="tag in turn.starStageHits" :key="`s-${turn.turnNo}-${tag}`" size="small" type="primary" effect="plain" :title="starTagLabel(tag)">
-                    {{ tag }}
+                    {{ starTagLabel(tag) }}
                   </el-tag>
                   <el-tag v-for="tag in turn.ruleTags.filter((t) => !turn.starStageHits.includes(t))" :key="`r-${turn.turnNo}-${tag}`" size="small" type="info" effect="plain">
-                    {{ tag }}
+                    {{ starTagLabel(tag) }}
                   </el-tag>
                   <el-tag v-for="tag in turn.complianceHits" :key="`c-${turn.turnNo}-${tag}`" size="small" type="danger">
                     合规命中：{{ tag }}
@@ -1354,7 +1374,7 @@ onMounted(() => {
           <div class="card-head-row">
             <div>
               <p class="zpy-eyebrow">报告完成后限定展示 · 防剧透复盘</p>
-              <h2 class="card-title zpy-display">本局候选人隐藏信息揭示复盘（revealedPlaybook）</h2>
+              <h2 class="card-title zpy-display">复盘候选人披露的信息</h2>
             </div>
             <el-tag size="small" type="success" effect="plain">仅已完成报告可见</el-tag>
           </div>
@@ -1364,16 +1384,16 @@ onMounted(() => {
           <div v-else class="playbook-grid">
             <div v-for="(layer, index) in revealedPlaybookRows" :key="layer.factKey || index" class="playbook-card" :class="{ 'is-unlocked': layer.unlocked }">
               <div class="playbook-head">
-                <code class="fact-key-code">{{ layer.factKey || `LAYER_${index + 1}` }}</code>
+                <span>第 {{ index + 1 }} 项</span>
                 <el-tag size="small" :type="layer.unlocked ? 'success' : 'info'" :effect="layer.unlocked ? 'dark' : 'plain'">
                   {{ layer.unlocked ? '本场已解锁' : '本场未解锁' }}
                 </el-tag>
               </div>
               <p class="playbook-layer-text">{{ layer.layerText || '—' }}</p>
               <div class="playbook-foot">
-                <span>首次释放轮次 firstRevealedTurnNo：</span>
+                <span>首次提及 </span>
                 <strong v-if="layer.firstRevealedTurnNo !== null" class="zpy-num">第 {{ layer.firstRevealedTurnNo }} 轮</strong>
-                <span v-else class="not-revealed-text">未在回答中释放</span>
+                <span v-else class="not-revealed-text">本场未提及</span>
                 <el-button
                   v-if="layer.firstRevealedTurnNo !== null"
                   size="small"
@@ -1393,7 +1413,7 @@ onMounted(() => {
         <section class="zpy-card report-section-card" data-testid="review-section">
           <div class="card-head-row">
             <div>
-              <p class="zpy-eyebrow">GJ-COA-09 · 只追加留痕，不修改原报告</p>
+              <p class="zpy-eyebrow">只追加留痕，不修改原报告</p>
               <h2 class="card-title zpy-display">人工复核记录与意见提交</h2>
             </div>
             <span class="card-head-meta">共 {{ reviews.length }} 条历史复核</span>
@@ -1422,7 +1442,7 @@ onMounted(() => {
 
             <div class="review-form-col">
               <template v-if="canReview && reportStatusText === 'DONE'">
-                <h3 class="review-form-title">提交人工复核意见（coach:review_feedback）</h3>
+                <h3 class="review-form-title">提交人工复核意见</h3>
                 <p class="panel-desc">复核分数可留空（表示仅写评语不改分）；理由必填至少 5 字。提交只新增复核记录，不覆盖 report_json 与原始分数。</p>
                 <el-form label-position="top">
                   <el-form-item label="复核范围 reviewScope">
@@ -1461,7 +1481,7 @@ onMounted(() => {
                 <el-alert
                   type="info"
                   title="当前账号仅可查看复核历史"
-                  description="提交人工复核意见需要 coach:review_feedback 权限（默认由人力资源管理人员与业务管理者拥有）。"
+                  description="如需提交意见，请向管理员申请对练复核权限。"
                   show-icon
                   :closable="false"
                 />
@@ -1482,7 +1502,7 @@ onMounted(() => {
       <!-- 生成中 / 轮询中 -->
       <section v-else-if="isGenerating" class="zpy-card generating-panel" data-testid="report-generating-panel">
         <p class="zpy-eyebrow">coach_eval_graph · 异步评估</p>
-        <h2 class="card-title zpy-display">正在生成五维反馈报告</h2>
+        <h2 class="card-title zpy-display">正在生成对练反馈报告</h2>
         <p class="panel-desc">系统正在评估提问覆盖、STAR 深挖、追问质量、锚点归纳与吸引合规维度，并执行逐字证据守卫。报告生成完成后将自动展示。</p>
 
         <div class="generating-progress-box">
@@ -1647,6 +1667,18 @@ onMounted(() => {
   font-weight: 600;
   color: var(--zpy-ink);
 }
+
+.score-math {
+  padding: 10px 12px;
+  margin: 12px 0;
+  border: 1px solid var(--zpy-line);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.score-math summary { cursor: pointer; font-weight: 600; }
+.score-math[open] summary { margin-bottom: 6px; }
 
 .score-formula-detail {
   margin: 0;

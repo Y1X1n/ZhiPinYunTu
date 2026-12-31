@@ -24,7 +24,7 @@ import java.util.regex.Pattern;
  *   <li>解析信封 {@code {eventId, traceId, payload}}，校验 {@code eventId} 与必需字段
  *       （coach {@code sessionId+taskToken}、inventory {@code batchId+taskToken}、dev {@code planId+taskToken}），
  *       缺失或非法直接忽略并记 warn；</li>
- *   <li>JVM 进程内并发锁 {@code ConcurrentHashMap.putIfAbsent(taskType:bizId, TRUE)}（{@code finally} remove），
+ *   <li>JVM 进程内并发锁 {@code ConcurrentHashMap.putIfAbsent(taskType:bizId[:coachTask], TRUE)}（{@code finally} remove），
  *       已持有锁直接跳过；随后 {@code insertIfAbsent(taskType, String.valueOf(bizId), eventId, payloadJson, traceId)}
  *       做 event_id 幂等去重（插入即 status='RUNNING'），已存在直接返回；</li>
  *   <li>GET talent-service 拉取输入快照（取 {@code data} 并补 traceId）→ 经 {@link AiQuotaGate} 配额闸调 AI
@@ -138,7 +138,8 @@ public class TalentAiTaskProcessor {
         String dataHash = text(payload, "dataHash");
         String traceId = sanitizeTraceId(text(root, "traceId"));
         TraceContext.put(traceId);
-        String lockKey = taskType + ":" + bizId;
+        // A prior attempt can still be running when a timed-out session is retried.
+        String lockKey = taskType + ":" + bizId + (kind == TaskKind.COACH ? ":" + taskToken : "");
         boolean locked = false;
         try {
             log.info("收到人才域异步任务 taskType={} bizId={} eventId={} traceId={}", taskType, bizId, eventId, traceId);
@@ -176,29 +177,47 @@ public class TalentAiTaskProcessor {
     private void process(long taskId, TaskKind kind, long bizId, String taskToken,
                          String dataHash, String traceId) {
         // insertIfAbsent 已落 status='RUNNING'；下面执行拉输入 → 配额闸 + AI → 回写 → markDone/markFailed
-        ObjectNode fetchedInput;
-        try {
-            fetchedInput = fetchInput(kind, bizId, traceId);
-            if (fetchedInput == null || !fetchedInput.isObject()) {
-                throw new TalentHubException("拉取输入快照返回空或非对象 data", false, null);
-            }
-        } catch (Exception ex) {
-            recordFailure(taskId, kind, bizId, taskToken, dataHash,
-                    "拉取输入快照失败: " + errorMessage(ex), traceId, true);
-            return;
-        }
-
-        ObjectNode aiInput = fetchedInput.deepCopy();
-        JsonNode existingTrace = aiInput.get("traceId");
-        if (existingTrace == null || existingTrace.isNull() || existingTrace.asText().isBlank()) {
-            aiInput.put("traceId", traceId);
-        }
-
+        ObjectNode aiInput = null;
         JsonNode aiResult = null;
         String lastError = null;
         for (int attempt = 1; attempt <= AI_MAX_ATTEMPTS; attempt++) {
+            if (attempt == 1 || kind == TaskKind.COACH) {
+                try {
+                    ObjectNode input = fetchInput(kind, bizId, taskToken, traceId);
+                    if (input == null) {
+                        throw new TalentHubException("拉取输入快照返回空或非对象 data", false, null);
+                    }
+                    if (kind == TaskKind.COACH && !input.path("applied").asBoolean(true)) {
+                        // A delayed event or a superseded AI retry must not consume quota or send a callback.
+                        markHubFailedQuietly(taskId, "对练任务已失效", kind, bizId, traceId);
+                        return;
+                    }
+                    aiInput = input.deepCopy();
+                    if (aiInput.path("traceId").asText("").isBlank()) aiInput.put("traceId", traceId);
+                } catch (Exception ex) {
+                    recordFailure(taskId, kind, bizId, taskToken, dataHash,
+                            "拉取输入快照失败: " + errorMessage(ex), traceId, true);
+                    return;
+                }
+            }
             try {
-                aiResult = callAiWithQuota(kind, aiInput, traceId);
+                if (!aiQuotaGate.acquire(kind.highPriority, aiQuotaGate.acquireTimeoutMs())) {
+                    throw new TalentHubException("等待 AI 配额超时", true, null);
+                }
+                try {
+                    // The previous check predates a potentially long permit wait.
+                    if (kind == TaskKind.COACH && !talentHubClient.isCurrentCoachTask(bizId, taskToken, traceId)) {
+                        markHubFailedQuietly(taskId, "对练任务已失效", kind, bizId, traceId);
+                        return;
+                    }
+                    aiResult = switch (kind) {
+                        case COACH -> talentHubClient.coachEvaluate(aiInput, traceId);
+                        case INVENTORY -> talentHubClient.inventoryInsight(aiInput, traceId);
+                        case DEV -> talentHubClient.devPlan(aiInput, traceId);
+                    };
+                } finally {
+                    aiQuotaGate.release(kind.highPriority);
+                }
                 if (aiResult == null || !aiResult.isObject()) {
                     throw new TalentHubException("AI 返回非合法 JSON 对象", false, null);
                 }
@@ -251,28 +270,12 @@ public class TalentAiTaskProcessor {
         }
     }
 
-    private ObjectNode fetchInput(TaskKind kind, long bizId, String traceId) {
+    private ObjectNode fetchInput(TaskKind kind, long bizId, String taskToken, String traceId) {
         return switch (kind) {
-            case COACH -> talentHubClient.fetchCoachInput(bizId, traceId);
+            case COACH -> talentHubClient.fetchCoachInput(bizId, taskToken, traceId);
             case INVENTORY -> talentHubClient.fetchInventoryInput(bizId, traceId);
             case DEV -> talentHubClient.fetchDevPlanInput(bizId, traceId);
         };
-    }
-
-    private JsonNode callAiWithQuota(TaskKind kind, ObjectNode aiInput, String traceId) {
-        boolean highPriority = kind.highPriority;
-        if (!aiQuotaGate.acquire(highPriority, aiQuotaGate.acquireTimeoutMs())) {
-            throw new TalentHubException("等待 AI 配额超时", true, null);
-        }
-        try {
-            return switch (kind) {
-                case COACH -> talentHubClient.coachEvaluate(aiInput, traceId);
-                case INVENTORY -> talentHubClient.inventoryInsight(aiInput, traceId);
-                case DEV -> talentHubClient.devPlan(aiInput, traceId);
-            };
-        } finally {
-            aiQuotaGate.release(highPriority);
-        }
     }
 
     private void postCallback(TaskKind kind, long bizId, ObjectNode body, String traceId) {

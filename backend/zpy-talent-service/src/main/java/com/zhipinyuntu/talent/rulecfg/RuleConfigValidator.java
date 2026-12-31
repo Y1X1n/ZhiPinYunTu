@@ -3,6 +3,7 @@ package com.zhipinyuntu.talent.rulecfg;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -11,6 +12,7 @@ import java.util.Set;
  */
 public final class RuleConfigValidator {
 
+    private static final List<String> PER_HIT = List.of("sensitiveDeductionPerHit", "promiseDeductionPerHit");
     private static final Set<String> SEVERITIES = Set.of("BLOCKER", "WARNING", "INFO");
     private static final Set<String> RULE_SETS = Set.of("INVENTORY", "COACH_SCORE", "DEV_GATE");
 
@@ -32,13 +34,36 @@ public final class RuleConfigValidator {
             return errors;
         }
         switch (ruleSet) {
-            case "COACH_SCORE" -> validateCoach(config, errors);
+            case "COACH_SCORE" -> validateCoach(coachFields(config), errors);
             case "DEV_GATE" -> validateDevGate(config, errors);
             case "INVENTORY" -> validateInventory(config, errors);
             default -> {
             }
         }
         return errors;
+    }
+
+    /** Expand the historical coachScore wrapper and resolve per-hit aliases once, before validation. */
+    public static Map<String, Object> coachFields(Map<String, Object> source) {
+        Map<String, Object> fields = new LinkedHashMap<>(source);
+        Map<?, ?> nested = source.get("coachScore") instanceof Map<?, ?> map ? map : Map.of();
+        if (fields.get("weights") == null) {
+            nested.forEach((key, value) -> fields.putIfAbsent(String.valueOf(key), value));
+        }
+        // Resolve each field independently. A present but invalid value must fail validation.
+        for (String key : PER_HIT) {
+            for (Map<?, ?> scope : List.of(source, nested)) {
+                if (scope.containsKey(key)) {
+                    fields.put(key, scope.get(key));
+                    break;
+                }
+                if (scope.get("compliance") instanceof Map<?, ?> compliance && compliance.containsKey(key)) {
+                    fields.put(key, compliance.get(key));
+                    break;
+                }
+            }
+        }
+        return fields;
     }
 
     private static void validateCoach(Map<String, Object> config, List<String> errors) {
@@ -50,8 +75,8 @@ public final class RuleConfigValidator {
             for (String dim : DefaultRuleConfigs.COACH_DIMENSIONS) {
                 Object value = weights.get(dim);
                 BigDecimal number = decimal(value);
-                if (number == null || number.compareTo(BigDecimal.ZERO) < 0) {
-                    errors.add("权重 " + dim + " 必须为非负数字");
+                if (number == null || number.signum() < 0 || number.compareTo(BigDecimal.valueOf(100)) > 0) {
+                    errors.add("权重 " + dim + " 必须为非负数字且不超过 100");
                 } else {
                     sum = sum.add(number);
                 }
@@ -66,6 +91,14 @@ public final class RuleConfigValidator {
             }
         }
         validateAnchorScores(config.get("anchorLevelScores"), errors);
+        for (String key : PER_HIT) {
+            if (!config.containsKey(key)) continue;
+            BigDecimal value = decimal(config.get(key));
+            if (value == null || value.signum() < 0 || value.compareTo(BigDecimal.valueOf(100)) > 0
+                    || value.stripTrailingZeros().scale() > 0) {
+                errors.add(key + " 必须为 0–100 之间的整数");
+            }
+        }
         validateNonNegativeMap(config.get("dimensionDeductions"), "dimensionDeductions", errors);
         validatePhrases(config.get("forbiddenLabelPhrases"), errors);
     }
@@ -186,6 +219,16 @@ public final class RuleConfigValidator {
                     if (value == null || value.compareTo(BigDecimal.ZERO) < 0
                             || value.compareTo(new BigDecimal("100")) > 0) {
                         errors.add(code + "." + key + " 比例阈值必须在 0–100 之间");
+                    }
+                }
+            }
+            if ("R07_RATIO_OUT_OF_RANGE".equals(code)) {
+                for (String prefix : List.of("highPotential", "perfAboveA")) {
+                    BigDecimal min = decimal(params.get(prefix + "MinPct"));
+                    BigDecimal max = params.containsKey(prefix + "MaxPct") ? decimal(params.get(prefix + "MaxPct"))
+                            : BigDecimal.valueOf("highPotential".equals(prefix) ? 20 : 30);
+                    if (min != null && max != null && min.compareTo(max) > 0) {
+                        errors.add(code + "." + prefix + "MinPct 不得高于 " + prefix + "MaxPct");
                     }
                 }
             }

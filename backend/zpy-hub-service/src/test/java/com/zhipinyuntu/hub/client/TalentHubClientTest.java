@@ -37,7 +37,7 @@ class TalentHubClientTest {
     private String baseUrl;
     private HubProperties properties;
 
-    private record Recorded(String method, String path, String token, String contentType, String traceHeader, String body) {
+    private record Recorded(String method, String path, String token, String contentType, String traceHeader, String body, String coachTask) {
     }
 
     @BeforeEach
@@ -51,7 +51,8 @@ class TalentHubClientTest {
             requests.add(new Recorded(exchange.getRequestMethod(), path,
                     exchange.getRequestHeaders().getFirst("X-Internal-Token"),
                     exchange.getRequestHeaders().getFirst("Content-Type"),
-                    exchange.getRequestHeaders().getFirst("X-Trace-Id"), body));
+                    exchange.getRequestHeaders().getFirst("X-Trace-Id"), body,
+                    exchange.getRequestHeaders().getFirst("X-Coach-Report-Task")));
 
             if ("GET".equals(exchange.getRequestMethod())) {
                 if (path.contains("/2001/")) {
@@ -64,6 +65,9 @@ class TalentHubClientTest {
                     respond(exchange, 503, "{\"code\":50300,\"message\":\"暂不可用\"}");
                 } else if (path.contains("/2005/")) {
                     respond(exchange, 200, "not-json");
+                } else if ("checkOnly=true".equals(exchange.getRequestURI().getQuery()) && path.contains("/1001/")) {
+                    boolean match = "current".equals(exchange.getRequestHeaders().getFirst("X-Coach-Report-Task"));
+                    respond(exchange, 200, "{\"code\":0,\"data\":{\"applied\":"+match+"}}");
                 } else if (path.endsWith("/1001/eval-input")) {
                     respond(exchange, 200, "{\"code\":0,\"message\":\"ok\",\"data\":{\"sessionId\":1001,\"turns\":[{\"turnNo\":1}]}}");
                 } else if (path.endsWith("/1002/eval-input")) {
@@ -94,7 +98,8 @@ class TalentHubClientTest {
             requests.add(new Recorded(exchange.getRequestMethod(), exchange.getRequestURI().getPath(),
                     exchange.getRequestHeaders().getFirst("X-Internal-Token"),
                     exchange.getRequestHeaders().getFirst("Content-Type"),
-                    exchange.getRequestHeaders().getFirst("X-Trace-Id"), body));
+                    exchange.getRequestHeaders().getFirst("X-Trace-Id"), body,
+                    exchange.getRequestHeaders().getFirst("X-Coach-Report-Task")));
             if (body.contains("\"tag\":\"forbid\"")) {
                 respond(exchange, 403, "{\"code\":\"FORBIDDEN\",\"message\":\"token invalid\"}");
             } else if (body.contains("\"tag\":\"503\"")) {
@@ -119,7 +124,8 @@ class TalentHubClientTest {
             requests.add(new Recorded(exchange.getRequestMethod(), exchange.getRequestURI().getPath(),
                     exchange.getRequestHeaders().getFirst("X-Internal-Token"),
                     exchange.getRequestHeaders().getFirst("Content-Type"),
-                    exchange.getRequestHeaders().getFirst("X-Trace-Id"), body));
+                    exchange.getRequestHeaders().getFirst("X-Trace-Id"), body,
+                    exchange.getRequestHeaders().getFirst("X-Coach-Report-Task")));
             respond(exchange, 200, "{\"factsSummary\":\"高潜 30%\",\"summarySource\":\"AI\",\"guardReport\":{\"droppedClues\":0}}");
         });
 
@@ -128,7 +134,8 @@ class TalentHubClientTest {
             requests.add(new Recorded(exchange.getRequestMethod(), exchange.getRequestURI().getPath(),
                     exchange.getRequestHeaders().getFirst("X-Internal-Token"),
                     exchange.getRequestHeaders().getFirst("Content-Type"),
-                    exchange.getRequestHeaders().getFirst("X-Trace-Id"), body));
+                    exchange.getRequestHeaders().getFirst("X-Trace-Id"), body,
+                    exchange.getRequestHeaders().getFirst("X-Coach-Report-Task")));
             respond(exchange, 200, "{\"outcomeType\":\"DRAFT\",\"stages\":[],\"guardReport\":{\"droppedItems\":0}}");
         });
 
@@ -160,13 +167,15 @@ class TalentHubClientTest {
     void fetchCoachInput_getsWithTokenAndJsonContentTypeAndFillsTraceId() {
         TalentHubClient client = new TalentHubClient(objectMapper, properties);
 
-        ObjectNode data = client.fetchCoachInput(1001L, "trace-get-1");
+        ObjectNode data = client.fetchCoachInput(1001L, "test-attempt", "trace-get-1");
 
         assertThat(data.path("sessionId").asInt()).isEqualTo(1001);
         assertThat(data.path("traceId").asText()).isEqualTo("trace-get-1");
         assertThat(requests).hasSize(1);
         Recorded r = requests.peek();
         assertThat(r.method()).isEqualTo("GET");
+        assertThat(r.coachTask()).isEqualTo("test-attempt");
+        assertThat(data.has("taskToken")).isFalse();
         assertThat(r.path()).isEqualTo("/api/talent/internal/coach-sessions/1001/eval-input");
         assertThat(r.token()).isEqualTo(INTERNAL_TOKEN);
         assertThat(r.contentType()).startsWith("application/json");
@@ -177,7 +186,7 @@ class TalentHubClientTest {
     void fetchCoachInput_preservesExistingTraceIdAndUsesCorrectPathsForAllTypes() {
         TalentHubClient client = new TalentHubClient(objectMapper, properties);
 
-        ObjectNode coachData = client.fetchCoachInput(1002L, "env-trace");
+        ObjectNode coachData = client.fetchCoachInput(1002L, "test-attempt", "env-trace");
         ObjectNode invData = client.fetchInventoryInput(100L, "env-trace-i");
         ObjectNode devData = client.fetchDevPlanInput(300L, "env-trace-d");
 
@@ -201,16 +210,16 @@ class TalentHubClientTest {
     void fetchInput_nonZeroCodeOrNullOrNonObjectData_throwsNonRetryableTalentHubException() {
         TalentHubClient client = new TalentHubClient(objectMapper, properties);
 
-        assertThatThrownBy(() -> client.fetchCoachInput(2001L, "t"))
+        assertThatThrownBy(() -> client.fetchCoachInput(2001L, "test-attempt", "t"))
                 .isInstanceOfSatisfying(TalentHubException.class, ex -> {
                     assertThat(ex.isRetryable()).isFalse();
                     assertThat(ex.getMessage()).contains("40401");
                 });
-        assertThatThrownBy(() -> client.fetchCoachInput(2002L, "t"))
+        assertThatThrownBy(() -> client.fetchCoachInput(2002L, "test-attempt", "t"))
                 .isInstanceOfSatisfying(TalentHubException.class, ex -> assertThat(ex.isRetryable()).isFalse());
-        assertThatThrownBy(() -> client.fetchCoachInput(2003L, "t"))
+        assertThatThrownBy(() -> client.fetchCoachInput(2003L, "test-attempt", "t"))
                 .isInstanceOfSatisfying(TalentHubException.class, ex -> assertThat(ex.isRetryable()).isFalse());
-        assertThatThrownBy(() -> client.fetchCoachInput(2005L, "t"))
+        assertThatThrownBy(() -> client.fetchCoachInput(2005L, "test-attempt", "t"))
                 .isInstanceOfSatisfying(TalentHubException.class, ex -> assertThat(ex.isRetryable()).isFalse());
     }
 
@@ -218,7 +227,7 @@ class TalentHubClientTest {
     void fetchInput_http503_throwsRetryableTalentHubException() {
         TalentHubClient client = new TalentHubClient(objectMapper, properties);
 
-        assertThatThrownBy(() -> client.fetchCoachInput(2004L, "t"))
+        assertThatThrownBy(() -> client.fetchCoachInput(2004L, "test-attempt", "t"))
                 .isInstanceOfSatisfying(TalentHubException.class, ex -> {
                     assertThat(ex.isRetryable()).isTrue();
                     assertThat(ex.getStatusCode()).isEqualTo(503);
@@ -379,5 +388,15 @@ class TalentHubClientTest {
         } catch (Exception ex) {
             throw new IllegalStateException(ex);
         }
+    }
+
+    @Test
+    void coachTaskCheckRequiresAnExplicitResultAndCarriesAttemptOnlyInHeader() {
+        var client = new TalentHubClient(objectMapper, properties);
+        assertThat(client.isCurrentCoachTask(1001L,"current","gate")).isTrue();
+        assertThat(client.isCurrentCoachTask(1001L,"previous","gate")).isFalse();
+        assertThatThrownBy(() -> client.isCurrentCoachTask(1002L,"current","gate"))
+                .isInstanceOf(TalentHubException.class);
+        assertThat(requests.peek().path()).doesNotContain("current");
     }
 }

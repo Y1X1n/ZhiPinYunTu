@@ -417,6 +417,28 @@ class CoachServiceTest {
     }
 
     @Test
+    void submitTurn_retryAfterFailureAppendsOnceThenUsesStoredResponse() throws Exception {
+        var row=session(SID,"IN_PROGRESS","NONE",0,1,null);
+        bindRow(row);
+        var first=baseDocFor(row);
+        var stored=turn(1,"retry","请介绍下项目背景","项目背景",List.of("F_S"),List.of("S_BACKGROUND"));
+        var replay=mongoDoc(SID,1,List.of(stored),List.of("F_S"),List.of("F_S"));
+        when(docRepo.findOrInitDoc(eq(SID),anyLong(),anyLong())).thenReturn(first).thenReturn(first).thenReturn(replay);
+        when(docRepo.appendTurnCas(eq(SID), eq(0), any(), anyList(), anyList())).thenReturn(true);
+        when(aiClient.coachTurn(any())).thenThrow(new CoachAiClient.AiUpstreamException("unavailable"))
+                .thenReturn(om.readTree("""
+                    {"answerText":"项目背景","usedFactKeys":["F_S"],"intentTags":[],"guardReport":{},"model":"mock"}
+                    """));
+        var request=map("clientTurnId","retry","text","请介绍下项目背景");
+        assertThatThrownBy(()->service.submitTurn(SID,request)).isInstanceOf(BizException.class);
+        verify(docRepo,never()).appendTurnCas(anyLong(),anyInt(),any(),any(),any());
+        assertThat(service.submitTurn(SID,request).get("turnCount")).isEqualTo(1);
+        assertThat(service.submitTurn(SID,request).get("idempotentReplay")).isEqualTo(true);
+        verify(aiClient,org.mockito.Mockito.times(2)).coachTurn(any());
+        verify(docRepo).appendTurnCas(eq(SID),eq(0),any(),anyList(),anyList());
+    }
+
+    @Test
     void submitTurn_aiTurnFailureThrows44005AndPersistsNothing() {
         CoachSessionRow row = session(SID, "IN_PROGRESS", "NONE", 0, 1, null);
         bindRow(row);
@@ -800,6 +822,14 @@ class CoachServiceTest {
     // ==================================================================
 
     @Test
+    void creationRejectsMissingOrDraftScoreRule() {
+        when(repo.findScenario(CID, 10L)).thenReturn(map("enabled",true,"kbPackageId",7L,"ruleConfigId",8L));
+        assertThatThrownBy(() -> service.createSession(map("scenarioId",10L,"candidateProfileId",20L), null))
+                .isInstanceOf(BizException.class).hasMessageContaining("已发布");
+        verify(repo).findPublishedScoreRule(CID, 8L);
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void createSession_locksSnapshotsAndSupportsIdempotencyKey() {
         Map<String, Object> scenario = new HashMap<>();
@@ -817,6 +847,9 @@ class CoachServiceTest {
         scenario.put("enabled", true);
         scenario.put("expectedCheckpoints", List.of(Map.of("checkpointCode", "CP1", "dimensionCode", "COVERAGE", "label", "覆盖")));
         when(repo.findScenario(CID, 10L)).thenReturn(scenario);
+        var published = com.zhipinyuntu.talent.rulecfg.DefaultRuleConfigs.coachScore();
+        published.put("compliance", Map.of("promiseDeductionPerHit"," 7 "));
+        when(repo.findPublishedScoreRule(CID, 8L)).thenReturn(JsonSupport.toJson(published));
 
         Map<String, Object> cand = new HashMap<>();
         cand.put("id", 20L);
@@ -835,7 +868,10 @@ class CoachServiceTest {
                 .thenAnswer(inv -> {
                     Map<String, Object> scSnap = inv.getArgument(9);
                     Map<String, Object> pSnap = inv.getArgument(10);
-                    assertThat(scSnap).containsKey("clientRequestKey");
+                    assertThat(scSnap).containsKey("clientRequestKey")
+                            .containsEntry("scoreRuleVersion", 2);
+                    assertThat(JsonSupport.asMap(scSnap.get("lockedScoreRule")))
+                            .containsEntry("promiseDeductionPerHit"," 7 ");
                     assertThat(JsonSupport.toJson(pSnap.get("hiddenLayers"))).contains("4.6%");
                     // 快照里公开简历不含隐藏 layerText
                     assertThat(inv.<Map<String, Object>>getArgument(6).toString()).doesNotContain("4.6%");
@@ -859,5 +895,21 @@ class CoachServiceTest {
         when(repo.findScenario(CID, 10L)).thenReturn(disabled);
         assertThatThrownBy(() -> service.createSession(map("scenarioId", 10L), null))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(44001));
+    }
+
+    @Test
+    void rejectUnusablePublishedRuleBeforeCreatingSession() {
+        when(repo.findScenario(CID, 10L)).thenReturn(map("enabled",true,"kbPackageId",7L,"ruleConfigId",8L));
+        for (var extra : List.of(map("compliance",map("sensitiveDeductionPerHit",2.5)),
+                map("coachScore",map("compliance",map("promiseDeductionPerHit","2.5"))),
+                map("weights",map("COVERAGE",100.01,"STAR_PROBE",0,"QUESTION_QUALITY",0,
+                        "ANCHOR_FEEDBACK",0,"ATTRACTION_COMPLIANCE",0)))) {
+            var cfg = com.zhipinyuntu.talent.rulecfg.DefaultRuleConfigs.coachScore();
+            cfg.putAll(extra);
+            when(repo.findPublishedScoreRule(CID, 8L)).thenReturn(JsonSupport.toJson(cfg));
+            assertThatThrownBy(() -> service.createSession(map("scenarioId",10L,"candidateProfileId",20L), null))
+                    .isInstanceOf(BizException.class).hasMessageContaining("评分规则");
+        }
+        verify(repo,never()).findCandidate(anyLong(),anyLong());
     }
 }

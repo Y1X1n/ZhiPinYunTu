@@ -6,7 +6,6 @@ import com.zhipinyuntu.talent.rulecfg.DefaultRuleConfigs;
 import com.zhipinyuntu.talent.rulecfg.RuleConfigValidator;
 import org.springframework.stereotype.Component;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -107,11 +106,12 @@ public class KbPublishValidator {
         }
 
         Set<String> scoringDimensions = new LinkedHashSet<>();
+        if (coachConfig != null) coachConfig = RuleConfigValidator.coachFields(coachConfig);
         if (coachConfig != null && coachConfig.get("weights") instanceof Map<?, ?> weights && !weights.isEmpty()) {
             for (Object key : weights.keySet()) {
                 scoringDimensions.add(String.valueOf(key));
             }
-            validateCoachWeights(coachConfig.get("weights"), errors);
+            errors.addAll(RuleConfigValidator.validate("COACH_SCORE", coachConfig));
         } else {
             scoringDimensions.addAll(DefaultRuleConfigs.COACH_DIMENSIONS);
             errors.add("缺少已发布生效的 COACH_SCORE 评分权重配置");
@@ -122,25 +122,6 @@ public class KbPublishValidator {
             }
         }
         return errors;
-    }
-
-    private void validateCoachWeights(Object rawWeights, List<String> errors) {
-        if (!(rawWeights instanceof Map<?, ?> weights)) {
-            errors.add("COACH_SCORE.weights 配置格式不正确");
-            return;
-        }
-        BigDecimal sum = BigDecimal.ZERO;
-        for (String dim : DefaultRuleConfigs.COACH_DIMENSIONS) {
-            BigDecimal value = RuleConfigValidator.decimal(weights.get(dim));
-            if (value == null || value.compareTo(BigDecimal.ZERO) < 0) {
-                errors.add("COACH_SCORE 维度权重缺失或非法: " + dim);
-            } else {
-                sum = sum.add(value);
-            }
-        }
-        if (sum.subtract(new BigDecimal("100")).abs().compareTo(new BigDecimal("0.01")) > 0) {
-            errors.add("COACH_SCORE 5 个维度权重合计必须等于 100，当前为 " + sum.stripTrailingZeros().toPlainString());
-        }
     }
 
     private void validateStar(KbRepository.ItemRow item, Map<String, Object> structured, List<String> errors) {

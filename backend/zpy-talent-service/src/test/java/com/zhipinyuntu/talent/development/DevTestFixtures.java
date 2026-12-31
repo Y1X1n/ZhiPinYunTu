@@ -58,7 +58,7 @@ final class DevTestFixtures {
     }
 
     static EvalInfo evalRow(long id, String period, String rating, String potential) {
-        return new EvalInfo(id, 700L + id, period, rating, potential, "READY_1Y", OffsetDateTime.now());
+        return new EvalInfo(id, 700L + id, 1, period, rating, potential, "READY_1Y", OffsetDateTime.now());
     }
 
     static ProjectInfo project(long id) {

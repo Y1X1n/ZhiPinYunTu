@@ -492,10 +492,10 @@ onMounted(async () => {
   <section class="talent-kb-view talent-view-root page-stage">
     <div class="page-head">
       <div class="page-head-main">
-        <div class="zpy-eyebrow kb-eyebrow">统一知识与规则底座 · GJ-KB</div>
+        <div class="zpy-eyebrow kb-eyebrow">人才管理</div>
         <h1 class="page-head-title zpy-display">知识与胜任锚点库</h1>
         <p class="page-head-desc">
-          管理五类知识条目的版本包、结构化字段与发布快照；草稿可编辑与试检索，发布后锁定供对练、盘点与发展环节引用。
+          维护岗位要求、追问方法、评分标准、沟通要点和发展措施。发布后内容锁定，如需修改可复制为新草稿。
         </p>
       </div>
       <div class="page-head-side">
@@ -605,7 +605,6 @@ onMounted(async () => {
           <el-tag v-if="currentPackage.isDefault" size="small" type="primary" effect="plain">默认知识包</el-tag>
           <span class="pkg-meta-text">条目数 <strong class="zpy-num">{{ items.length }}</strong></span>
           <span v-if="currentPackage.publishedAt" class="pkg-meta-text">发布时间 {{ formatTime(currentPackage.publishedAt) }}</span>
-          <span class="pkg-meta-text pkg-lock-version">乐观锁版本 <span class="zpy-num">{{ currentPackage.version }}</span></span>
         </div>
         <p v-if="currentPackage.remark" class="pkg-remark">{{ currentPackage.remark }}</p>
       </div>
@@ -749,11 +748,9 @@ onMounted(async () => {
                   </div>
                 </div>
                 <div class="entry-meta-line">
-                  <span class="entry-code zpy-num">{{ item.itemCode }}</span>
                   <span v-if="item.jobFamily" class="meta-pill">岗位族：{{ item.jobFamily === '*' ? '通用' : item.jobFamily }}</span>
                   <span v-else class="meta-pill is-muted">通用岗位族</span>
                   <span v-if="item.jobLevel" class="meta-pill">职级：{{ item.jobLevel }}</span>
-                  <span v-if="item.dimensionCode && item.kbType !== 'ANCHOR'" class="meta-pill">维度：{{ item.dimensionCode }}</span>
                   <span v-if="item.weight !== null && item.weight !== undefined" class="meta-pill zpy-num">权重 {{ item.weight }}</span>
                 </div>
               </header>
@@ -762,6 +759,10 @@ onMounted(async () => {
 
               <KbItemPreview :item="item" />
 
+              <details class="kb-identifiers">
+                <summary>核对条目编号</summary>
+                {{ item.itemCode }}<span v-if="item.dimensionCode"> · 能力维度编码 {{ item.dimensionCode }}</span>
+              </details>
               <footer v-if="canEditItems" class="entry-card-foot">
                 <span class="entry-id-hint zpy-num">ID {{ item.id }}</span>
                 <div class="entry-actions">
@@ -809,7 +810,7 @@ onMounted(async () => {
     <el-dialog
       v-model="pkgDialogVisible"
       :title="pkgDialogMode === 'copy' ? '复制新草稿包' : '新建空白草稿包'"
-      width="520px"
+      width="min(520px, 94vw)"
       class="kb-package-dialog"
     >
       <el-form label-position="top" @submit.prevent="submitPackageDialog">
@@ -817,7 +818,7 @@ onMounted(async () => {
           v-if="pkgDialogMode === 'copy' && currentPackage"
           type="info"
           :closable="false"
-          :title="`将从当前包 v${currentPackage.versionNo}（ID ${currentPackage.id}）深拷贝全部条目，保留稳定 item_code`"
+          :title="`复制 v${currentPackage.versionNo} 的全部条目，沿用原有条目编号，当前版本保持不变。`"
           class="dialog-tip-alert"
         />
         <el-form-item label="知识包名称 name" required>
@@ -840,7 +841,7 @@ onMounted(async () => {
     <el-dialog
       v-model="publishDialogVisible"
       title="发布知识包版本"
-      width="600px"
+      width="min(600px, 94vw)"
       class="kb-publish-dialog"
       data-testid="kb-publish-dialog"
     >
@@ -926,9 +927,9 @@ onMounted(async () => {
   margin-bottom: 4px;
 }
 
-.kb-package-select {
-  width: 340px;
-  max-width: 100%;
+.pkg-version-select {
+  width: 100%;
+  max-width: 400px;
 }
 
 .pkg-bar {
@@ -940,6 +941,8 @@ onMounted(async () => {
 }
 
 .pkg-select-wrap {
+  flex: 1 1 340px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1280,4 +1283,6 @@ onMounted(async () => {
 .publish-fail-alert {
   margin-top: 12px;
 }
+.kb-identifiers { margin-top: 8px; font-size: 13px; color: var(--zpy-ink-2); }
+.kb-identifiers summary { cursor: pointer; color: var(--zpy-accent); }
 </style>

@@ -89,7 +89,7 @@ async function runSearch(): Promise<void> {
   <el-dialog
     v-model="dialogVisible"
     title="知识包试检索（RAG 召回调试）"
-    width="780px"
+    width="min(780px, 94vw)"
     class="kb-search-dialog"
     data-testid="kb-search-dialog"
   >

@@ -58,7 +58,7 @@ public class InventoryCalibrationService {
 
     public List<Map<String, Object>> listCalibrations(long batchId) {
         TalentContext ctx = guard.require(TalentPermissionCatalog.INV_VIEW);
-        BatchInfo batch = requireBatch(batchId);
+        BatchInfo batch = requireBatchOf(repository, ctx.companyId(), batchId);
         checkBatchScope(ctx, batch);
         List<CalibrationInfo> list = repository.findCalibrations(batchId, batch.currentRevision());
         List<Map<String, Object>> out = new ArrayList<>();
@@ -73,7 +73,7 @@ public class InventoryCalibrationService {
     @Transactional
     public Map<String, Object> saveCalibration(long batchId, String employeeNo, Map<String, Object> rawBody) {
         TalentContext ctx = guard.require(TalentPermissionCatalog.INV_CALIBRATE);
-        BatchInfo batch = requireBatch(batchId);
+        BatchInfo batch = requireBatchOf(repository, ctx.companyId(), batchId);
         checkBatchScope(ctx, batch);
 
         if (!EDITABLE_STATUSES.contains(batch.status())) {
@@ -280,12 +280,13 @@ public class InventoryCalibrationService {
         return s.substring(0, max);
     }
 
-    static BatchInfo requireBatchOf(InventoryApprovalRepository repository, long batchId) {
-        return repository.findBatch(batchId)
+    static BatchInfo requireBatchOf(InventoryApprovalRepository repository, long companyId, long batchId) {
+        return repository.findBatch(companyId, batchId)
                 .orElseThrow(() -> new BizException(TalentErrorCode.INV_BATCH_NOT_FOUND));
     }
 
     static void checkBatchScope(TalentContext ctx, BatchInfo batch) {
+        if (ctx.companyId()!=batch.companyId()) throw new BizException(TalentErrorCode.INV_BATCH_NOT_FOUND);
         if (!ctx.allCompanyScope()) {
             Long scopeOrgId = batch.scopeOrgId();
             if (scopeOrgId == null || !ctx.canAccessOrg(scopeOrgId)) {
@@ -294,7 +295,5 @@ public class InventoryCalibrationService {
         }
     }
 
-    private BatchInfo requireBatch(long batchId) {
-        return requireBatchOf(repository, batchId);
-    }
+
 }

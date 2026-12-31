@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useUnsavedChanges } from '../../components/talent/useUnsavedChanges';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { ComponentPublicInstance } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -139,6 +140,11 @@ const { isRecording, elapsedSeconds, startRecording, stopRecording, cancelRecord
     voiceNotice.value = '';
   },
 });
+const canDiscardQuestion = useUnsavedChanges(
+  () => !!draftText.value.trim() || !!lastRecordedBlob.value || isRecording.value,
+  () => sending.value || transcribing.value || finishing.value || aborting.value,
+  '本轮还有未发送的提问或录音，继续会丢失这些内容。',
+);
 const canSend = computed(() =>
   canOperate.value &&
   !sending.value &&
@@ -148,7 +154,7 @@ const canSend = computed(() =>
   draftText.value.trim().length <= 2000 &&
   turnCount.value < maxTurns.value,
 );
-const canFinish = computed(() => canOperate.value && turnCount.value >= 2 && !finishing.value && !sending.value);
+const canFinish = computed(() => canOperate.value && turnCount.value >= 2 && !finishing.value && !sending.value && !isRecording.value && !transcribing.value);
 const finishDisabledReason = computed(() => {
   if (turnCount.value < 2) return `至少完成 2 轮有效提问后才能生成反馈报告（当前 ${turnCount.value} 轮），不足 2 轮可选择放弃对练`;
   if (turnCount.value >= maxTurns.value && isActiveStatus.value) return '已达最大轮次';
@@ -554,7 +560,7 @@ async function handleRecordingComplete(result: WavRecordingResult): Promise<void
 }
 
 async function startVoiceRecording(): Promise<void> {
-  if (transcribing.value || sending.value || isRecording.value) return;
+  if (isRecording.value || !await canDiscardQuestion()) return;
   voiceError.value = '';
   voiceNotice.value = '';
   transcribeError.value = '';
@@ -611,7 +617,7 @@ function restoreRawAsr(): void {
 }
 
 async function finishSession(): Promise<void> {
-  if (turnCount.value < 2 || finishing.value) return;
+  if (!canFinish.value || !await canDiscardQuestion()) return;
   finishing.value = true;
   actionError.value = '';
   try {
@@ -627,6 +633,8 @@ async function finishSession(): Promise<void> {
         throw err;
       }
     }
+    draftText.value = '';
+    lastRecordedBlob.value = null;
     router.push(`/talent/coach/${sessionId.value}/report`);
   } catch (err) {
     actionError.value = errMessage(err);
@@ -636,10 +644,10 @@ async function finishSession(): Promise<void> {
 }
 
 async function abortSession(): Promise<void> {
-  if (aborting.value) return;
+  if (aborting.value || sending.value || finishing.value || transcribing.value || isRecording.value) return;
   try {
     await ElMessageBox.confirm(
-      '放弃后本场对练不会生成评分报告，已产生的文字与录音仅保留备查且不计分。确认放弃本场对练？',
+      '放弃后本场对练将丢失未发送的提问，不会生成评分报告，已产生的文字与录音仅保留备查且不计分。确认放弃本场对练？',
       '放弃对练确认',
       {
         type: 'warning',
@@ -666,6 +674,8 @@ async function abortSession(): Promise<void> {
         throw err;
       }
     }
+    draftText.value = '';
+    lastRecordedBlob.value = null;
     ElMessage.info('已放弃本场对练（不评分）');
     router.push('/talent/coach');
   } catch (err) {
@@ -938,7 +948,7 @@ onMounted(() => {
                       <el-tag v-if="turn.responseSource === 'RULE_TEMPLATE'" size="small" type="warning" effect="plain">
                         规则模板应答（离线）
                       </el-tag>
-                      <el-tag v-else size="small" type="primary" effect="plain">文本语义 + TTS 合成</el-tag>
+                      <el-tag v-else size="small" type="primary" effect="plain">文字与合成语音</el-tag>
                       <span class="bubble-turn-no zpy-num">第 {{ turn.turnNo }} 轮</span>
                     </div>
                     <p class="turn-text">{{ turn.candidateText || '（候选人本轮未返回文本回答）' }}</p>
@@ -964,7 +974,7 @@ onMounted(() => {
                       >
                         语音播报
                       </el-button>
-                      <span class="tts-origin-label">TTS 合成朗读 · AI 合成朗读（非真人语气表现）</span>
+                      <span class="tts-origin-label">AI 合成朗读，仅供参考</span>
                     </div>
 
                     <div v-if="turn.starStageHits.length || turn.ruleTags.length || turn.complianceHits.length" class="turn-tags-row">
@@ -1035,7 +1045,7 @@ onMounted(() => {
           <section class="zpy-card input-composer" data-testid="question-composer">
             <div v-if="rawAsrTextDraft !== null" class="raw-asr-draft-box" data-testid="raw-asr-compare">
               <div class="raw-asr-draft-head">
-                <strong>原始 ASR 对照（识别转写原文）</strong>
+                <strong>核对语音识别原文</strong>
                 <div class="raw-asr-draft-tags">
                   <el-tag size="small" :type="asrCorrected ? 'warning' : 'success'" effect="plain">
                     {{ asrCorrected ? '已修订（asrCorrected=true）' : '未修订（asrCorrected=false）' }}
@@ -1057,7 +1067,7 @@ onMounted(() => {
               maxlength="2000"
               show-word-limit
               resize="vertical"
-              :disabled="!canOperate || sending"
+              :disabled="!canOperate || sending || transcribing || isRecording || finishing || aborting"
               placeholder="输入您的面试提问（Ctrl + Enter 发送）；也可点击右侧麦克风录音，转写确认后再发送…"
               data-testid="coach-question-input"
               @keydown.ctrl.enter.prevent="submitCurrentTurn"
@@ -1071,7 +1081,7 @@ onMounted(() => {
                 <span class="recording-seconds zpy-num">{{ elapsedSeconds.toFixed(1) }}s / {{ MAX_AUDIO_SECONDS }}s</span>
               </div>
               <el-progress :percentage="Math.min(100, (elapsedSeconds / MAX_AUDIO_SECONDS) * 100)" :stroke-width="6" :show-text="false" />
-              <p class="recording-hint">上限 120 秒自动停止；编码为 16kHz 16-bit 单声道 WAV（约 ≤3.84MB）。</p>
+              <p class="recording-hint">录音满 120 秒会自动停止。</p>
             </div>
 
             <el-alert v-if="voiceError" type="error" :title="voiceError" show-icon closable class="composer-alert" @close="voiceError = ''" />
@@ -1207,14 +1217,14 @@ onMounted(() => {
 
           <section v-if="mode === 'GUIDED'" class="zpy-card side-panel guided-hint-panel" data-testid="rule-hint-panel">
             <div class="panel-head">
-              <span class="zpy-eyebrow">GUIDED 建议关注方向</span>
+              <span class="zpy-eyebrow">建议关注方向</span>
               <el-tag size="small" type="primary">规则提示</el-tag>
             </div>
             <p class="guided-hint-text" data-testid="rule-hint-text">{{ guidedHintDisplay }}</p>
             <p class="muted-small">提示仅基于已锁定岗位知识与触发规则方向，不展示隐藏事实的具体数值答案。</p>
           </section>
           <section v-else class="zpy-card side-panel free-mode-note">
-            <p class="muted-small">当前为 FREE 自由对练模式：右侧只展示客观进度与 STAR 命中情况，不显示实时引导提示。</p>
+            <p class="muted-small">当前为自由对练模式：右侧只展示客观进度与 STAR 命中情况，不显示实时引导提示。</p>
           </section>
         </aside>
       </div>

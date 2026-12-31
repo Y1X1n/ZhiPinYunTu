@@ -204,4 +204,12 @@ class RuleConfigServiceTest {
         assertEquals(10002, ex.getCode());
         verify(repository, never()).deactivateOtherRules(anyLong(), anyString(), anyLong());
     }
+
+    @Test
+    void inventoryRatioRangesCannotBeInvertedEvenWhenUpperLimitIsDefault() {
+        var config = Map.<String, Object>of("R07_RATIO_OUT_OF_RANGE", Map.of("params", Map.of(
+                "highPotentialMinPct", 21, "perfAboveAMinPct", 40, "perfAboveAMaxPct", 30)));
+        assertEquals(2, RuleConfigValidator.validate("INVENTORY", config).size());
+        assertTrue(RuleConfigValidator.validate("INVENTORY", DefaultRuleConfigs.inventory()).isEmpty());
+    }
 }

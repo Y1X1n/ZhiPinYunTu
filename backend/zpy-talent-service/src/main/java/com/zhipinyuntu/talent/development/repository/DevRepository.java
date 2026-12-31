@@ -3,6 +3,7 @@ package com.zhipinyuntu.talent.development.repository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.zhipinyuntu.talent.development.DevJson;
 import com.zhipinyuntu.talent.development.model.DevModels.CommInfo;
+import com.zhipinyuntu.talent.development.model.DevModels.FollowUp;
 import com.zhipinyuntu.talent.development.model.DevModels.CompetencyInfo;
 import com.zhipinyuntu.talent.development.model.DevModels.EmployeeInfo;
 import com.zhipinyuntu.talent.development.model.DevModels.EvalInfo;
@@ -75,7 +76,11 @@ public class DevRepository {
 
     public record CommInsert(long companyId, long planId, long employeeId, String feedbackSource,
                              long authorUserId, String managerSummary, String employeeFeedback,
-                             LocalDate nextReviewDate) {
+                             LocalDate nextReviewDate, FollowUp followUp) {
+        public CommInsert(long companyId, long planId, long employeeId, String feedbackSource, long authorUserId,
+                          String managerSummary, String employeeFeedback, LocalDate nextReviewDate) {
+            this(companyId,planId,employeeId,feedbackSource,authorUserId,managerSummary,employeeFeedback,nextReviewDate,null);
+        }
     }
 
     // ------------------------------------------------------------------ 锁
@@ -172,7 +177,7 @@ public class DevRepository {
     // ------------------------------------------------------------------ 正式评价（表 19 只读，唯一评价来源）
 
     private static final String EVAL_COLUMNS = """
-            id, batch_id, period_label, performance_rating, potential_level, successor_readiness, approved_at
+            id, batch_id, batch_revision, period_label, performance_rating, potential_level, successor_readiness, approved_at
             """;
 
     public List<EvalInfo> findRecentOfficialEvaluations(long companyId, long employeeId, int limit) {
@@ -221,14 +226,7 @@ public class DevRepository {
                 .param("companyId", companyId)
                 .query((rs, rowNum) -> Map.entry(
                         rs.getLong("employee_id"),
-                        new EvalInfo(
-                                rs.getLong("id"),
-                                (Long) rs.getObject("batch_id"),
-                                rs.getString("period_label"),
-                                rs.getString("performance_rating"),
-                                rs.getString("potential_level"),
-                                rs.getString("successor_readiness"),
-                                rs.getObject("approved_at", OffsetDateTime.class))))
+                        mapEval(rs, rowNum)))
                 .list();
         Map<Long, EvalInfo> out = new HashMap<>();
         for (Map.Entry<Long, EvalInfo> e : rows) {
@@ -241,6 +239,7 @@ public class DevRepository {
         return new EvalInfo(
                 rs.getLong("id"),
                 (Long) rs.getObject("batch_id"),
+                rs.getObject("batch_revision", Integer.class),
                 rs.getString("period_label"),
                 rs.getString("performance_rating"),
                 rs.getString("potential_level"),
@@ -263,6 +262,23 @@ public class DevRepository {
                 .param("employeeId", employeeId)
                 .query(this::mapProject)
                 .list();
+    }
+
+    /** Keep each approved source attached to the frozen evidence without multiplying projects. */
+    public Map<Long, List<Long>> approvedProjectSources(long companyId, long employeeId) {
+        var result = new java.util.LinkedHashMap<Long, List<Long>>();
+        jdbcClient.sql("""
+                SELECT s.project_id, s.batch_id
+                FROM talent_svc.talent_project_import_sources s
+                JOIN talent_svc.talent_employee_projects p ON p.id=s.project_id
+                JOIN talent_svc.talent_inventory_batches b ON b.id=s.batch_id AND b.company_id=p.company_id
+                WHERE p.company_id=:company AND p.employee_id=:employee AND p.verification_status='VERIFIED'
+                  AND b.current_revision=s.revision AND b.status IN ('APPROVED','ARCHIVED')
+                ORDER BY s.project_id,s.batch_id
+                """).param("company", companyId).param("employee", employeeId)
+                .query((rs, idx) -> Map.entry(rs.getLong(1), rs.getLong(2))).list()
+                .forEach(entry -> result.computeIfAbsent(entry.getKey(), k -> new java.util.ArrayList<>()).add(entry.getValue()));
+        return result;
     }
 
     public Map<Long, Long> countVerifiedProjectsByCompany(long companyId) {
@@ -632,6 +648,11 @@ public class DevRepository {
                 .orElse(null);
     }
 
+    public PlanInfo lockPlan(long companyId, long planId) {
+        return jdbcClient.sql(PLAN_SELECT + " WHERE p.company_id=:companyId AND p.id=:planId FOR UPDATE OF p")
+                .param("companyId",companyId).param("planId",planId).query(this::mapPlan).optional().orElse(null);
+    }
+
     public PlanInfo findPlanById(long planId) {
         return jdbcClient.sql(PLAN_SELECT + " WHERE p.id = :planId")
                 .param("planId", planId)
@@ -958,12 +979,15 @@ public class DevRepository {
     // ------------------------------------------------------------------ 沟通流水（只追加）
 
     public long insertCommunication(CommInsert c) {
+        FollowUp f = c.followUp();
         Long id = jdbcClient.sql("""
                         INSERT INTO talent_svc.talent_dev_communications
                         (company_id, plan_id, employee_id, feedback_source, author_user_id,
-                         manager_summary, employee_feedback, next_review_date)
+                         manager_summary, employee_feedback, next_review_date, action_key, confirmed_revision, client_event_id,
+                         previous_manager_event_id,action_status,owner_role,review_result)
                         VALUES (:companyId, :planId, :employeeId, :feedbackSource, :authorUserId,
-                                :managerSummary, :employeeFeedback, :nextReviewDate)
+                                :managerSummary, :employeeFeedback, :nextReviewDate,:key,:revision,:event,
+                                :previous,:status,:owner,:result)
                         RETURNING id
                         """)
                 .param("companyId", c.companyId())
@@ -974,6 +998,10 @@ public class DevRepository {
                 .param("managerSummary", c.managerSummary())
                 .param("employeeFeedback", c.employeeFeedback())
                 .param("nextReviewDate", c.nextReviewDate())
+                .param("key", f==null ? null : f.actionKey()).param("revision", f==null ? null : f.confirmedRevision())
+                .param("event", f==null ? null : f.clientEventId()).param("previous", f==null ? null : f.previousManagerEventId())
+                .param("status", f==null ? null : f.actionStatus()).param("owner", f==null ? null : f.ownerRole())
+                .param("result", f==null ? null : f.reviewResult())
                 .query(Long.class)
                 .single();
         return id == null ? 0L : id;
@@ -981,7 +1009,8 @@ public class DevRepository {
 
     private static final String COMM_COLUMNS = """
             id, plan_id, employee_id, feedback_source, author_user_id,
-            manager_summary, employee_feedback, next_review_date, created_at
+            manager_summary, employee_feedback, next_review_date, created_at,
+            action_key,confirmed_revision,client_event_id,previous_manager_event_id,action_status,owner_role,review_result
             """;
 
     public List<CommInfo> findCommunicationsByPlan(long planId) {
@@ -1019,6 +1048,10 @@ public class DevRepository {
                 rs.getString("manager_summary"),
                 rs.getString("employee_feedback"),
                 rs.getObject("next_review_date", LocalDate.class),
-                rs.getObject("created_at", OffsetDateTime.class));
+                rs.getObject("created_at", OffsetDateTime.class),
+                rs.getString("action_key")==null ? null : new FollowUp(
+                        rs.getString("action_key"),rs.getInt("confirmed_revision"),rs.getString("client_event_id"),
+                        rs.getObject("previous_manager_event_id",Long.class),rs.getString("action_status"),
+                        rs.getString("owner_role"),rs.getString("review_result")));
     }
 }

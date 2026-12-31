@@ -81,7 +81,22 @@ export const JOB_COMPETENCY_DIMENSION_SUGGESTIONS: Array<{ code: string; label: 
 const DIMENSION_LABEL_MAP: Record<string, string> = Object.fromEntries([
   ...COACH_DIMENSION_OPTIONS.map((d) => [d.code, d.label]),
   ...JOB_COMPETENCY_DIMENSION_SUGGESTIONS.map((d) => [d.code, d.label]),
+  ['RC_RULE', '合规制度执行与审查'],
+  ['RC_RISK', '风险识别与底线判断'],
+  ['HR_ORG', '组织与人才政策理解'],
+  ['HR_SERVICE', '员工沟通与保密合规'],
 ]);
+
+export function dimensionName(code: string): string {
+  if (code === '*') return '通用';
+  return Object.hasOwn(DIMENSION_LABEL_MAP, code) ? DIMENSION_LABEL_MAP[code] : code;
+}
+
+// Expand the catalog list in generated measures only. Keep free text and saved evidence intact.
+export function readableMeasure(text: string): string {
+  return text.replace(/面向目标能力维度 ([A-Z0-9_]+(?:、[A-Z0-9_]+)*)(?=，建议周期)/g,
+    (_, codes: string) => `重点提升${codes.split('、').map(dimensionName).join('、')}`);
+}
 
 export function dimensionLabel(code: string): string {
   if (code === '*') return '通用';

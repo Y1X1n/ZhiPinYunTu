@@ -186,10 +186,10 @@ watch(
 </script>
 
 <template>
-  <el-drawer
+  <el-drawer append-to-body
     v-model="drawerVisible"
     title="知识包版本对比"
-    size="820px"
+    size="min(820px, 100vw)"
     class="kb-diff-drawer"
     data-testid="kb-diff-drawer"
   >
@@ -578,5 +578,9 @@ watch(
   margin-top: 20px;
   padding-top: 12px;
   border-top: 1px solid var(--zpy-line);
+}
+@media (max-width: 680px) {
+  .target-controls { flex-wrap: wrap; min-width: 0; }
+  .target-select, .base-info { width: 100%; min-width: 0; }
 }
 </style>

@@ -1,0 +1,4 @@
+# Keep the hashed UTF-8 evidence byte-identical on Windows.
+*.json text eol=lf
+*.txt text eol=lf
+SHA256SUMS text eol=lf

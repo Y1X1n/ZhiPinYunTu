@@ -1,0 +1,16 @@
+{
+  "name": "bootstrap",
+  "status": "PASS",
+  "exitCode": 0,
+  "cases": [
+    {
+      "id": "ISOLATED",
+      "assertions": 6,
+      "status": "PASS"
+    }
+  ],
+  "passed": 6,
+  "failed": 0,
+  "elapsedMs": 5092,
+  "runId": "gjtest-ab093bce4322ca31"
+}

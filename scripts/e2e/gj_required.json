@@ -1,0 +1,114 @@
+{
+  "offline": {
+    "preflight": [
+      "READY",
+      "BUILD",
+      "SCOPE",
+      "MODE"
+    ],
+    "bootstrap": [
+      "ISOLATED"
+    ],
+    "g1": [
+      "K01",
+      "K02",
+      "K03",
+      "K04",
+      "K05",
+      "K06"
+    ],
+    "g3": [
+      "I01",
+      "I02",
+      "I03",
+      "I04",
+      "I05",
+      "I06",
+      "I07"
+    ],
+    "fixture": [
+      "WISH_VALID",
+      "WISH_ABSENT"
+    ],
+    "off1": [
+      "OFF-1"
+    ],
+    "off2": [
+      "OFF-2"
+    ],
+    "off3": [
+      "OFF-3-DRAFT",
+      "OFF-3-NEED"
+    ],
+    "flow": [
+      "F01",
+      "F02",
+      "F03",
+      "F04"
+    ],
+    "ui": [
+      "COACH",
+      "INVENTORY",
+      "DEVELOPMENT",
+      "AUDIT"
+    ]
+  },
+  "online": {
+    "preflight": [
+      "READY",
+      "BUILD",
+      "SCOPE",
+      "MODE"
+    ],
+    "bootstrap": [
+      "ISOLATED"
+    ],
+    "g1": [
+      "K01",
+      "K02",
+      "K03",
+      "K04",
+      "K05",
+      "K06"
+    ],
+    "g3": [
+      "I01",
+      "I02",
+      "I03",
+      "I04",
+      "I05",
+      "I06",
+      "I07"
+    ],
+    "fixture": [
+      "WISH_VALID",
+      "WISH_ABSENT"
+    ],
+    "g4": [
+      "D01",
+      "D02",
+      "D03",
+      "D04",
+      "D05",
+      "D06"
+    ],
+    "g2": [
+      "C01",
+      "C02",
+      "C03",
+      "C04"
+    ],
+    "flow": [
+      "F01",
+      "F02",
+      "F03",
+      "F04"
+    ],
+    "ui": [
+      "COACH",
+      "INVENTORY",
+      "DEVELOPMENT",
+      "AUDIT"
+    ]
+  }
+}

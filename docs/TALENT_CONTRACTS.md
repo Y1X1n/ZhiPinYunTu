@@ -1,5 +1,7 @@
 # 国金证券人才域契约（TALENT_CONTRACTS）v1.0（G0 冻结版）
 
+> V2 新增五维校验、重复组分页和逐项沟通。增量字段、权限、兼容方案和复验方法见 [V2 实施与验收](guojin/V2实施与验收.md)。下文保留 G0 原始契约。
+
 本文档是 G1–G4 多子代理并行开发的**唯一接口与字段对齐依据**。详细业务逻辑见 [PRD_GUOJIN_ADAPTATION.md](PRD_GUOJIN_ADAPTATION.md)。本文与 PRD 冲突时，字段命名与跨进程协议以本文为准（业务语义仍遵守 PRD）。
 
 ## 0. 全局硬约束与共享设施（Leader 已在 main 落地，禁止各代理修改）
@@ -124,9 +126,10 @@
   6. 返回契约字段见 §2.2。
 - 内部回调 `POST /api/talent/internal/coach-sessions/{id}/report-result`：
   - 校验 `@InternalApi`；读会话，若 `status != 'GENERATING_REPORT'` 或 `active_report_token != taskToken`：幂等忽略并返回 `{applied:false, reason:"STALE_OR_STATUS_MISMATCH"}`（HTTP 200 code=0）。
+  - `dimensionScores` 中维度码须存在于本次配置且互异。原始分、调整分、权重均为 0–100 的数值，调整分不得超过原始分，权重合计必须大于零。权重缺失时取规则配置。缺少总分按复算结果落库并告警。
   - `status` 参数 `"DONE"`：校验 `report` 非空、重算 `overallScore`（公式：`dimensionScores` 数组各项 `adjustedScore * weight` 之和除以 `weight` 之和，`BigDecimal` 1 位小数 `HALF_UP`；若与传入 `overallScore` 差 >0.1 则用重算值覆盖并记 `guard_report` warning，保证数字一定对得上）→ 更新 `status='COMPLETED', report_status='DONE', overall_score, dimension_scores, report_json, guard_report, completed_at=now(), ai_model, prompt_version, trace_id`。
   - `"FAILED"`：更新 `status='REPORT_FAILED', report_status='FAILED', error_message`。
-- 内部 `GET /api/talent/internal/coach-sessions/{id}/eval-input`：返回 `Result.ok(data)`，`data` 为 §5 AI `/api/ai/coach/evaluate` 的**完整请求体 JSON**（见 §5.2），从 PG 锁定快照与 Mongo `turns` 组装。
+- 内部 `GET /api/talent/internal/coach-sessions/{id}/eval-input` 必带请求头 `X-Coach-Report-Task`，值为事件的 `taskToken`。仅当状态为生成中且当前任务匹配时返回 `Result.ok(data)`，`data` 为 §5 AI `/api/ai/coach/evaluate` 的**完整请求体 JSON**（见 §5.2），从 PG 锁定快照与 Mongo `turns` 组装。该请求只读，不初始化缺失文档。当前任务要求 PG 与 Mongo 的会话、企业、面试官、轮次一致，至少两轮连续且完整的问答，缺失或不符返回 44006，不得将空对话送评。取输入时已失效的旧任务返回 `data.applied=false`，Hub 结束旧任务，不申请配额、不调用模型、不回写。任务标识只用于内部核对，不能传给模型。拿到配额后、调用模型前，Hub 用同一请求头加 `?checkOnly=true` 再读一次 PG 状态，仅返回 `data.applied` 布尔值。若等待中已失效，归还名额并终止，不调模型、不回写。缺少明确布尔值时禁止继续调用模型。
 - 对练单轮在 `TALENT_OFFLINE_RULE_MODE=true` 时：不调 AI `/coach/turn`，直接用刚解锁的新层 `layerText` 拼接成自然中文回答（无新层时从固定 4 条通用追问引导句按 `turnCount%4` 选），`candidateQuestion` 在 `turnCount==2` 且场景含吸引时给一条顾虑反问，返回字段照常且 Mongo 该轮 `channel="RULE_TEMPLATE"`；报告若离线模式被触发（可由本地规则同步生成报告而无需 Kafka/AI，或发 Kafka 由 Hub 调 AI——离线模式下在 `finish` 同步用 Java 规则生成简单报告落库更可靠：**离线模式 finish 直接本地生成规则报告置 `COMPLETED`**，报告内标 `model="OFFLINE_RULE_ENGINE"`）。
 
 ## 2. 对外 REST 响应 `data` 字段速查（前端页面与 E2E 统一按此字段名读写）
@@ -169,8 +172,11 @@
 - `GET /reconcile` `data`：`{summary:{rosterRows, distinctEmployees, reportedTotal, authorizedTotal}, rows:[{orgCode, orgName, positionCode, positionName, rosterRowCount, distinctEmployeeCount, reportedHeadcount, authorizedHeadcount, diff, mismatch:boolean}]}`。
 - `GET /staging-rows` 返回 `PageResult`，item `{id, entityType, sheetName, rowIndex, bizKey, rawJson:object, parsedJson:object, relatedIssueCount}`。
 - `GET /issues` 返回 `PageResult<InventoryIssue>`（字段严格同前端 `inventory.ts` 的 `InventoryIssue` 接口）。
+- `GET /stats` 接受 `RAW`（默认）、`DEDUP_PREVIEW`、`CALIBRATION_DRAFT` 与 `OFFICIAL`（只限已批准）。预览以暂存顺序保留每个非空工号首行，不改动原材料、审批和分布导出。预览与原始统计有相同 `dataHash`。
+- `rawRowCount = distinctEmployeeCount + duplicateRowCount + missingEmployeeNoCount`。仅去重预览将 `headcount` 设为 `distinctEmployeeCount`。其他口径按本次输入记录计行。`OFFICIAL` 的输入为正式评价记录。九格合计等于 `nineBoxDenominator`，加 `nineBoxExcludedCount` 等于 `headcount`。每格分母为零时 `pct=null`。
+- `OFFICIAL` 缺少岗位提名快照，返回 `succession={available:false,reason:"NO_NOMINATION_SNAPSHOT",rows:[]}`，不返回虚构的零覆盖率。原始材料的岗位提名可在 `RAW` 查询。
 - `GET /stats` `data`：
-  `{mode, headcount, distinctEmployeeCount, validPerfDenominator, perfDist:[{key, label, count, numerator, denominator, pct}], potentialDist:[同结构], nineBox:{cells:[{perfBand:"HIGH"|"MID"|"LOW", potentialBand:"HIGH"|"MEDIUM"|"LOW", perfLabel, potentialLabel, count, pct, numerator, denominator, employeeNos:string[]}]}, levelPyramid:[{jobFamily, levels:[{levelCode, levelName, levelRank, count, pct}]}], succession:{summary:{keyPositionCount, coveredCount, coveragePct, noSuccessorCount, readyNowGapCount}, rows:[{positionCode, positionName, orgName, authorizedHeadcount, incumbentCount, nomineeCount, readyNowCount, ready1YCount, ready2YCount, minSuccessors, gapStatus, nominees:[{employeeNo, displayName, jobLevel, readiness, levelTenureMonths, currentPositionName}]}]}, movedCount, ruleVersion, dataHash, scopeDescription}`（`pct` 保留 1 位小数 Double，分母 0 时为 `null`）。
+  `{mode, headcount, rawRowCount, distinctEmployeeCount, missingEmployeeNoCount, duplicateRowCount, nineBoxDenominator, nineBoxExcludedCount, validPerfDenominator, perfDist:[{key, label, count, numerator, denominator, pct}], potentialDist:[同结构], nineBox:{cells:[{perfBand:"HIGH"|"MID"|"LOW", potentialBand:"HIGH"|"MEDIUM"|"LOW", perfLabel, potentialLabel, count, pct, numerator, denominator, employeeNos:string[]}]}, levelPyramid:[{jobFamily, levels:[{levelCode, levelName, levelRank, count, pct}]}], succession:{summary:{keyPositionCount, coveredCount, coveragePct, noSuccessorCount, readyNowGapCount}, rows:[{positionCode, positionName, orgName, authorizedHeadcount, incumbentCount, nomineeCount, readyNowCount, ready1YCount, ready2YCount, minSuccessors, gapStatus, nominees:[{employeeNo, displayName, jobLevel, readiness, levelTenureMonths, currentPositionName}]}]}, movedCount, ruleVersion, dataHash, scopeDescription}`（`pct` 保留 1 位小数 Double，分母 0 时为 `null`）。
 - `GET /successors` `data`：`{summary:同 succession.summary, rows:同 succession.rows}`。
 - `GET /calibrations` `data`：校准对象数组（字段同表 18 camelCase + `displayName`, `orgName`）。
 - `PUT /calibrations/{employeeNo}` `data`：保存后的校准对象 + `{version, batchVersion}`。
@@ -216,6 +222,7 @@
 - 业务代码只允许放：`development/**`（AI HTTP 客户端放 `development/client/DevAiClient.java`）。测试放 `src/test/.../development/`。
 - 必须实现：
   1. 本人意愿 CRUD（`/my/wish*`）：用 `TalentAccessGuard.requireSelfEmployee()` 拿本人 `employeeId`，忽略请求体里任何 `employeeId`；`preferredActions` 非空且元素 ∈ 4 枚举、`rotationScope` 必填枚举、`validUntil` 在 `[today+7, today+730]` 内（默认 `today+180` 若前端未传）；`targetPositionId` 或 `targetDirection` 至少一个非空（`46002`）；PG 事务内 `pg_advisory_xact_lock(hashtext('dev-wish:'+employeeId))` 串行分配 `version_no = max+1`；撤回插一行 `status='WITHDRAWN'`（其余字段复制上一版本以满足 CHECK，或 `target_direction` 兜底 `'WITHDRAWN'`）。历史返回按 `version_no DESC`。
+  - 等级上限适用于生成回写、编辑、恢复历史版本、确认定稿四条路径。计划与冻结评估不一致时按较低等级执行。`PARTIAL` 的生成措施强度仅允许 `LOW/MEDIUM`，显示待核实提示并保留冻结缺口。`INSUFFICIENT` 只允许补证清单与访谈提纲。人工确认时复核旧稿，保留原稿与历史修订。
   2. 证据门禁 `DevEvidenceGate`：构造证据包与调 `/plans` 生成前都调用；**SQL 只查 `talent_official_evaluations`（`WHERE company_id=:cid AND employee_id=:eid ORDER BY approved_at DESC, id DESC LIMIT 3`）**，绝不查 `inventory_calibrations` 或 `ai_insight_json`；项目查 `talent_employee_projects`（`verification_status='VERIFIED'` 或导入已审批来源）；意愿取最新 `version_no` 一行判 `SUBMITTED` 且未过期。阈值从 `DEV_GATE` active `config_json`（如 `minOfficialEvals` 默认 1、`minProjects` 默认 1）读取。`INSUFFICIENT` 规则严格按 PRD §5.4.2（缺已审批评价或缺有效意愿 → INSUFFICIENT；齐全 → SUFFICIENT；仅缺项目或仅缺胜任标准为 PARTIAL）。`missingItems` 每项 `{code, label, reason, actionHint, actionRoute}`（`actionRoute` 用前端真实路由如 `/talent/inventory`、`/talent/my-development`、当前员工 `/talent/development/{employeeId}`）。
   3. 生成发展计划 `POST /dev/plans`：锁定当前默认 `PUBLISHED` KB 包（优先员工目标岗位所属知识包或 `is_default=true` 的最新 `PUBLISHED` 包）、active `DEV_GATE` 规则、`kb` 下 `DEV_MEASURE` 候选措施（按目标维度与序列过滤或全量 ≤50 条传给 AI 让守卫校验 `measureId`）→ 插表 22 `status='GENERATING', generation_status='PENDING'`（新 `version_no`，新 `active_task_token=UUID`）→ 提交后发 Kafka `zpy.talent.devplan.requested`（payload `{planId, taskToken}`）。离线模式同步用本地措施匹配生成 `DRAFT` 或 `NEED_MORE_EVIDENCE`（标 `model="OFFLINE_RULE_ENGINE"`）。
   4. 内部 `GET /api/talent/internal/dev-plans/{planId}/ai-input` 返回 `Result.ok(data)`，`data` 严格等于 §6.5 AI `/development` 请求体（含 `evidenceRefs` 编码规则所需信息：每个 officialEvaluations 项带 `"refId":"EVAL:<id>"`，projects 项带 `"refId":"PROJECT:<id>"`，wish 带 `"refId":"WISH:<id>"`，competencyRequirements 项带 `"refId":"COMPETENCY:<itemCode>"`——AI 和 Java 守卫统一用这些 `refId` 字符串做校验，避免 `id` 类型歧义！）。
@@ -239,10 +246,10 @@
 - 幂等与并发：
   - 解析信封 `eventId` 缺失则忽略；`payload` 必须含对应 `sessionId/batchId/planId` 与 `taskToken`（缺则忽略并记 warn）。
   - `biz_id` 传 `String.valueOf(id)`（`hub_tasks.biz_id` 是 VARCHAR），`insertIfAbsent(taskType, bizId, eventId, inputJson, traceId)` 去重；已存在直接返回。
-  - JVM 进程内防并发锁：`ConcurrentHashMap<String, Boolean>`（`putIfAbsent("taskType:bizId", TRUE)` 已存在则直接返回并记 info，在 `finally` 中 remove）——单实例 Hub 下防重投递/并发重复执行。
+  - JVM 进程内防并发锁：`ConcurrentHashMap<String, Boolean>`（`putIfAbsent(key, TRUE)` 已存在则直接返回并记 info，在 `finally` 中 remove）。对练使用 `taskType:bizId:taskToken`，以便新一轮重试独立执行。其他任务沿用 `taskType:bizId`。
 - 执行步骤（严格按此顺序，HTTP 客户端可写在 `hub/client/TalentHubClient.java`）：
   1. 更新 `hub_tasks` 状态 `RUNNING`（复用 `HubTaskRepository` 现有状态更新方法，先读该类方法签名，不重复造 SQL 表结构）。
-  2. GET 拉输入快照：`{baseUrl}/api/talent/internal/...`（见下表 URL），请求头 `X-Internal-Token`，超时 connect 3s / read 15s，校验 HTTP 2xx 且 JSON `code == 0`，取 `data` 作为发给 AI 的请求 JSON 对象；若为 null 视为失败。若 `data` 里没有 `traceId` 或 `traceId` 为空，Hub 把信封 `traceId` 填入 `data.traceId` 后发给 AI。
+  2. GET 拉输入快照：`{baseUrl}/api/talent/internal/...`（见下表 URL），请求头 `X-Internal-Token`，超时 connect 3s / read 15s，校验 HTTP 2xx 且 JSON `code == 0`，取 `data` 作为发给 AI 的请求 JSON 对象；若为 null 视为失败。对练每次尝试（含退避后）均带上前述任务头重新获取输入，过期时按 前述约定终止。若 `data` 里没有 `traceId` 或 `traceId` 为空，Hub 把信封 `traceId` 填入 `data.traceId` 后发给 AI。
   3. 经 `AiQuotaGate` 配额闸（先读 `AiQuotaGate` 源码按其公开方法签名调用，别猜参数；用高优先级/批量语义参照现有 Processor 用法）调 AI 接口（POST 裸 JSON，带 `X-Internal-Token` 与 `Content-Type: application/json`，connect timeout 3s，read timeout：`coach/evaluate` 150s、`talent-insight/*` 120s）。**失败重试**：对网络异常/超时/5xx（含 AI 502/504）最多共尝试 3 次（退避 2s、4s）；对 403（Token 配错）不重试直接失败。
   4. 成功（AI 2xx 且返回合法 JSON 对象）→ 组装回写 body POST 到回调 URL（超时 15s），回写 HTTP 2xx 且 body `code==0` → 更新 `hub_tasks` `DONE`（output 存摘要如 `{overallScore}` 或 `{outcomeType}`，非大段正文）。
   5. 任何终失败 → 尽最大努力向对应回调 URL 发一次 `status="FAILED"` 回调（`taskToken` 原样、`errorMessage` 截断 ≤300 字），并更新 `hub_tasks` `FAILED` 记录 `error_msg`；**业务回调若返回 `code!=0` 只记 warn，不反复重发轰炸**。

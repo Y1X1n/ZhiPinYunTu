@@ -4,6 +4,7 @@ import type { KbEntry } from '../../../api/talentKb';
 import {
   actionTypeLabel,
   actionTypeTag,
+  dimensionName,
   dimensionLabel,
   isPlainObject,
   parseStructured,
@@ -68,10 +69,7 @@ const otherStructuredKeys = computed<string[]>(() => {
     <template v-if="item.kbType === 'COMPETENCY'">
       <div class="pv-tags">
         <el-tag v-if="s.dimensionName || item.dimensionCode" size="small" type="primary" effect="plain">
-          {{ s.dimensionName ? toText(s.dimensionName) : item.dimensionCode }}
-        </el-tag>
-        <el-tag v-if="item.dimensionCode && toText(s.dimensionName)" size="small" type="info" effect="plain" class="mono-tag">
-          {{ item.dimensionCode }}
+          {{ s.dimensionName ? toText(s.dimensionName) : dimensionName(toText(item.dimensionCode)) }}
         </el-tag>
         <el-tag v-if="s.requiredLevel" size="small" type="info" effect="plain">
           要求层级：{{ toText(s.requiredLevel) }}

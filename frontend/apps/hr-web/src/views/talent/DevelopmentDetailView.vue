@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useUnsavedChanges } from '../../components/talent/useUnsavedChanges';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -61,6 +62,8 @@ import {
   wishSourceMeta,
   wishStatusMeta,
   type CommunicationItem,
+  actionProgress,
+  newCommunicationId,
   type CompetencyItem,
   type DevActionItem,
   type DevDraft,
@@ -278,6 +281,16 @@ const confirmForm = reactive({
 });
 
 // 沟通与导出
+const followKey = ref('');
+const followStatus = ref('IN_PROGRESS');
+const followOwner = ref('EMPLOYEE');
+const followResult = ref('');
+let pendingFollow: { body: string; eventId: string } | undefined;
+watch(() => plan.value?.id, () => {
+  followKey.value = '';
+  followResult.value = '';
+  pendingFollow = undefined;
+});
 const commSummary = ref('');
 const commNextReviewDate = ref('');
 const commSaving = ref(false);
@@ -296,10 +309,21 @@ const activeEvidenceKey = ref('');
 const isPlanEditable = computed(() => plan.value?.status === 'DRAFT' && canDraft.value);
 const showEditBar = computed(() => isPlanEditable.value);
 const isDirty = computed(() => JSON.stringify(serializeDraft(editableDraft.value)) !== savedDraftJson.value);
+const canDiscardPlan = useUnsavedChanges(
+  () => (isPlanEditable.value && (isDirty.value || !!editNote.value.trim())) ||
+    !!commSummary.value.trim() || !!commNextReviewDate.value,
+  () => savingDraft.value || confirmLoading.value || commSaving.value || createLoading.value,
+  '发展计划或沟通记录还有未保存的修改，继续操作将放弃这些修改。',
+);
 const aiStages = computed<DevStageGroup[]>(() => plan.value?.aiDraft?.stages ?? []);
 const readonlyCurrentStages = computed<DevStageGroup[]>(
   () => (plan.value?.currentDraft ?? plan.value?.aiDraft)?.stages ?? [],
 );
+const progress = computed(() => {
+  const p = plan.value;
+  if (!p || !['CONFIRMED','COMMUNICATED'].includes(p.status)) return [];
+  return actionProgress(readonlyCurrentStages.value,p.communications);
+});
 const planMissingItems = computed<MissingItem[]>(() => {
   if (!plan.value) return [];
   return plan.value.missingEvidence.length > 0
@@ -351,7 +375,6 @@ const activeEvidenceResolved = computed(() => {
   const resolved = matchEvidenceRecord(
     refItem,
     plan.value?.evidenceSnapshot ?? {},
-    detail.value ? detail.value.raw : null,
   );
   return {
     ...resolved,
@@ -585,6 +608,9 @@ function stopPolling(): void {
 
 function applyPlanModel(raw: unknown): void {
   const model = parsePlanDetail(raw);
+  editNote.value = '';
+  commSummary.value = '';
+  commNextReviewDate.value = '';
   plan.value = model;
   selectedPlanId.value = model.id || null;
   const baseDraft = model.currentDraft ?? model.aiDraft ?? parseDraft(null, 'DRAFT');
@@ -688,6 +714,7 @@ async function selectPlanById(id: number): Promise<void> {
     }
   } catch (err) {
     if (seq !== selectPlanSeq) return;
+    if (plan.value) selectedPlanId.value = plan.value.id;
     planError.value = errText(err, '加载发展建议详情失败');
   } finally {
     if (seq === selectPlanSeq) planLoading.value = false;
@@ -723,12 +750,13 @@ async function loadPlanHistory(selectLatest: boolean): Promise<void> {
   }
 }
 
-function onPlanSelectChange(val: unknown): void {
+async function onPlanSelectChange(val: unknown): Promise<void> {
   const id = asNum(val);
-  if (id !== null) void selectPlanById(id);
+  if (id !== null && id !== selectedPlanId.value && await canDiscardPlan()) await selectPlanById(id);
 }
 
-function retryPlanArea(): void {
+async function retryPlanArea(): Promise<void> {
+  if (!await canDiscardPlan()) return;
   if (plan.value?.id) {
     void selectPlanById(plan.value.id);
   } else if (selectedPlanId.value) {
@@ -740,6 +768,7 @@ function retryPlanArea(): void {
 
 async function onGeneratePlan(): Promise<void> {
   if (!employeeId.value || createLoading.value || pollingActive.value) return;
+  if (!await canDiscardPlan()) return;
   const existingDraft =
     (plan.value?.status === 'DRAFT' ? planSummaries.value.find((s) => s.id === plan.value?.id) : null) ??
     planSummaries.value.find((s) => s.status === 'DRAFT') ??
@@ -843,7 +872,7 @@ function onAddActionConfirm(payload: { stage: string; action: DevActionItem }): 
     editableDraft.value.stages.push(group);
   }
   group.actions.push({ ...payload.action, stage: payload.stage });
-  ElMessage.success('已添加到管理者修改稿，点击「保存修改」后写入服务端');
+  ElMessage.success('已添加到管理者修改稿，请点击「保存修改」使其生效');
 }
 
 async function onSaveDraft(): Promise<void> {
@@ -1060,7 +1089,24 @@ async function onSubmitCommunication(): Promise<void> {
   try {
     const body: Record<string, unknown> = { managerSummary: summary };
     if (commNextReviewDate.value) body.nextReviewDate = commNextReviewDate.value;
+    if (followKey.value) {
+      const item = progress.value.find((i) => i.key === followKey.value);
+      if (!item) throw new Error('请重新选择已确认的措施');
+      if (followStatus.value === 'DONE') {
+        if (!followResult.value.trim()) throw new Error('请填写已核实的成果');
+        delete body.nextReviewDate;
+      } else if (!body.nextReviewDate) throw new Error('请指定下次复盘日期');
+      Object.assign(body,{ actionKey: item.key, previousManagerEventId: item.previousId,
+        confirmedRevision: Math.max(0,...plan.value.revisions.map(r => r.revision ?? 0)),
+        ownerRole: followOwner.value, actionStatus: followStatus.value, reviewResult: followResult.value.trim() || null });
+      const signature = JSON.stringify(body);
+      if (pendingFollow?.body !== signature) pendingFollow = { body: signature, eventId: newCommunicationId() };
+      body.clientEventId = pendingFollow.eventId;
+    }
     await addDevPlanCommunication(planId, body);
+    pendingFollow = undefined;
+    followKey.value = '';
+    followResult.value = '';
     commSummary.value = '';
     commNextReviewDate.value = '';
     ElMessage.success('沟通纪要已保存并追加到沟通流水');
@@ -1119,6 +1165,7 @@ function changeFieldsText(fields: string[]): string {
 }
 
 async function refreshAll(): Promise<void> {
+  if (!await canDiscardPlan()) return;
   if (!talentStore.context && !talentStore.loaded) await talentStore.load();
   await Promise.all([loadPositions(), loadDetail(false)]);
   if (!plan.value) await loadPlanHistory(true);
@@ -1223,7 +1270,7 @@ onBeforeUnmount(() => {
       <div class="section-head-row">
         <div>
           <h3 class="section-title zpy-display">证据输入与完备度</h3>
-          <p class="section-subtitle">证据门禁由服务端确定性计算，AI 无权放宽；补录核实项目后自动重算。</p>
+          <p class="section-subtitle">请核对正式评价、已核实项目和本人意愿。补录项目后会自动重新检查。</p>
         </div>
         <el-tag v-if="detail" :type="evidenceLevelMeta(evidenceAssessment.level).type" effect="dark" size="large">
           {{ evidenceLevelMeta(evidenceAssessment.level).label }}
@@ -1239,7 +1286,7 @@ onBeforeUnmount(() => {
                 <span class="num-badge zpy-num">01</span>
                 <span class="card-title">已审批正式评价</span>
               </div>
-              <el-tag size="small" type="success" effect="plain">仅已审批快照</el-tag>
+              <el-tag size="small" type="success" effect="plain">仅展示已生效评价</el-tag>
             </div>
 
             <div v-if="officialEvaluations.length > 0" class="card-body-inner">
@@ -1353,7 +1400,6 @@ onBeforeUnmount(() => {
                 <el-tag size="small" :type="wishSourceMeta(latestWish.sourceType).type" effect="light">
                   {{ wishSourceMeta(latestWish.sourceType).label }}
                 </el-tag>
-                <span class="source-code zpy-num">{{ latestWish.sourceType || '—' }}</span>
               </div>
               <div class="wish-summary-fields">
                 <div class="kv-row">
@@ -1444,14 +1490,14 @@ onBeforeUnmount(() => {
               </el-alert>
 
               <p v-if="selectedTargetPositionId !== detailTargetPositionId" class="switch-pos-note">
-                下方列表为服务端按原目标岗位（{{ competencyTargetName }}）返回的已发布胜任要求；切换后的目标岗位将在生成发展建议时参与差距匹配。
+                下方列出原目标岗位（{{ competencyTargetName }}）的已发布胜任要求；切换后的目标岗位将在生成发展建议时参与差距匹配。
               </p>
               <p v-else class="comp-caption">已发布知识包中的岗位胜任要求（当前对应：{{ competencyTargetName }}）</p>
 
               <div v-if="competencyRequirements.length > 0" class="scroll-list comp-list">
                 <div v-for="(c, idx) in competencyRequirements" :key="c.itemCode || idx" class="comp-item">
                   <div class="comp-item-head">
-                    <el-tag size="small" type="primary" effect="plain" class="zpy-num">{{ c.dimensionCode || c.itemCode || '标准' }}</el-tag>
+                    <el-tag size="small" type="primary" effect="plain" class="zpy-num">要求 {{ idx + 1 }}</el-tag>
                     <strong>{{ c.title || c.itemCode }}</strong>
                   </div>
                   <p>{{ c.content || '—' }}</p>
@@ -1459,7 +1505,7 @@ onBeforeUnmount(() => {
               </div>
               <el-empty
                 v-else
-                description="当前目标岗位暂无已发布胜任标准（证据门禁将标记 PARTIAL 部分缺项）"
+                description="当前目标岗位还没有发布胜任标准，请联系知识库管理员。"
                 :image-size="65"
               />
             </div>
@@ -1470,16 +1516,14 @@ onBeforeUnmount(() => {
         <aside class="zpy-card gate-card" data-testid="evidence-gate-card">
           <div class="gate-head">
             <h4>证据完备度结论</h4>
-            <span class="zpy-eyebrow">DevEvidenceGate</span>
           </div>
           <div class="gate-level-box" :class="`level-${evidenceAssessment.level || 'NONE'}`">
             <span class="gate-level-label">当前证据评级</span>
             <strong>{{ evidenceLevelMeta(evidenceAssessment.level).label }}</strong>
-            <span class="zpy-num gate-code">{{ evidenceAssessment.level || '—' }}</span>
           </div>
 
           <div class="gate-checks">
-            <h5 class="gate-sub-title">门禁条件核对</h5>
+            <h5 class="gate-sub-title">逐项核对证据</h5>
             <div v-if="evidenceAssessment.checks.length > 0" class="check-list">
               <div v-for="chk in evidenceAssessment.checks" :key="chk.key" class="check-row">
                 <div class="check-label-wrap">
@@ -1523,12 +1567,12 @@ onBeforeUnmount(() => {
               </div>
             </template>
             <div v-else class="gate-ok-box">
-              <p class="gate-ok-text">核心证据已满足当前门禁规则，可发起分阶段发展建议草稿生成。</p>
+              <p class="gate-ok-text">核心证据已齐全，可以生成分阶段的发展建议草稿。</p>
             </div>
           </div>
 
           <div class="gate-boundary">
-            仅读取已审批正式评价快照（表 19），不读取未审批校准草稿、AI 线索或面试分数；不生成固定人才标签。
+            只使用审批生效的正式评价，不读取未审批校准草稿、AI 线索或面试分数；不生成固定人才标签。
           </div>
         </aside>
       </div>
@@ -1558,7 +1602,7 @@ onBeforeUnmount(() => {
             </el-select>
           </div>
           <span class="gen-context">
-            生成目标：<b>{{ selectedTargetPosition?.positionName || '未指定（由后端默认匹配）' }}</b> · 关联意愿：
+            生成目标：<b>{{ selectedTargetPosition?.positionName || '未指定，将按现有信息匹配' }}</b> · 关联意愿：
             <b>{{ latestEffectiveWish ? `V${latestEffectiveWish.versionNo ?? '—'}` : '无有效意愿' }}</b>
           </span>
         </div>
@@ -1585,7 +1629,7 @@ onBeforeUnmount(() => {
         class="section-alert"
       >
         <template #default>
-          <el-button size="small" @click="loadPlanHistory(true)">重试历史列表</el-button>
+          <el-button size="small" @click="loadPlanHistory(!plan)">重试历史列表</el-button>
         </template>
       </el-alert>
 
@@ -1650,7 +1694,7 @@ onBeforeUnmount(() => {
         </template>
       </el-alert>
 
-      <div v-loading="planLoading" class="plan-body" :class="{ 'is-min-h': planLoading }">
+      <div v-loading="planLoading || savingDraft || createLoading" class="plan-body" :class="{ 'is-min-h': planLoading }">
         <el-empty
           v-if="!plan && !planLoading && !planError && !pollingActive"
           description="尚未生成发展建议，可确认目标岗位与证据材料后点击「生成 AI 发展建议草稿」"
@@ -1673,7 +1717,6 @@ onBeforeUnmount(() => {
               <span v-if="plan.confirmedAt" class="meta-muted">确认于 <span class="zpy-num">{{ formatDateTime(plan.confirmedAt) }}</span></span>
             </div>
             <div class="plan-meta-right">
-              <span class="meta-muted">乐观锁版本 <span class="zpy-num">{{ plan.version }}</span></span>
               <el-button
                 v-if="!showEditBar"
                 size="small"
@@ -1721,7 +1764,7 @@ onBeforeUnmount(() => {
                 <h4 class="sub-title">缺失证据清单（{{ planMissingItems.length }}）</h4>
                 <el-empty
                   v-if="planMissingItems.length === 0"
-                  description="服务端未返回明细缺失项，可查看上方证据门禁结论卡"
+                  description="暂未获取缺项明细，请查看上方的证据检查结果。"
                   :image-size="60"
                 />
                 <div v-else class="missing-list">
@@ -1814,7 +1857,7 @@ onBeforeUnmount(() => {
               show-icon
               :closable="false"
               title="部分证据不足，以下建议存在待核实假设"
-              description="允许生成讨论草稿，但依赖缺失证据的推断请在沟通中重点核实（建议条目 evidenceLevel 已相应标注）。"
+              description="建议仅供讨论。单条证据强度最高为中，请在沟通时逐项核实缺失的依据。"
               class="compact-alert"
             />
 
@@ -1847,7 +1890,7 @@ onBeforeUnmount(() => {
                 <el-input
                   v-model="editNote"
                   maxlength="500"
-                  placeholder="本次修改说明（选填，写入修订历史 editNote）"
+                  placeholder="本次修改说明（选填，将保留在修订历史中）"
                   class="edit-note-input"
                   data-testid="edit-note-input"
                 />
@@ -1906,7 +1949,7 @@ onBeforeUnmount(() => {
               <template #default>
                 <div class="alert-btn-group">
                   <el-button size="small" type="danger" plain @click="onSaveDraft">重试保存</el-button>
-                  <el-button size="small" @click="reloadAfterConflict">重新加载服务端最新版</el-button>
+                  <el-button size="small" @click="reloadAfterConflict">重新加载最新版</el-button>
                 </div>
               </template>
             </el-alert>
@@ -1918,7 +1961,7 @@ onBeforeUnmount(() => {
                 :closable="true"
                 class="save-success-alert"
                 data-testid="save-success-alert"
-                :title="`已保存为第 ${saveResult.revision ?? '—'} 版：新增 ${saveResult.added} / 删除 ${saveResult.removed} / 修改 ${saveResult.modified} 项（乐观锁版本 ${saveResult.version}）`"
+                :title="`已保存为第 ${saveResult.revision ?? '—'} 版：新增 ${saveResult.added} / 删除 ${saveResult.removed} / 修改 ${saveResult.modified} 项`"
               >
                 <template #default>
                   <ul v-if="saveResult.changes.length > 0" class="diff-change-list">
@@ -1934,7 +1977,7 @@ onBeforeUnmount(() => {
                 type="warning"
                 show-icon
                 :closable="true"
-                title="保存成功，但内容守卫给出以下提示（不阻断管理者保存）"
+                title="已保存。请核对以下内容提示。"
                 class="section-alert"
                 data-testid="save-warnings-alert"
               >
@@ -2094,6 +2137,18 @@ onBeforeUnmount(() => {
                   class="section-alert"
                 />
 
+                <section v-if="progress.length" class="action-progress" data-testid="action-progress">
+                  <h5 class="sub-title">措施复盘 · 按下次日期排序</h5>
+                  <div v-for="item in progress" :key="item.key" class="progress-item">
+                    <b>{{ item.title }}</b>
+                    <el-tag :type="item.overdue ? 'danger' : item.status === 'DONE' ? 'success' : 'info'">
+                      {{ item.statusText }}{{ item.overdue ? ' · 已逾期' : '' }}
+                    </el-tag>
+                    <span>责任人 {{ item.owner }}</span>
+                    <span v-if="item.deadline">复盘日 {{ item.deadline }}</span>
+                    <p v-if="item.result">{{ item.result }}</p>
+                  </div>
+                </section>
                 <el-timeline v-if="sortedCommunications.length > 0" class="comm-timeline">
                   <el-timeline-item
                     v-for="(comm, idx) in sortedCommunications"
@@ -2106,9 +2161,10 @@ onBeforeUnmount(() => {
                         <el-tag size="small" :type="feedbackSourceMeta(comm.feedbackSource).type" effect="light">
                           {{ feedbackSourceMeta(comm.feedbackSource).label }}
                         </el-tag>
-                        <span class="source-code zpy-num">{{ comm.feedbackSource || '—' }}</span>
                         <span v-if="comm.authorUserId !== null" class="author-text">填写人 uid：<span class="zpy-num">{{ comm.authorUserId }}</span></span>
                       </div>
+                      <p v-if="comm.actionKey" class="comm-line">关联措施 {{ progress.find(i => i.key === comm.actionKey)?.title || '历史措施' }}</p>
+                      <p v-if="comm.reviewResult" class="comm-line">复查结果 {{ comm.reviewResult }}</p>
                       <p v-if="comm.managerSummary" class="comm-line"><b>沟通纪要：</b>{{ comm.managerSummary }}</p>
                       <p v-if="comm.employeeFeedback" class="comm-line feedback"><b>员工反馈：</b>{{ comm.employeeFeedback }}</p>
                       <p v-if="comm.nextReviewDate" class="comm-next-line">
@@ -2121,6 +2177,24 @@ onBeforeUnmount(() => {
 
                 <div v-if="canDraft && plan.status !== 'NEED_MORE_EVIDENCE'" class="manager-comm-form">
                   <h5 class="sub-title">填写管理者沟通纪要</h5>
+                  <div v-if="progress.length" class="follow-fields">
+                    <el-select v-model="followKey" placeholder="整份计划沟通（可选具体措施）" clearable data-testid="follow-key">
+                      <el-option v-for="item in progress" :key="item.key" :value="item.key" :label="item.title" />
+                    </el-select>
+                    <template v-if="followKey">
+                      <el-radio-group v-model="followOwner" aria-label="责任人">
+                        <el-radio-button value="EMPLOYEE">员工负责</el-radio-button>
+                        <el-radio-button value="MANAGER">经理负责</el-radio-button>
+                      </el-radio-group>
+                      <el-radio-group v-model="followStatus" aria-label="进展">
+                        <el-radio-button value="IN_PROGRESS">进行中</el-radio-button>
+                        <el-radio-button value="BLOCKED">受阻</el-radio-button>
+                        <el-radio-button value="DONE">已完成</el-radio-button>
+                      </el-radio-group>
+                      <el-input v-model="followResult" maxlength="1000" type="textarea" :rows="2"
+                        placeholder="复查成果、方法和结论（完成时必填）。重新打开请在下方纪要说明理由。" />
+                    </template>
+                  </div>
                   <el-input
                     v-model="commSummary"
                     type="textarea"
@@ -2131,7 +2205,7 @@ onBeforeUnmount(() => {
                     data-testid="comm-summary-input"
                   />
                   <div class="comm-form-row">
-                    <div class="next-date-wrap">
+                    <div v-if="!followKey || followStatus !== 'DONE'" class="next-date-wrap">
                       <span class="row-label">下次复盘日期</span>
                       <el-date-picker
                         v-model="commNextReviewDate"
@@ -2165,7 +2239,7 @@ onBeforeUnmount(() => {
                 </p>
               </el-tab-pane>
 
-              <el-tab-pane label="冻结证据与守卫说明" name="snapshot">
+              <el-tab-pane label="生成依据与检查结果" name="snapshot">
                 <div class="snapshot-facts">
                   <div class="snapshot-fact">
                     <span class="k">目标岗位</span>
@@ -2186,7 +2260,7 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div v-if="plan.guardReport" class="guard-box soft-panel">
-                  <h5 class="sub-title">AI 引用与反标签守卫报告（管理者内部可见）</h5>
+                  <h5 class="sub-title">AI 引用和不当标签检查（仅管理者可见）</h5>
                   <div class="guard-metrics">
                     <span>总检查条目：<b class="zpy-num">{{ guardMetricText('totalItems') }}</b></span>
                     <span>剔除违规条目：<b class="zpy-num">{{ guardMetricText('droppedItems') }}</b></span>
@@ -2202,7 +2276,7 @@ onBeforeUnmount(() => {
                 </div>
 
                 <el-collapse class="snapshot-collapse">
-                  <el-collapse-item title="查看冻结证据快照原始 JSON（evidenceSnapshot）" name="raw-snapshot">
+                  <el-collapse-item title="查看生成时的证据原文（技术明细）" name="raw-snapshot">
                     <pre class="json-pre">{{ prettySnapshot }}</pre>
                   </el-collapse-item>
                 </el-collapse>
@@ -2217,12 +2291,12 @@ onBeforeUnmount(() => {
     <el-dialog
       v-model="projectDialogVisible"
       title="补充已核实项目经历"
-      width="680px"
+      width="min(680px, 94vw)"
       :close-on-click-modal="false"
       class="project-dialog"
     >
       <p class="dialog-desc">
-        保存后将写入员工项目主档并标记为「已核实（VERIFIED）」、来源为「管理者补录」，证据门禁立即重算。请勿编造未经核实的数据。
+        保存后将写入员工项目主档并标记为「已核实」、来源为「管理者补录」，系统将重新检查证据。请勿编造未经核实的数据。
       </p>
       <el-form label-position="top" @submit.prevent>
         <div class="form-2col">
@@ -2272,7 +2346,7 @@ onBeforeUnmount(() => {
     </el-dialog>
 
     <!-- 意愿历史抽屉 -->
-    <el-drawer v-model="wishDrawerVisible" title="员工发展意愿历史版本" size="620px" data-testid="wish-history-drawer">
+    <el-drawer v-model="wishDrawerVisible" title="员工发展意愿历史版本" size="min(620px, 100vw)" data-testid="wish-history-drawer">
       <p class="drawer-desc">意愿版本只插新行、不删历史；撤回操作也会生成一条「已撤回」版本记录。</p>
       <el-alert
         v-if="wishDrawerError"
@@ -2297,7 +2371,6 @@ onBeforeUnmount(() => {
                 <el-tag size="small" :type="wishSourceMeta(w.sourceType).type" effect="plain">
                   {{ wishSourceMeta(w.sourceType).label }}
                 </el-tag>
-                <span class="source-code zpy-num">{{ w.sourceType || '—' }}</span>
               </div>
               <span class="zpy-num wh-time">{{ formatDateTime(w.createdAt) }}</span>
             </div>
@@ -2319,7 +2392,7 @@ onBeforeUnmount(() => {
     <el-drawer
       v-model="evidenceDrawerVisible"
       title="建议依据与证据原文"
-      size="600px"
+      size="min(600px, 100vw)"
       data-testid="evidence-drawer"
       class="evidence-drawer"
     >
@@ -2360,13 +2433,13 @@ onBeforeUnmount(() => {
                 :type="activeEvidenceResolved.inWhitelist ? 'success' : 'danger'"
                 effect="plain"
               >
-                {{ activeEvidenceResolved.inWhitelist ? '白名单内引用' : '不在白名单' }}
+                {{ activeEvidenceResolved.inWhitelist ? '来源已核对' : '来源待核对' }}
               </el-tag>
             </div>
 
             <div class="ev-ref-meta">
-              <p><span class="k">引用标签（label）</span><b>{{ activeEvidenceRef.label || '—' }}</b></p>
-              <p><span class="k">引用编号（id）</span><b class="zpy-num">{{ activeEvidenceRef.id }}</b></p>
+              <p><span class="k">引用名称</span><b>{{ activeEvidenceRef.label || '—' }}</b></p>
+              <p><span class="k">引用编号</span><b class="zpy-num">{{ activeEvidenceRef.id }}</b></p>
             </div>
 
             <template v-if="activeEvidenceResolved.record">
@@ -2377,7 +2450,7 @@ onBeforeUnmount(() => {
                 </div>
               </div>
               <el-collapse class="ev-json-collapse">
-                <el-collapse-item title="查看完整记录原始字段" name="raw">
+                <el-collapse-item title="查看完整记录（技术明细）" name="raw">
                   <pre class="json-pre">{{ prettyJson(activeEvidenceResolved.record) }}</pre>
                 </el-collapse-item>
               </el-collapse>
@@ -2389,7 +2462,7 @@ onBeforeUnmount(() => {
               show-icon
               :closable="false"
               title="未在冻结证据快照索引中匹配到该编号对应的记录原文"
-              :description="`引用编号：${activeEvidenceRef.id}；引用标签：${activeEvidenceRef.label}。可结合页面顶部员工证据卡中的正式评价、项目或意愿记录核对。`"
+              description="请在工作稿中移除该引用，并从本次冻结证据中重新选择。保存草稿后再确认。"
               class="compact-alert"
             />
           </div>
@@ -2402,7 +2475,7 @@ onBeforeUnmount(() => {
     <el-drawer
       v-model="revisionDrawerVisible"
       title="修订历史与版本恢复"
-      size="660px"
+      size="min(660px, 100vw)"
       data-testid="revisions-drawer"
       class="revisions-drawer"
     >
@@ -2466,7 +2539,7 @@ onBeforeUnmount(() => {
     <el-dialog
       v-model="confirmDialogVisible"
       title="确认定稿并用于沟通"
-      width="580px"
+      width="min(580px, 94vw)"
       :close-on-click-modal="false"
       data-testid="confirm-plan-dialog"
     >
@@ -2479,7 +2552,7 @@ onBeforeUnmount(() => {
         show-icon
         :closable="false"
         title="当前存在未保存的本地修改"
-        description="点击确认定稿时，系统会先自动保存当前未保存的修改，再基于最新乐观锁版本执行定稿。"
+        description="确认后，系统会先保存当前修改，再核对版本并定稿。"
         class="section-alert"
       />
       <el-form label-position="top" @submit.prevent>
@@ -2487,8 +2560,10 @@ onBeforeUnmount(() => {
           <el-checkbox v-model="confirmForm.shareWithEmployee" data-testid="confirm-share-checkbox" class="share-checkbox">
             共享给员工本人查看与反馈（默认勾选）
           </el-checkbox>
+          <p v-if="confirmForm.shareWithEmployee">员工可见措施正文、依据类别和沟通纪要。请在确认前移除正文中的内部评价、分数与私人信息。</p>
+          <p v-else>员工暂时无法查看这份建议。</p>
         </el-form-item>
-        <el-form-item label="修改 / 定稿说明（editNote，选填）">
+        <el-form-item label="修改 / 定稿说明（选填）">
           <el-input v-model="confirmForm.editNote" maxlength="500" placeholder="说明本次定稿的主要调整或沟通重点" />
         </el-form-item>
         <el-form-item label="讨论纪要摘要（可选；无措施条目时需填写）">
@@ -2507,7 +2582,7 @@ onBeforeUnmount(() => {
     <AddActionDialog
       v-model="addActionDialogVisible"
       :default-stage="addActionDefaultStage"
-      :evidence-level="plan?.evidenceLevel === 'SUFFICIENT' ? 'HIGH' : plan?.evidenceLevel || 'MEDIUM'"
+      :evidence-level="plan?.evidenceLevel === 'SUFFICIENT' ? 'HIGH' : 'MEDIUM'"
       @confirm="onAddActionConfirm"
     />
   </div>
@@ -3052,6 +3127,12 @@ onBeforeUnmount(() => {
 
 .history-plan-select {
   width: 330px;
+  max-width: 100%;
+}
+.plan-toolbar-left, .history-select-block { min-width: 0; max-width: 100%; }
+@media (max-width: 680px) {
+  .history-select-block { flex-wrap: wrap; width: 100%; }
+  .history-plan-select { width: 100%; }
 }
 
 .gen-context {
@@ -3791,4 +3872,8 @@ onBeforeUnmount(() => {
     grid-template-columns: 1fr;
   }
 }
+.action-progress { margin: 14px 0; }
+.progress-item { display:flex; gap:10px; flex-wrap:wrap; align-items:center; padding:12px 0; border-bottom:1px solid var(--zpy-line); }
+.progress-item p { width:100%; margin:0; overflow-wrap:anywhere; }
+.follow-fields { display:grid; gap:12px; margin-bottom:12px; }
 </style>

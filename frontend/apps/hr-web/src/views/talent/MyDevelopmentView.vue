@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useUnsavedChanges } from '../../components/talent/useUnsavedChanges';
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
@@ -15,6 +16,8 @@ import { useTalentStore } from '../../stores/talent';
 import DevActionReadonly from '../../components/talent/dev/DevActionReadonly.vue';
 import {
   ACTION_TYPE_OPTIONS,
+  actionProgress,
+  newCommunicationId,
   actionTypeLabel,
   asArray,
   asBool,
@@ -100,6 +103,11 @@ const withdrawing = ref(false);
 const sharedLoading = ref(false);
 const sharedError = ref('');
 const sharedCards = ref<SharedPlanCard[]>([]);
+const followKeys = reactive<Record<number,string>>({});
+const pending = new Map<number,{signature: string; event: string}>();
+function cardActions(card: SharedPlanCard) {
+  return actionProgress(card.currentDraft?.stages ?? [],card.communications);
+}
 const feedbackInputs = reactive<Record<number, string>>({});
 const feedbackSaving = reactive<Record<number, boolean>>({});
 const feedbackError = reactive<Record<number, string>>({});
@@ -167,6 +175,21 @@ function clearFormErrors(): void {
   formErrors.validUntil = '';
 }
 
+const savedWish = ref('');
+const wishChanged = computed(() => !!savedWish.value && JSON.stringify(wishForm) !== savedWish.value);
+const writingWish = computed(() => submitting.value || withdrawing.value);
+const canLeave = useUnsavedChanges(
+  () => wishChanged.value || Object.values(feedbackInputs).some(text => text.trim().length > 0),
+  () => writingWish.value || Object.values(feedbackSaving).some(Boolean),
+  '还有未提交的发展意愿或反馈，继续操作将放弃未提交的内容。',
+);
+async function resetWish() {
+  if (await canLeave()) prefillForm(currentWish.value);
+}
+async function refreshPage() {
+  if (await canLeave()) await initPage();
+}
+
 function prefillForm(wish: WishItem | null): void {
   wishForm.targetPositionId = wish?.targetPositionId ?? null;
   wishForm.targetDirection = wish?.targetDirection ?? '';
@@ -213,6 +236,7 @@ async function loadWish(): Promise<void> {
     }
     wishHistory.value = sortWishesDesc(historyList);
     prefillForm(cur);
+    savedWish.value = JSON.stringify(wishForm);
   } catch (err) {
     wishError.value = errText(err, '加载我的发展意愿失败');
   } finally {
@@ -241,6 +265,7 @@ function validateWishForm(): boolean {
 }
 
 async function onSubmitWish(): Promise<void> {
+  if (writingWish.value || wishLoading.value) return;
   if (!validateWishForm()) {
     ElMessage.warning('请检查并完善表单中的必填项');
     return;
@@ -258,6 +283,7 @@ async function onSubmitWish(): Promise<void> {
       validUntil: wishForm.validUntil,
     };
     const res = await submitMyWish(body);
+    savedWish.value = JSON.stringify(wishForm);
     const nw = parseWish(res);
     const verText = nw.versionNo !== null ? ` V${nw.versionNo}` : '新版本';
     ElMessage.success(`已提交发展意愿${verText}，旧版本已保留为历史快照`);
@@ -271,6 +297,7 @@ async function onSubmitWish(): Promise<void> {
 }
 
 async function onWithdrawWish(): Promise<void> {
+  if (writingWish.value || wishLoading.value || !await canLeave()) return;
   try {
     await ElMessageBox.confirm(
       '撤回将新增一条“已撤回”版本记录，历史版本仍会保留且不会删除。确认撤回当前意愿吗？',
@@ -299,7 +326,8 @@ async function onWithdrawWish(): Promise<void> {
   }
 }
 
-function applyHistoryToForm(wish: WishItem): void {
+async function applyHistoryToForm(wish: WishItem): Promise<void> {
+  if (!await canLeave()) return;
   prefillForm(wish);
   ElMessage.success(`已将该历史版本内容填入表单，确认后提交将生成新版本`);
 }
@@ -377,7 +405,20 @@ async function submitFeedback(card: SharedPlanCard): Promise<void> {
   feedbackSaving[card.id] = true;
   feedbackError[card.id] = '';
   try {
-    await addDevPlanCommunication(card.id, { employeeFeedback: text });
+    const actionKey = followKeys[card.id];
+    const body: Record<string,unknown> = { employeeFeedback: text };
+    if (actionKey) {
+      const signature = JSON.stringify([actionKey,text]);
+      let entry = pending.get(card.id);
+      if (entry?.signature !== signature) {
+        entry = { signature, event: newCommunicationId() };
+        pending.set(card.id,entry);
+      }
+      Object.assign(body,{ actionKey, clientEventId: entry.event });
+    }
+    await addDevPlanCommunication(card.id,body);
+    pending.delete(card.id);
+    followKeys[card.id] = '';
     feedbackInputs[card.id] = '';
     ElMessage.success('您的反馈已提交，并已追加到沟通记录');
     await loadSharedPlans();
@@ -439,7 +480,7 @@ onMounted(() => {
   <div class="my-dev-page" data-testid="my-development-page">
     <div class="page-head">
       <div class="page-head-main">
-        <span class="zpy-eyebrow">GJ-DEV-01 · 员工自服务</span>
+        <span class="zpy-eyebrow">员工自服务</span>
         <h2 class="page-head-title zpy-display">我的发展意愿与沟通</h2>
         <p class="page-head-desc">
           主动表达职业发展方向与偏好，查看管理者确认定稿并共享给您的发展建议，并随时提交反馈。
@@ -448,7 +489,7 @@ onMounted(() => {
       <div class="page-head-actions">
         <el-button
           :loading="wishLoading || sharedLoading || contextChecking"
-          @click="initPage"
+          @click="refreshPage"
         >
           刷新
         </el-button>
@@ -563,7 +604,7 @@ onMounted(() => {
             </template>
           </el-alert>
 
-          <el-form label-position="top" class="wish-form" data-testid="wish-form" @submit.prevent>
+          <el-form :disabled="writingWish || wishLoading" label-position="top" class="wish-form" data-testid="wish-form" @submit.prevent>
             <div class="target-grid">
               <el-form-item label="期望发展岗位（与意向方向至少填一项）">
                 <el-select
@@ -706,7 +747,8 @@ onMounted(() => {
               >
                 提交为新版本
               </el-button>
-              <el-button @click="prefillForm(currentWish)">恢复为当前已提交内容</el-button>
+              <el-button @click="resetWish">{{ currentWish ? '恢复已提交内容' : '清空表单' }}</el-button>
+              <el-tag v-if="wishChanged" type="warning">有未提交的修改</el-tag>
             </div>
           </el-form>
 
@@ -868,6 +910,12 @@ onMounted(() => {
 
               <div class="comm-block">
                 <h5 class="sub-block-title">沟通与反馈记录</h5>
+                <div v-for="item in cardActions(card)" :key="item.key" class="comm-item">
+                  <b>{{ item.title }}</b> · {{ item.statusText }} · 责任人 {{ item.owner }}
+                  <span v-if="item.deadline"> · {{ item.deadline }} 复盘</span>
+                  <el-tag v-if="item.overdue" type="danger" size="small">已逾期</el-tag>
+                  <p v-if="item.result" class="comm-text">{{ item.result }}</p>
+                </div>
                 <el-timeline v-if="card.communications.length > 0" class="comm-timeline">
                   <el-timeline-item
                     v-for="(comm, idx) in card.communications"
@@ -879,6 +927,7 @@ onMounted(() => {
                       <el-tag size="small" :type="feedbackSourceMeta(comm.feedbackSource).type" effect="light">
                         {{ feedbackSourceMeta(comm.feedbackSource).label }}
                       </el-tag>
+                      <p v-if="comm.actionKey" class="comm-text">关联措施 {{ cardActions(card).find(i => i.key === comm.actionKey)?.title || '历史措施' }}</p>
                       <p v-if="comm.managerSummary" class="comm-text">沟通纪要：{{ comm.managerSummary }}</p>
                       <p v-if="comm.employeeFeedback" class="comm-text feedback">员工反馈：{{ comm.employeeFeedback }}</p>
                       <p v-if="comm.nextReviewDate" class="comm-next">
@@ -891,17 +940,23 @@ onMounted(() => {
               </div>
 
               <el-form label-position="top" class="feedback-form" :data-plan-id="card.id" @submit.prevent>
+                <el-form-item v-if="cardActions(card).length" label="反馈范围">
+                  <el-select v-model="followKeys[card.id]" placeholder="整份计划（可选择具体措施）" clearable>
+                    <el-option v-for="item in cardActions(card)" :key="item.key" :value="item.key" :label="item.title" />
+                  </el-select>
+                </el-form-item>
                 <el-form-item
                   label="提交我的反馈（认可、补充想法或异议，≤1000 字）"
                   :error="feedbackError[card.id]"
                 >
                   <el-input
                     v-model="feedbackInputs[card.id]"
+                    :disabled="!!feedbackSaving[card.id]"
                     type="textarea"
                     :rows="3"
                     maxlength="1000"
                     show-word-limit
-                    placeholder="写下您对发展建议的想法、补充或疑问，提交后将通知管理者并保留历史记录"
+                    placeholder="写下想法、补充或疑问。提交后，管理者可在沟通记录中查看。"
                     class="feedback-input"
                   />
                 </el-form-item>

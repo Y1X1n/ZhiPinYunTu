@@ -377,6 +377,19 @@ public class CoachJdbcRepository {
                 .update();
     }
 
+    public record PendingReport(long id, String taskToken) {}
+
+    public List<PendingReport> expiredReports() {
+        // The three entry points all update updated_at as they reserve a new task.
+        return jdbcClient.sql("""
+                        SELECT id, active_report_token FROM talent_svc.talent_coach_sessions
+                        WHERE status = 'GENERATING_REPORT' AND active_report_token IS NOT NULL
+                          AND updated_at < now() - interval '15 minutes'
+                        ORDER BY updated_at, id LIMIT 100
+                        """)
+                .query((rs, i) -> new PendingReport(rs.getLong(1), rs.getString(2))).list();
+    }
+
     public int updateReportResultFailed(long id, String token, String errorMessage) {
         return jdbcClient.sql("""
                         UPDATE talent_svc.talent_coach_sessions
@@ -387,17 +400,6 @@ public class CoachJdbcRepository {
                 .param("id", id)
                 .param("token", token)
                 .param("errorMessage", errorMessage)
-                .update();
-    }
-
-    public void updateRuleMetrics(long id, String ruleMetricsJson) {
-        jdbcClient.sql("""
-                        UPDATE talent_svc.talent_coach_sessions
-                        SET rule_metrics_json = CAST(:ruleMetrics AS jsonb)
-                        WHERE id = :id
-                        """)
-                .param("id", id)
-                .param("ruleMetrics", ruleMetricsJson)
                 .update();
     }
 
@@ -479,11 +481,23 @@ public class CoachJdbcRepository {
                 .list();
     }
 
+    public String findPublishedScoreRule(long companyId, long ruleConfigId) {
+        return scoreRule(companyId, ruleConfigId, true);
+    }
+
+    // Old sessions may already reference a draft. Only the session-bound ID is eligible.
     public String findRuleConfigJson(long companyId, long ruleConfigId) {
+        return scoreRule(companyId, ruleConfigId, false);
+    }
+
+    private String scoreRule(long companyId, long ruleConfigId, boolean requirePublished) {
         return jdbcClient.sql("""
                         SELECT CAST(config_json AS text) FROM talent_svc.talent_rule_configs
-                        WHERE company_id = :companyId AND id = :id
+                        WHERE company_id = :companyId AND id = :id AND rule_set = 'COACH_SCORE'
+                          AND (:requirePublished = false OR status = 'PUBLISHED')
+                          AND jsonb_typeof(config_json) = 'object'
                         """)
+                .param("requirePublished", requirePublished)
                 .param("companyId", companyId)
                 .param("id", ruleConfigId)
                 .query(String.class)

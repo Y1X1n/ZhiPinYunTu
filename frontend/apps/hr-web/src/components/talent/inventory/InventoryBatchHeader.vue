@@ -73,8 +73,7 @@ const scopeLabel = computed(() => {
             {{ scopeLabel }}
           </el-tag>
           <span v-if="batch" class="meta-item">周期 <span class="mono-text">{{ batch.periodLabel || '-' }}</span></span>
-          <span class="revision-pill zpy-num">R{{ batch ? batch.currentRevision : 0 }}</span>
-          <span v-if="batch" class="meta-item version-muted">乐观锁 v<span class="zpy-num">{{ batch.version }}</span></span>
+          <span v-if="batch?.currentRevision" class="revision-pill">材料第 {{ batch.currentRevision }} 版</span>
           <template v-if="batch">
             <span class="count-chip" :class="{ 'is-danger': (batch.blockerCount ?? 0) > 0 }">
               阻断 <b class="zpy-num">{{ batch.blockerCount ?? 0 }}</b>
@@ -243,5 +242,14 @@ const scopeLabel = computed(() => {
 .batch-nav-tab.is-active {
   color: var(--zpy-accent);
   border-bottom-color: var(--zpy-accent);
+}
+@media (max-width: 680px) {
+  .inventory-batch-header { padding: 12px 12px 0; margin-bottom: 10px; }
+  .batch-header-top { gap: 6px; }
+  .batch-eyebrow { display: none; }
+  .batch-title { font-size: 17px; overflow-wrap: anywhere; }
+  .batch-meta-line { gap: 6px; }
+  .batch-nav-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin-top: 10px; }
+  .batch-nav-tab { padding: 8px 0; }
 }
 </style>

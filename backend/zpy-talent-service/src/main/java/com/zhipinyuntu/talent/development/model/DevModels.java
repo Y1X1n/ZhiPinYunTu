@@ -37,6 +37,7 @@ public final class DevModels {
     public record EvalInfo(
             long id,
             Long batchId,
+            Integer batchRevision,
             String periodLabel,
             String performanceRating,
             String potentialLevel,
@@ -157,6 +158,9 @@ public final class DevModels {
             OffsetDateTime createdAt) {
     }
 
+    public record FollowUp(String actionKey, int confirmedRevision, String clientEventId, Long previousManagerEventId,
+                           String actionStatus, String ownerRole, String reviewResult) {}
+
     public record CommInfo(
             long id,
             long planId,
@@ -166,6 +170,11 @@ public final class DevModels {
             String managerSummary,
             String employeeFeedback,
             LocalDate nextReviewDate,
-            OffsetDateTime createdAt) {
+            OffsetDateTime createdAt,
+            FollowUp followUp) {
+        public CommInfo(long id, long planId, long employeeId, String feedbackSource, long authorUserId,
+                        String managerSummary, String employeeFeedback, LocalDate nextReviewDate, OffsetDateTime createdAt) {
+            this(id,planId,employeeId,feedbackSource,authorUserId,managerSummary,employeeFeedback,nextReviewDate,createdAt,null);
+        }
     }
 }

@@ -13,6 +13,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   'update:value': [value: unknown];
+  invalid: [value: boolean];
 }>();
 
 const kind = computed<'number' | 'boolean' | 'string' | 'json'>(() => {
@@ -46,6 +47,7 @@ function compactJson(v: unknown): string {
 
 const jsonText = ref(compactJson(props.value));
 const jsonInvalid = ref(false);
+watch(jsonInvalid, invalid => emit('invalid', invalid), { flush: 'sync' });
 let lastEmittedJson = compactJson(props.value);
 
 watch(
@@ -69,6 +71,10 @@ function onJsonInput(text: string): void {
   const trimmed = text.trim();
   try {
     const parsed: unknown = JSON.parse(trimmed);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) !== Array.isArray(props.value)) {
+      jsonInvalid.value = true;
+      return;
+    }
     jsonInvalid.value = false;
     lastEmittedJson = compactJson(parsed);
     emit('update:value', parsed);
@@ -76,7 +82,8 @@ function onJsonInput(text: string): void {
   } catch {
     // 字符串数组额外兼容逗号分隔输入，降低手工编写 JSON 出错概率
   }
-  if (Array.isArray(props.value) && trimmed && !trimmed.startsWith('[')) {
+  if (Array.isArray(props.value) && props.value.every(item => typeof item === 'string')
+      && trimmed && !/[\[\]{}"]/.test(trimmed)) {
     const parts = trimmed
       .split(/[,，]/)
       .map((s) => s.trim())
@@ -107,8 +114,8 @@ function onJsonInput(text: string): void {
       v-else-if="kind === 'boolean'"
       :model-value="Boolean(value)"
       :disabled="disabled"
-      active-text="true"
-      inactive-text="false"
+      active-text="是"
+      inactive-text="否"
       @change="emit('update:value', Boolean($event))"
     />
     <el-input
@@ -121,6 +128,7 @@ function onJsonInput(text: string): void {
     <div v-else class="param-json-wrap">
       <el-input
         :model-value="jsonText"
+        :aria-invalid="jsonInvalid"
         type="textarea"
         :rows="2"
         :disabled="disabled"
@@ -128,7 +136,9 @@ function onJsonInput(text: string): void {
         class="param-json-input"
         @update:model-value="onJsonInput"
       />
-      <div v-if="jsonInvalid" class="json-error-tip">JSON 格式不正确，请修正为合法数组/对象后才会写入参数</div>
+      <div v-if="jsonInvalid" role="alert" class="json-error-tip">
+        格式不正确，请输入有效的{{ Array.isArray(value) ? '数组' : '对象' }}。
+      </div>
     </div>
     <span class="param-type-badge zpy-num">{{ kindLabel }}</span>
   </div>

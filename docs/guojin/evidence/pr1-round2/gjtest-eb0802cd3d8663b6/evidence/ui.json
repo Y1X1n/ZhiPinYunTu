@@ -1,0 +1,33 @@
+{
+  "name": "ui",
+  "status": "PASS",
+  "exitCode": 0,
+  "cases": [
+    {
+      "id": "COACH",
+      "assertions": 60,
+      "status": "PASS"
+    },
+    {
+      "id": "INVENTORY",
+      "assertions": 26,
+      "status": "PASS"
+    },
+    {
+      "id": "DEVELOPMENT",
+      "assertions": 23,
+      "status": "PASS"
+    },
+    {
+      "id": "AUDIT",
+      "assertions": 7,
+      "status": "PASS"
+    }
+  ],
+  "passed": 116,
+  "failed": 0,
+  "failedSections": 0,
+  "executionErrors": 0,
+  "elapsedMs": 8468,
+  "runId": "gjtest-eb0802cd3d8663b6"
+}

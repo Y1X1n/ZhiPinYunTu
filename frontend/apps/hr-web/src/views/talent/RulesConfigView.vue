@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useUnsavedChanges } from '../../components/talent/useUnsavedChanges';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -22,6 +23,9 @@ import {
   packageStatusTag,
   toText,
 } from '../../components/talent/kb/kbMeta';
+import { evidenceLevelMeta } from '../../components/talent/dev/devUtils';
+import { fieldLabel } from '../../components/talent/inventory/inventoryFields';
+import { entityLabel, potentialLabel, readinessLabel, severityLabel, ruleNameLabel } from '../../components/talent/inventory/inventoryMeta';
 import RuleParamValue from '../../components/talent/kb/RuleParamValue.vue';
 
 type RuleSetCode = 'INVENTORY' | 'COACH_SCORE' | 'DEV_GATE';
@@ -33,9 +37,9 @@ interface RuleSetOption {
 }
 
 const RULE_SET_OPTIONS: RuleSetOption[] = [
-  { value: 'INVENTORY', label: '盘点校验规则', desc: '12 条确定性盘点校验规则（代码口径固定，开放开关、严重级别与阈值参数）' },
+  { value: 'INVENTORY', label: '盘点校验规则', desc: '共 12 项检查。可在草稿中设置是否启用、严重级别和阈值。' },
   { value: 'COACH_SCORE', label: '对练反馈权重', desc: '识人反馈 5 维权重、1–5 级锚点映射分与合规扣分参数' },
-  { value: 'DEV_GATE', label: '发展证据门禁', desc: 'AI 发展建议生成前的正式评价期数与已核实项目经历最低要求' },
+  { value: 'DEV_GATE', label: '发展证据要求', desc: 'AI 发展建议生成前的正式评价期数与已核实项目经历最低要求' },
 ];
 
 interface InventoryRuleMeta {
@@ -51,25 +55,25 @@ interface InventoryRuleMeta {
 const INVENTORY_RULES: InventoryRuleMeta[] = [
   {
     code: 'R01_REQUIRED_MISSING',
-    name: '必填字段/必需表缺失',
+    name: '必填内容或工作表缺失',
     defaultSeverity: 'BLOCKER',
-    desc: '检查必需文件/Sheet 是否存在；逐行检查必填列是否空白并定位到 Sheet 与行号。',
+    desc: '检查文件和工作表是否齐全，标出必填内容缺失的工作表和行号。',
     allowInfo: false,
-    paramLabels: { requiredRosterFields: '必填字段清单（字符串数组）' },
+    paramLabels: { requiredRosterFields: '必填项目' },
   },
   {
     code: 'R02_DUPLICATE_KEY',
-    name: '主键重复（工号/部门岗位组合/项目码）',
+    name: '工号、部门岗位组合或项目编号重复',
     defaultSeverity: 'BLOCKER',
-    desc: '同一 revision 内按实体类型 + 业务主键分组计数 >1 时报重复，并关联同组行 ID。',
+    desc: '检查同一版材料中是否有重复记录，可按来源行逐一核对。',
     allowInfo: false,
     paramLabels: {},
   },
   {
     code: 'R03_TYPE_OR_ENUM_INVALID',
-    name: '数值/枚举/日期格式或取值非法',
+    name: '数值、等级或日期有误',
     defaultSeverity: 'BLOCKER',
-    desc: '校验人数非负整数、绩效/潜力枚举取值、日期格式合法性，保留原始填报值。',
+    desc: '检查人数是否为非负整数、等级是否在可选范围内、日期格式是否正确。',
     allowInfo: false,
     paramLabels: { allowedPerfGrades: '允许绩效等级集合', allowedPotentialGrades: '允许潜力等级集合' },
   },
@@ -87,7 +91,7 @@ const INVENTORY_RULES: InventoryRuleMeta[] = [
     defaultSeverity: 'BLOCKER',
     desc: '按部门 + 岗位对比底表去重工号人数与编制表上报在岗人数，统计口径分开不混淆。',
     allowInfo: true,
-    paramLabels: { allowDowngradeToWarning: '允许降为 WARNING（统计仍分开口径）' },
+    paramLabels: { allowDowngradeToWarning: '允许降为提示（统计仍分开口径）' },
   },
   {
     code: 'R06_TOTAL_HEADCOUNT_MISMATCH',
@@ -101,7 +105,7 @@ const INVENTORY_RULES: InventoryRuleMeta[] = [
     code: 'R07_RATIO_OUT_OF_RANGE',
     name: '单项分布比例越界/异常',
     defaultSeverity: 'WARNING',
-    desc: '计算高潜占比、绩效 S+A 占比、低绩效占比与职级占比是否超出配置阈值；分母为 0 显示 N/A。',
+    desc: '按全批次和部门分别计算高潜占比、绩效 S+A 占比、低绩效占比与职级占比是否超出配置阈值；分母为 0 显示 N/A。',
     allowInfo: true,
     paramLabels: {
       highPotentialMaxPct: '高潜占比上限（%）',
@@ -109,6 +113,7 @@ const INVENTORY_RULES: InventoryRuleMeta[] = [
       perfAboveAMaxPct: '绩效 S+A 占比上限（%）',
       perfAboveAMinPct: '绩效 S+A 占比下限（%）',
       lowPerfMaxPct: '低绩效 C+D 占比上限（%）',
+      levelMaxPct: '任一职级占比上限（%）',
     },
   },
   {
@@ -117,13 +122,18 @@ const INVENTORY_RULES: InventoryRuleMeta[] = [
     defaultSeverity: 'WARNING',
     desc: '校验结构占比列或自报占比与底表实算分布的差异是否超过容差（百分点）。',
     allowInfo: true,
-    paramLabels: { sumTolerancePct: '合计容差（百分点）', tolerancePct: '比例差值容差（百分点）' },
+    paramLabels: {
+      sumTolerancePct: '合计容差（百分点）',
+      expectedSumPct: '结构占比合计目标（%）',
+      ratioTolerancePct: '高潜占比差值容差（百分点）',
+      tolerancePct: '比例差值容差（百分点）',
+    },
   },
   {
     code: 'R09_KEY_POSITION_SUCCESSOR_GAP',
     name: '关键岗位后备缺口',
     defaultSeverity: 'WARNING',
-    desc: '统计关键岗位后备总人数与 READY_NOW 人数，低于 minSuccessors 或即战门槛时报缺口。',
+    desc: '检查每个关键岗位的后备总人数和可立即上岗的人数是否达到最低要求。',
     allowInfo: true,
     paramLabels: {
       minSuccessorsPerKeyPosition: '关键岗位最少后备人数',
@@ -134,7 +144,7 @@ const INVENTORY_RULES: InventoryRuleMeta[] = [
     code: 'R10_PIPELINE_STRUCTURE_GAP',
     name: '梯队职级断层/结构倒挂',
     defaultSeverity: 'WARNING',
-    desc: '按序列职级 rank 检查高职级人数与低一级人数比值倒挂，或相邻职级断层。',
+    desc: '按序列和职级检查高职级人数与低一级人数比值倒挂，或相邻职级断层。',
     allowInfo: true,
     paramLabels: { inversionMaxRatio: '职级倒挂人数比阈值', minAdjacentLevelRatio: '相邻职级最低人数比' },
   },
@@ -150,7 +160,7 @@ const INVENTORY_RULES: InventoryRuleMeta[] = [
     code: 'R12_SCOPE_VIOLATION',
     name: '数据范围越界行',
     defaultSeverity: 'BLOCKER',
-    desc: '上传文件含超出上传者 ORG_TREE 管辖部门的 org_code 行时整批拒绝导入，一行不入暂存库。',
+    desc: '材料中只要有一行超出您的管辖部门，整批材料都无法导入。',
     lockBlocker: true,
     allowInfo: false,
     paramLabels: {},
@@ -198,8 +208,20 @@ const selectedRule = computed<RuleConfigRow | null>(
 );
 const isDraft = computed(() => selectedRule.value?.status === 'DRAFT');
 const isEditable = computed(() => canManage.value && isDraft.value);
+const invalidParams = ref(new Set<string>());
+const busy = computed(() => saving.value || publishing.value || copying.value || trialLoading.value);
+function checkParam(key: string, invalid: boolean) {
+  if (invalid) invalidParams.value.add(key);
+  else invalidParams.value.delete(key);
+}
 const dirty = computed(
-  () => Boolean(selectedRule.value) && JSON.stringify(draftConfig.value) !== savedConfigSnapshot.value,
+  () => invalidParams.value.size > 0 ||
+    (Boolean(selectedRule.value) && JSON.stringify(draftConfig.value) !== savedConfigSnapshot.value),
+);
+
+const canDiscard = useUnsavedChanges(
+  () => dirty.value, () => busy.value,
+  '当前规则草稿尚未保存。继续操作将放弃本次修改，已保存的版本不受影响。',
 );
 
 function normalizeRuleRow(raw: Record<string, unknown>): RuleConfigRow {
@@ -305,6 +327,7 @@ function prepareDraftConfig(ruleSet: RuleSetCode, rawConfigJson: unknown): Recor
 }
 
 function applySelectedToEditor(): void {
+  invalidParams.value.clear();
   const row = selectedRule.value;
   if (!row) {
     draftConfig.value = {};
@@ -316,7 +339,9 @@ function applySelectedToEditor(): void {
   savedConfigSnapshot.value = JSON.stringify(prepared);
 }
 
+let ruleRequest = 0;
 async function loadRules(preferId?: number): Promise<void> {
+  const request = ++ruleRequest;
   rulesLoading.value = true;
   rulesError.value = '';
   saveError.value = '';
@@ -324,6 +349,7 @@ async function loadRules(preferId?: number): Promise<void> {
   actionMessageError.value = '';
   try {
     const rawList = await listRuleConfigs(activeRuleSet.value);
+    if (request !== ruleRequest) return;
     const list = (Array.isArray(rawList) ? rawList : [])
       .filter((r): r is Record<string, unknown> => isPlainObject(r))
       .map(normalizeRuleRow)
@@ -341,20 +367,20 @@ async function loadRules(preferId?: number): Promise<void> {
     selectedRuleId.value = nextId;
     applySelectedToEditor();
   } catch (err) {
+    if (request !== ruleRequest) return;
     ruleList.value = [];
     selectedRuleId.value = undefined;
     draftConfig.value = {};
     savedConfigSnapshot.value = '';
     rulesError.value = errMessage(err, '规则配置加载失败');
   } finally {
-    rulesLoading.value = false;
+    if (request === ruleRequest) rulesLoading.value = false;
   }
 }
 
 watch(activeRuleSet, () => {
-  if (dirty.value) {
-    ElMessage.info('已切换规则集，上一规则集未保存的本地修改未写入服务端');
-  }
+  ruleList.value = [];
+  invalidParams.value.clear();
   selectedRuleId.value = undefined;
   draftConfig.value = {};
   savedConfigSnapshot.value = '';
@@ -362,18 +388,7 @@ watch(activeRuleSet, () => {
 });
 
 async function onVersionSelectChange(nextId: number | undefined): Promise<void> {
-  if (nextId === selectedRuleId.value) return;
-  if (dirty.value) {
-    try {
-      await ElMessageBox.confirm(
-        '当前草稿存在未保存的本地修改，切换版本将放弃这些修改。确定切换吗？',
-        '放弃未保存修改',
-        { type: 'warning', confirmButtonText: '放弃并切换', cancelButtonText: '继续编辑', closeOnClickModal: false },
-      );
-    } catch {
-      return;
-    }
-  }
+  if (nextId === selectedRuleId.value || !await canDiscard()) return;
   selectedRuleId.value = nextId;
   saveError.value = '';
   publishError.value = '';
@@ -398,6 +413,24 @@ function getRuleEntry(code: string): Record<string, unknown> {
 function getRuleParams(code: string): Record<string, unknown> {
   const p = getRuleEntry(code).params;
   return isPlainObject(p) ? p : {};
+}
+
+const paramNames: Record<string, string> = {
+  entityKeyFields: '判重依据', performanceRatings: '绩效等级', potentialLevels: '潜力等级',
+  readinessValues: '上岗准备度', checkSuccessorReference: '核对后备人选',
+  checkDepartmentPositionMatch: '核对部门与岗位', checkProjectEmployeeReference: '核对项目参与人',
+  toleranceRows: '允许相差行数', minLevelTenureMonthsForReadyNow: '立即上岗所需最少任职月数',
+  checkOrgScope: '核对管辖范围',
+};
+
+function readableParameter(value: unknown): string {
+  if (Array.isArray(value)) return value.map(readableParameter).join('、') || '未设置';
+  if (value && typeof value === 'object') {
+    return Object.entries(value).map(([key, item]) => `${entityLabel(key)} ${readableParameter(item)}`).join('，');
+  }
+  if (typeof value === 'boolean') return value ? '启用' : '停用';
+  if (typeof value === 'string') return fieldLabel(readinessLabel(potentialLabel(value)));
+  return String(value ?? '未设置');
 }
 
 function paramEntries(code: string): Array<{ key: string; value: unknown }> {
@@ -429,12 +462,12 @@ function onParamUpdate(code: string, paramKey: string, val: unknown): void {
 }
 
 function severityOptions(meta: InventoryRuleMeta): Array<{ value: string; label: string }> {
-  if (meta.lockBlocker) return [{ value: 'BLOCKER', label: 'BLOCKER（阻断，锁定）' }];
+  if (meta.lockBlocker) return [{ value: 'BLOCKER', label: '阻断（锁定）' }];
   const opts = [
-    { value: 'BLOCKER', label: 'BLOCKER（阻断）' },
-    { value: 'WARNING', label: 'WARNING（警告）' },
+    { value: 'BLOCKER', label: '阻断' },
+    { value: 'WARNING', label: '提示' },
   ];
-  if (meta.allowInfo) opts.push({ value: 'INFO', label: 'INFO（提示）' });
+  if (meta.allowInfo) opts.push({ value: 'INFO', label: '线索' });
   return opts;
 }
 
@@ -524,8 +557,7 @@ function onDevGateChange(key: 'minOfficialEvals' | 'minProjects', val: number | 
 /* ------------------------------ 草稿复制 / 保存 / 发布 ------------------------------ */
 
 async function onCopyDraft(): Promise<void> {
-  if (copying.value) return;
-  if (!canManage.value) return;
+  if (!canManage.value || rulesLoading.value || !await canDiscard()) return;
   copying.value = true;
   actionMessageError.value = '';
   try {
@@ -545,7 +577,7 @@ async function onCopyDraft(): Promise<void> {
 
 async function saveDraft(opts: { silent?: boolean } = {}): Promise<boolean> {
   const row = selectedRule.value;
-  if (!row || !isDraft.value || !canManage.value) return false;
+  if (!row || !isDraft.value || !canManage.value || invalidParams.value.size || saving.value) return false;
   if (activeRuleSet.value === 'COACH_SCORE' && hasNegativeWeight.value) {
     ElMessage.warning('权重不能为负数，请修正后再保存');
     return false;
@@ -571,14 +603,13 @@ const publishDisabled = computed(
   () =>
     !canPublishPerm.value ||
     !isDraft.value ||
-    publishing.value ||
-    saving.value ||
+    busy.value || rulesLoading.value || invalidParams.value.size > 0 ||
     (activeRuleSet.value === 'COACH_SCORE' && !weightValid.value),
 );
 
 async function onPublishRule(): Promise<void> {
   const row = selectedRule.value;
-  if (!row || !canPublishPerm.value || !isDraft.value) return;
+  if (!row || publishDisabled.value) return;
   if (activeRuleSet.value === 'COACH_SCORE' && !weightValid.value) {
     ElMessage.warning('5 维权重合计必须等于 100% 才能发布');
     return;
@@ -586,8 +617,8 @@ async function onPublishRule(): Promise<void> {
   try {
     await ElMessageBox.confirm(
       dirty.value
-        ? '当前存在未保存的修改，将先自动保存草稿再发布。发布后该版本设为生效配置（isActive），旧生效版本保留为历史已发布版本。确认继续？'
-        : '发布后该版本将设为生效配置（isActive），旧生效版本保留为历史已发布版本且不影响已锁定快照。确认发布？',
+        ? '当前存在未保存的修改，将先自动保存草稿再发布。发布后该版本设为生效配置，旧生效版本保留为历史已发布版本。确认继续？'
+        : '发布后该版本将设为生效配置，旧生效版本保留为历史已发布版本且不影响已锁定快照。确认发布？',
       '发布规则配置',
       { type: 'warning', confirmButtonText: '确认发布生效', cancelButtonText: '取消', closeOnClickModal: false },
     );
@@ -668,12 +699,12 @@ function onClickTrial(): void {
 
 async function startTrialRun(batchId?: number): Promise<void> {
   const row = selectedRule.value;
-  if (!row) return;
+  if (!row || busy.value || invalidParams.value.size) return;
   let bid = batchId;
   if (activeRuleSet.value === 'INVENTORY') {
     bid = manualBatchId.value ?? selectedBatchId.value ?? batchId;
     if (!bid) {
-      ElMessage.warning('请先选择要试跑的盘点批次 batchId');
+      ElMessage.warning('请先选择要试跑的盘点批次');
       return;
     }
   }
@@ -683,7 +714,7 @@ async function startTrialRun(batchId?: number): Promise<void> {
   trialError.value = '';
   trialResult.value = null;
   lastTrialBatchId.value = bid;
-  trialContextText.value = bid ? `试跑批次 batchId = ${bid}` : '参数试算（无需盘点批次）';
+  trialContextText.value = bid ? `试跑批次编号 ${bid}` : '参数试算（无需盘点批次）';
   autoSavedBeforeTrial.value = false;
 
   try {
@@ -709,44 +740,44 @@ function retryTrial(): void {
   void startTrialRun(lastTrialBatchId.value);
 }
 
-const trialWouldCreate = computed<Record<string, unknown> | null>(() => {
-  const res = trialResult.value;
-  if (!res || !isPlainObject(res.wouldCreateIssues)) return null;
-  return res.wouldCreateIssues;
+// Adapters mirror the three rule runners. Keep unrecognised keys inside technical details.
+const trialSummaryEntries = computed(() => {
+  const res = trialResult.value ?? {};
+  const labels: Record<string, string> = {
+    revision: '导入版本', totalIssues: '发现问题', overallScore: '综合得分',
+    weightSum: '权重合计（%）', sampleCheckpointCount: '样例检查点',
+    minOfficialEvals: '最低正式评价期数', minProjects: '最少核实项目数',
+    officialEvalCount: '样例评价期数', projectCount: '样例项目数', evidenceLevel: '样例证据情况',
+  };
+  return Object.entries(labels).filter(([key]) => res[key] != null).map(([key, label]) => ({
+    key: label,
+    text: key === 'evidenceLevel' ? evidenceLevelMeta(toText(res[key])).label : toText(res[key], '—'),
+  }));
 });
 
-function issueCountOf(key: string): number {
-  const w = trialWouldCreate.value;
-  if (!w) return 0;
-  const n = Number(w[key] ?? 0);
-  return Number.isFinite(n) ? n : 0;
+function trialRows(key: string) {
+  const rows = trialResult.value?.[key];
+  return Array.isArray(rows) ? rows.filter(isPlainObject) : [];
 }
 
-const trialSummaryEntries = computed<Array<{ key: string; text: string }>>(() => {
-  const res = trialResult.value;
-  if (!res) return [];
-  const out: Array<{ key: string; text: string }> = [];
-  for (const [k, v] of Object.entries(res)) {
-    if (k === 'wouldCreateIssues') continue;
-    if (v === null || typeof v === 'number' || typeof v === 'boolean' || typeof v === 'string') {
-      out.push({ key: k, text: v === null ? 'null' : String(v) });
-    } else if (Array.isArray(v)) {
-      out.push({ key: k, text: `数组（${v.length} 项）` });
-    } else if (isPlainObject(v)) {
-      out.push({ key: k, text: `对象（${Object.keys(v).length} 个键）` });
-    }
-  }
-  return out;
-});
+const trialIssues = computed(() => trialRows('issues').map(item => ({
+  title: INVENTORY_RULES.find(rule => rule.code === item.ruleCode)?.name || ruleNameLabel(toText(item.ruleCode)) || '请核对导入内容',
+  level: severityLabel(toText(item.severity)),
+  location: [item.sheetName ? entityLabel(toText(item.sheetName)) : '', item.rowIndex == null ? '' : `第 ${item.rowIndex} 行`,
+    fieldLabel(toText(item.fieldName)), toText(item.bizKey)].filter(Boolean).join(' · '),
+  detail: toText(item.detail),
+})));
 
-const trialSampleDiffs = computed<unknown[]>(() => {
-  const res = trialResult.value;
-  if (!res) return [];
-  for (const key of ['sampleDiffs', 'samples', 'sampleIssues']) {
-    if (Array.isArray(res[key])) return res[key] as unknown[];
-  }
-  return [];
-});
+const trialDimensions = computed(() => trialRows('dimensionScores').map(item => ({
+  name: COACH_DIMENSION_OPTIONS.find(d => d.code === item.dimensionCode)?.label
+    ?? toText(item.dimensionName, '评分维度'),
+  weight: toText(item.weight, '—'), score: toText(item.adjustedScore, '—'), raw: toText(item.rawScore, '—'),
+})));
+
+const trialScenarios = computed(() => trialRows('scenarios').map(item => ({
+  name: toText(item.scenario),
+  label: evidenceLevelMeta(toText(item.evidenceLevel)).label,
+})));
 
 const trialJsonText = computed(() => (trialResult.value ? JSON.stringify(trialResult.value, null, 2) : ''));
 
@@ -783,7 +814,7 @@ onMounted(async () => {
         <div class="zpy-eyebrow rules-eyebrow">统一知识与规则底座 · 确定性规则参数</div>
         <h1 class="page-head-title zpy-display">规则参数配置</h1>
         <p class="page-head-desc">
-          规则代码逻辑固定保证确定性，页面仅开放开关、严重级别、数值阈值与评分权重；试跑只读不落业务表，发布后锁定快照。
+          复制当前版本后可调整规则和评分权重。试跑不会改动业务数据，发布后版本将锁定。
         </p>
       </div>
       <div class="page-head-side">
@@ -791,20 +822,20 @@ onMounted(async () => {
       </div>
     </div>
 
-    <el-tabs v-model="activeRuleSet" class="rule-set-tabs" data-testid="rule-set-tabs">
+    <el-tabs v-model="activeRuleSet" :before-leave="canDiscard" class="rule-set-tabs" data-testid="rule-set-tabs">
       <el-tab-pane v-for="opt in RULE_SET_OPTIONS" :key="opt.value" :label="opt.label" :name="opt.value" />
     </el-tabs>
 
     <el-card shadow="never" class="rule-version-panel section-card">
       <div class="rule-version-bar">
         <div class="version-left">
-          <span class="zpy-eyebrow">配置版本（当前规则集：<span class="zpy-num">{{ activeRuleSet }}</span>）</span>
+          <span class="zpy-eyebrow">配置版本（当前规则集：<span class="zpy-num">{{ activeRuleSetMeta.label }}</span>）</span>
           <div class="version-controls">
             <el-select
               :model-value="selectedRuleId"
               placeholder="请选择规则配置版本"
               class="rule-version-select"
-              :loading="rulesLoading"
+              :loading="rulesLoading" :disabled="busy || rulesLoading"
               data-testid="rule-version-select"
               @update:model-value="onVersionSelectChange($event as number | undefined)"
             >
@@ -820,7 +851,7 @@ onMounted(async () => {
                   <el-tag size="small" :type="packageStatusTag(row.status)" effect="plain">
                     {{ packageStatusLabel(row.status) }}
                   </el-tag>
-                  <span class="version-id-hint zpy-num">ID {{ row.id }}</span>
+                  <span class="version-id-hint zpy-num">编号 {{ row.id }}</span>
                 </div>
               </el-option>
             </el-select>
@@ -829,9 +860,8 @@ onMounted(async () => {
               <el-tag :type="packageStatusTag(selectedRule.status)" effect="light">
                 {{ packageStatusLabel(selectedRule.status) }}
               </el-tag>
-              <el-tag v-if="selectedRule.isActive" type="success" effect="dark">当前生效 isActive</el-tag>
+              <el-tag v-if="selectedRule.isActive" type="success" effect="dark">当前生效</el-tag>
               <el-tag v-else type="info" effect="plain">非当前生效</el-tag>
-              <span class="meta-version-text">乐观锁 version = <span class="zpy-num">{{ selectedRule.version }}</span></span>
               <el-tag v-if="dirty" size="small" type="warning" effect="plain" data-testid="rule-dirty-tag">有未保存修改</el-tag>
             </template>
           </div>
@@ -840,7 +870,7 @@ onMounted(async () => {
         <div class="version-actions">
           <el-button
             v-if="canManage"
-            :loading="copying"
+            :loading="copying" :disabled="busy || rulesLoading || !!rulesError"
             data-testid="rule-copy-draft-btn"
             class="rule-copy-draft-btn"
             @click="onCopyDraft"
@@ -849,7 +879,7 @@ onMounted(async () => {
           </el-button>
           <el-button
             v-if="canManage"
-            :disabled="!selectedRule || trialLoading"
+            :disabled="!selectedRule || busy || rulesLoading || invalidParams.size > 0"
             data-testid="rule-trial-btn"
             class="rule-trial-btn"
             @click="onClickTrial"
@@ -860,7 +890,7 @@ onMounted(async () => {
             v-if="canManage"
             type="primary"
             plain
-            :disabled="!isEditable"
+            :disabled="!isEditable || busy || rulesLoading || invalidParams.size > 0"
             :loading="saving"
             data-testid="rule-save-btn"
             class="rule-save-btn"
@@ -882,6 +912,8 @@ onMounted(async () => {
         </div>
       </div>
 
+      <el-alert v-if="invalidParams.size" type="error" :closable="false"
+        title="参数格式有误。请先修正标红的内容，再保存、试跑或发布。" />
       <p class="rule-set-desc">{{ activeRuleSetMeta.desc }}</p>
 
       <el-alert
@@ -921,7 +953,7 @@ onMounted(async () => {
 
       <el-empty
         v-else-if="!rulesLoading && !ruleList.length"
-        :description="canManage ? `当前规则集（${activeRuleSet}）暂无配置版本，可点击右上角「基于当前复制草稿」初始化` : '当前规则集暂无可查看的已发布配置版本'"
+        :description="canManage ? `当前规则集（${activeRuleSetMeta.label}）暂无配置版本，可点击右上角「基于当前复制草稿」初始化` : '当前规则集暂无可查看的已发布配置版本'"
         :image-size="100"
       />
     </el-card>
@@ -935,7 +967,7 @@ onMounted(async () => {
               <div class="rule-card-head">
                 <div class="rule-head-main">
                   <div class="rule-name-row">
-                    <span class="rule-code-tag zpy-num">{{ rule.code }}</span>
+                    <span class="rule-code-tag zpy-num">{{ rule.code.slice(0, 3) }}</span>
                     <span class="rule-name">{{ rule.name }}</span>
                   </div>
                   <p class="rule-desc">{{ rule.desc }}</p>
@@ -943,7 +975,7 @@ onMounted(async () => {
                 <div class="rule-head-ctrl">
                   <el-switch
                     :model-value="Boolean(getRuleEntry(rule.code).enabled)"
-                    :disabled="!isEditable"
+                    :disabled="busy || !isEditable"
                     active-text="启用"
                     inactive-text="停用"
                     :data-testid="`rule-enabled-${rule.code}`"
@@ -954,44 +986,48 @@ onMounted(async () => {
             </template>
 
             <div class="rule-severity-row">
-              <span class="field-label">严重级别 severity</span>
+              <span class="field-label">严重级别</span>
               <el-select
+                v-if="isEditable && !rule.lockBlocker"
                 :model-value="toText(getRuleEntry(rule.code).severity, rule.defaultSeverity)"
-                :disabled="!isEditable || rule.lockBlocker"
+                :disabled="busy || !isEditable || rule.lockBlocker"
                 class="severity-select"
                 :data-testid="`rule-severity-${rule.code}`"
                 @update:model-value="onRuleSeverity(rule.code, String($event))"
               >
                 <el-option v-for="opt in severityOptions(rule)" :key="opt.value" :label="opt.label" :value="opt.value" />
               </el-select>
-              <el-tag size="small" :type="severityTagType(getRuleEntry(rule.code).severity)" effect="plain">
-                {{ toText(getRuleEntry(rule.code).severity, rule.defaultSeverity) }}
+              <el-tag v-else size="small" :type="severityTagType(getRuleEntry(rule.code).severity)" effect="plain">
+                {{ severityLabel(toText(getRuleEntry(rule.code).severity, rule.defaultSeverity)) }}
               </el-tag>
             </div>
-            <p v-if="rule.lockBlocker" class="lock-note">越权拦截规则固定为 BLOCKER，不可降级（代码安全底线）。</p>
+            <p v-if="rule.lockBlocker" class="lock-note">超出管辖范围的材料必须阻断，不能降低级别。</p>
 
             <div class="rule-params-block">
-              <div class="params-caption zpy-eyebrow">参数 params</div>
+              <div class="params-caption zpy-eyebrow">参数</div>
               <div v-if="paramEntries(rule.code).length" class="params-list">
                 <div v-for="entry in paramEntries(rule.code)" :key="entry.key" class="param-row">
                   <div class="param-label-col">
-                    <div class="param-title">{{ rule.paramLabels[entry.key] ?? entry.key }}</div>
-                    <div v-if="rule.paramLabels[entry.key]" class="param-key-mono zpy-num">{{ entry.key }}</div>
+                    <div class="param-title">{{ rule.paramLabels[entry.key] ?? paramNames[entry.key] ?? entry.key }}</div>
                   </div>
                   <div class="param-value-col">
+                    <span v-if="!isEditable">{{ readableParameter(entry.value) }}</span>
                     <RuleParamValue
+                      v-else
+                      :key="selectedRuleId"
+                      @invalid="checkParam(rule.code + '.' + entry.key, $event)"
                       :value="entry.value"
-                      :disabled="!isEditable"
+                      :disabled="busy || !isEditable"
                       @update:value="onParamUpdate(rule.code, entry.key, $event)"
                     />
                   </div>
                 </div>
               </div>
-              <p v-else class="params-empty-hint">当前配置未声明额外参数项，规则按代码内置默认阈值执行。</p>
+              <p v-else class="params-empty-hint">当前使用默认设置。</p>
             </div>
 
             <el-collapse class="json-collapse">
-              <el-collapse-item title="查看完整 JSON 参数（只读）" name="json">
+              <el-collapse-item title="查看技术参数" name="json">
                 <pre class="json-pre">{{ ruleJsonPreview(rule.code) }}</pre>
               </el-collapse-item>
             </el-collapse>
@@ -1005,7 +1041,7 @@ onMounted(async () => {
           <el-card shadow="never" class="coach-card">
             <template #header>
               <div class="card-header">
-                <span class="card-title">5 维评分权重 weights（合计须严格等于 100）</span>
+                <span class="card-title">5 维评分权重（合计须严格等于 100）</span>
                 <span class="card-extra">对应权重参与报告加权分计算</span>
               </div>
             </template>
@@ -1014,7 +1050,6 @@ onMounted(async () => {
               <div v-for="dim in COACH_DIMENSION_OPTIONS" :key="dim.code" class="weight-row">
                 <div class="weight-label">
                   <div class="weight-cn">{{ dim.label }}</div>
-                  <div class="weight-code zpy-num">{{ dim.code }}</div>
                 </div>
                 <div class="weight-input-wrap">
                   <el-input-number
@@ -1024,7 +1059,7 @@ onMounted(async () => {
                     :step="5"
                     :precision="2"
                     controls-position="right"
-                    :disabled="!isEditable"
+                    :disabled="busy || !isEditable"
                     :data-testid="`weight-input-${dim.code}`"
                     class="weight-input"
                     @update:model-value="onWeightChange(dim.code, $event)"
@@ -1048,8 +1083,8 @@ onMounted(async () => {
             <el-card shadow="never" class="coach-card">
               <template #header>
                 <div class="card-header">
-                  <span class="card-title">锚点等级映射分 anchorLevelScores</span>
-                  <span class="card-extra">代码按锚点定级映射分数，LLM 不直接拍总分</span>
+                  <span class="card-title">各锚点等级对应分数</span>
+                  <span class="card-extra">分数由锚点等级决定</span>
                 </div>
               </template>
               <div class="anchor-score-grid">
@@ -1061,7 +1096,7 @@ onMounted(async () => {
                     :max="100"
                     :step="5"
                     controls-position="right"
-                    :disabled="!isEditable"
+                    :disabled="busy || !isEditable"
                     :data-testid="`anchor-score-${lv}`"
                     class="full-width"
                     @update:model-value="onAnchorScoreChange(lv, $event)"
@@ -1084,13 +1119,13 @@ onMounted(async () => {
                     :min="0"
                     :max="100"
                     controls-position="right"
-                    :disabled="!isEditable"
+                    :disabled="busy || !isEditable"
                     @update:model-value="onDeductionChange(item.key, $event)"
                   />
                 </div>
               </div>
               <div v-if="forbiddenPhrases.length" class="phrase-block">
-                <div class="phrase-label">禁用标签/承诺短语 forbiddenLabelPhrases（只读展示）</div>
+                <div class="phrase-label">禁用标签和承诺短语（只读展示）</div>
                 <div class="phrase-chips">
                   <el-tag v-for="p in forbiddenPhrases" :key="p" size="small" type="danger" effect="plain">{{ p }}</el-tag>
                 </div>
@@ -1105,7 +1140,7 @@ onMounted(async () => {
         <el-card shadow="never" class="dev-gate-card">
           <template #header>
             <div class="card-header">
-              <span class="card-title">发展证据完备度门禁阈值（Java DevEvidenceGate 计算，AI 无权放宽）</span>
+              <span class="card-title">生成发展建议所需的证据</span>
             </div>
           </template>
           <div class="dev-gate-grid">
@@ -1117,7 +1152,7 @@ onMounted(async () => {
                 :min="0"
                 :max="100"
                 controls-position="right"
-                :disabled="!isEditable"
+                :disabled="busy || !isEditable"
                 data-testid="dev-gate-minOfficialEvals"
                 class="gate-number-input"
                 @update:model-value="onDevGateChange('minOfficialEvals', $event)"
@@ -1131,7 +1166,7 @@ onMounted(async () => {
                 :min="0"
                 :max="100"
                 controls-position="right"
-                :disabled="!isEditable"
+                :disabled="busy || !isEditable"
                 data-testid="dev-gate-minProjects"
                 class="gate-number-input"
                 @update:model-value="onDevGateChange('minProjects', $event)"
@@ -1142,14 +1177,14 @@ onMounted(async () => {
             type="info"
             :closable="false"
             show-icon
-            title="保存草稿仅校验参数类型与范围；证据不足的员工在证据门禁判定为不通过时，不会生成硬凑的发展建议草稿。"
+            title="证据不足时不会生成发展建议草稿。"
           />
         </el-card>
       </template>
 
       <el-card shadow="never" class="full-json-card section-card">
         <el-collapse>
-          <el-collapse-item title="查看完整 configJson 参数快照（只读，未在表单展开的字段也会原样保留保存）" name="full-json">
+          <el-collapse-item title="查看完整技术配置（只读）" name="full-json">
             <pre class="json-pre" data-testid="rule-full-json-pre">{{ fullConfigPreview }}</pre>
           </el-collapse-item>
         </el-collapse>
@@ -1158,14 +1193,14 @@ onMounted(async () => {
 
     <!-- INVENTORY 试跑批次选择弹窗 -->
     <el-dialog
-      v-model="trialDialogVisible"
+      v-model="trialDialogVisible" append-to-body
       title="盘点规则试跑 · 选择盘点批次"
-      width="560px"
+      width="min(560px, 95vw)"
       class="trial-batch-dialog"
       data-testid="trial-batch-dialog"
     >
       <p class="trial-dialog-desc">
-        试跑在服务端以只读方式评估所选批次的暂存数据，<strong>不会写入任何 staging/issues 业务表</strong>。若当前草稿有未保存修改，将先自动保存再试跑。
+        试跑在服务端以只读方式评估所选批次的暂存数据，<strong>不会改动导入数据和问题记录</strong>。若当前草稿有未保存修改，将先自动保存再试跑。
       </p>
 
       <el-alert v-if="trialBatchError" type="error" :title="trialBatchError" show-icon :closable="false" class="trial-batch-alert">
@@ -1179,7 +1214,7 @@ onMounted(async () => {
 
       <div v-loading="trialBatchLoading">
         <el-form label-position="top" @submit.prevent="startTrialRun()">
-          <el-form-item label="选择已有盘点批次 batchId">
+          <el-form-item label="选择已有盘点批次">
             <el-select
               v-model="selectedBatchId"
               filterable
@@ -1195,13 +1230,13 @@ onMounted(async () => {
               />
             </el-select>
           </el-form-item>
-          <el-form-item label="或直接输入批次 ID（优先于上方下拉）">
+          <el-form-item label="或直接输入批次编号（优先于上方下拉）">
             <el-input-number v-model="manualBatchId" :min="1" controls-position="right" class="full-width" placeholder="选填" />
           </el-form-item>
         </el-form>
         <el-empty
           v-if="!trialBatchLoading && !trialBatches.length && !trialBatchError && !manualBatchId"
-          description="暂无盘点批次，可手动输入批次 ID 或先在盘点批次页创建"
+          description="暂无盘点批次，可手动输入批次编号 或先在盘点批次页创建"
           :image-size="80"
         />
       </div>
@@ -1215,13 +1250,13 @@ onMounted(async () => {
     </el-dialog>
 
     <!-- 试跑结果抽屉 -->
-    <el-drawer v-model="trialDrawerVisible" title="规则试跑结果（只读预览 · 未生效）" size="680px" data-testid="trial-result-drawer">
+    <el-drawer v-model="trialDrawerVisible" append-to-body title="规则试跑结果（只读预览）" size="min(680px, 100vw)" data-testid="trial-result-drawer">
       <div class="trial-result-body">
         <div class="trial-context-bar">
           <span>{{ trialContextText }}</span>
-          <el-tag size="small" type="info" effect="plain">ruleSet：{{ activeRuleSet }}</el-tag>
+          <el-tag size="small" type="info" effect="plain">规则集 {{ activeRuleSetMeta.label }}</el-tag>
         </div>
-        <p class="trial-context-sub">规则版本：v{{ selectedRule?.versionNo }}（ID {{ selectedRule?.id }}）</p>
+        <p class="trial-context-sub">规则版本：v{{ selectedRule?.versionNo }}</p>
         <el-alert
           v-if="autoSavedBeforeTrial"
           type="success"
@@ -1241,18 +1276,18 @@ onMounted(async () => {
           </el-alert>
 
           <template v-else-if="trialResult">
-            <div v-if="trialWouldCreate" class="trial-issue-cards">
+            <div v-if="trialResult.ruleSet === 'INVENTORY'" class="trial-issue-cards">
               <div class="issue-stat is-blocker">
-                <span class="issue-label">BLOCKER 阻断</span>
-                <strong class="issue-num zpy-num">{{ issueCountOf('BLOCKER') }}</strong>
+                <span class="issue-label">阻断</span>
+                <strong class="issue-num zpy-num">{{ trialResult.blockerCount ?? '—' }}</strong>
               </div>
               <div class="issue-stat is-warning">
-                <span class="issue-label">WARNING 警告</span>
-                <strong class="issue-num zpy-num">{{ issueCountOf('WARNING') }}</strong>
+                <span class="issue-label">提示</span>
+                <strong class="issue-num zpy-num">{{ trialResult.warningCount ?? '—' }}</strong>
               </div>
               <div class="issue-stat is-info">
-                <span class="issue-label">INFO 提示</span>
-                <strong class="issue-num zpy-num">{{ issueCountOf('INFO') }}</strong>
+                <span class="issue-label">线索</span>
+                <strong class="issue-num zpy-num">{{ trialResult.infoCount ?? '—' }}</strong>
               </div>
             </div>
 
@@ -1263,16 +1298,32 @@ onMounted(async () => {
               </div>
             </div>
 
-            <div v-if="trialSampleDiffs.length" class="trial-samples-block">
-              <h4 class="samples-title">命中差异样例（{{ trialSampleDiffs.length }}）</h4>
-              <div v-for="(sample, idx) in trialSampleDiffs.slice(0, 30)" :key="idx" class="sample-card">
-                <div class="sample-index zpy-num">#{{ idx + 1 }}</div>
-                <pre class="json-pre compact">{{ JSON.stringify(sample, null, 2) }}</pre>
+            <section v-if="trialIssues.length">
+              <h4 class="samples-title">问题定位（显示 {{ trialIssues.length }} 条，最多 100 条）</h4>
+              <article v-for="(item, i) in trialIssues" :key="i" class="sample-card">
+                <strong>{{ item.level }} · {{ item.title }}</strong>
+                <div>{{ item.location }}</div>
+                <div v-if="item.detail">{{ item.detail }}</div>
+              </article>
+            </section>
+            <section v-if="trialDimensions.length">
+              <h4 class="samples-title">各维度得分</h4>
+              <div v-for="dim in trialDimensions" :key="dim.name" class="sample-card">
+                <strong>{{ dim.name }} · {{ dim.score }} 分</strong>
+                <div>权重 {{ dim.weight }}% · 扣分前 {{ dim.raw }} 分</div>
               </div>
-            </div>
+            </section>
+            <section v-if="trialScenarios.length">
+              <h4 class="samples-title">不同证据条件下的判断</h4>
+              <div v-for="item in trialScenarios" :key="item.name" class="trial-kv-row">
+                <span>{{ item.name }}</span><strong>{{ item.label }}</strong>
+              </div>
+            </section>
+            <el-alert v-if="!trialSummaryEntries.length && !trialIssues.length && !trialDimensions.length && !trialScenarios.length"
+              type="warning" :closable="false" title="本次没有可用的试算结果，请重新试跑。" />
 
             <el-collapse class="trial-json-collapse">
-              <el-collapse-item title="查看完整试跑返回 JSON" name="trial-json">
+              <el-collapse-item title="查看技术详情" name="trial-json">
                 <pre class="json-pre">{{ trialJsonText }}</pre>
               </el-collapse-item>
             </el-collapse>
@@ -1821,7 +1872,7 @@ onMounted(async () => {
 
 .trial-kv-row {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 40%) minmax(0, 1fr);
   gap: 10px;
   padding: 7px 12px;
   border-bottom: 1px solid var(--zpy-line);
@@ -1849,6 +1900,8 @@ onMounted(async () => {
 }
 
 .sample-card {
+  overflow-wrap: anywhere;
+  line-height: 1.8;
   padding: 8px 10px;
   border: 1px solid var(--zpy-line);
   border-radius: var(--zpy-radius-sm);

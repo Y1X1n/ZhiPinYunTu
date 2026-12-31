@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRouter, useRoute, onBeforeRouteLeave } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import {
   createCoachSession,
@@ -36,6 +36,9 @@ import {
 const router = useRouter();
 const talentStore = useTalentStore();
 
+const route = useRoute();
+const restored = talentStore.takeListFilters(route.path);
+const initialStatus = String(restored.status ?? route.query.status ?? '');
 const jobFamily = ref('');
 const mode = ref<'FREE' | 'GUIDED'>('FREE');
 const knownFamilies = ref<string[]>([...JOB_FAMILY_OPTIONS]);
@@ -54,10 +57,23 @@ const createSessionError = ref('');
 const candidateDialogVisible = ref(false);
 const candidateDialogSource = ref<'UPLOAD' | 'MANUAL'>('UPLOAD');
 
-const historyScope = ref<'mine' | 'all'>('mine');
-const historyStatus = ref('');
-const historyPage = ref(1);
+const historyScope = ref<'mine' | 'all'>(restored.scope === 'all' ? 'all' : 'mine');
+const historyStatus = ref(Object.hasOwn(SESSION_STATUS_META, initialStatus) ? initialStatus : '');
+const historyPage = ref(Number(restored.page) || 1);
 const historyPageSize = ref(8);
+const showingHistory = ref(!!historyStatus.value || route.query.view === 'history' || !!restored.page);
+function syncHistoryLink() {
+  const visible = showingHistory.value;
+  void router.replace({ query: {
+    ...route.query, view: visible ? 'history' : undefined,
+    status: visible ? historyStatus.value || undefined : undefined,
+  } });
+}
+function toggleHistory() {
+  showingHistory.value = !showingHistory.value;
+  syncHistoryLink();
+  if (showingHistory.value) void loadHistory();
+}
 const historyTotal = ref(0);
 const historyItems = ref<CoachSessionSummary[]>([]);
 const historyLoading = ref(false);
@@ -127,7 +143,9 @@ function selectCandidate(candidate: CoachCandidateCard): void {
   selectedCandidateId.value = candidate.id;
 }
 
+let catalogRequest = 0;
 async function loadCatalog(): Promise<void> {
+  const request = ++catalogRequest;
   if (!hasPracticePerm.value) return;
   catalogLoading.value = true;
   scenarioError.value = '';
@@ -139,6 +157,7 @@ async function loadCatalog(): Promise<void> {
     listCoachCandidates(family),
   ]);
 
+  if (request !== catalogRequest) return;
   if (scenarioResult.status === 'fulfilled') {
     const list = Array.isArray(scenarioResult.value) ? scenarioResult.value : [];
     scenarios.value = list;
@@ -184,7 +203,7 @@ function resetFamilyFilter(): void {
 }
 
 async function startSession(): Promise<void> {
-  if (!selectedScenarioId.value || !selectedCandidateId.value || creatingSession.value) return;
+  if (catalogLoading.value || !selectedScenarioId.value || !selectedCandidateId.value || creatingSession.value) return;
   creatingSession.value = true;
   createSessionError.value = '';
   const idempotencyKey = createUuid();
@@ -224,7 +243,9 @@ async function onCandidateCreated(created: CoachCandidateCard): Promise<void> {
   }
 }
 
+let historyRequest = 0;
 async function loadHistory(): Promise<void> {
+  const request = ++historyRequest;
   if (!canViewHistory.value) return;
   if (historyScope.value === 'all' && !canViewTeam.value) {
     historyScope.value = 'mine';
@@ -238,14 +259,16 @@ async function loadHistory(): Promise<void> {
       page: historyPage.value,
       pageSize: historyPageSize.value,
     });
+    if (request !== historyRequest) return;
     historyItems.value = Array.isArray(res.items) ? res.items : [];
     historyTotal.value = typeof res.total === 'number' ? res.total : 0;
   } catch (err) {
+    if (request !== historyRequest) return;
     historyItems.value = [];
     historyTotal.value = 0;
     historyError.value = errMessage(err);
   } finally {
-    historyLoading.value = false;
+    if (request === historyRequest) historyLoading.value = false;
   }
 }
 
@@ -255,6 +278,7 @@ watch(historyScope, () => {
 });
 
 function onHistoryStatusChange(): void {
+  syncHistoryLink();
   historyPage.value = 1;
   void loadHistory();
 }
@@ -291,9 +315,16 @@ function goReport(row: CoachSessionSummary): void {
   router.push(`/talent/coach/${row.id}/report`);
 }
 
-onMounted(() => {
-  void loadCatalog();
-  void loadHistory();
+onBeforeRouteLeave(to => {
+  if (to.path.startsWith('/talent/coach/')) {
+    talentStore.listReturn = { path: route.path, filters: {
+      status: historyStatus.value, page: historyPage.value, scope: historyScope.value,
+    } };
+  }
+});
+onMounted(async () => {
+  if (!canViewHistory.value) showingHistory.value = false;
+  await Promise.all([loadCatalog(), showingHistory.value ? loadHistory() : undefined]);
 });
 </script>
 
@@ -301,12 +332,14 @@ onMounted(() => {
   <section class="coach-hall-page talent-view-root" data-testid="coach-hall">
     <header class="page-head">
       <div class="page-head-main">
-        <p class="zpy-eyebrow">识人环节 · 反向模拟面试对练（GJ-COA）</p>
+        <p class="zpy-eyebrow">识人环节 · 反向模拟面试对练</p>
         <h1 class="page-head-title zpy-display">识人对练大厅</h1>
-        <p class="page-head-desc">AI 扮演候选人，您作为面试官自由提问与 STAR 深挖；只依据公开简历与已解锁事实作答，训练结束生成锚点反馈。</p>
+        <p v-if="showingHistory" class="page-head-desc">按状态查找历史对练，继续未完成的会话或查看报告。</p>
+        <p v-else class="page-head-desc">AI 扮演候选人，您担任面试官。候选人依据简历和已核实的经历回答，训练结束后可查看反馈报告。</p>
       </div>
       <div class="page-head-side">
         <el-tag type="primary" effect="light" size="large" round class="role-mode-pill" data-testid="role-mode-label">AI 扮演候选人 · 您扮演面试官</el-tag>
+        <el-button v-if="canViewHistory" data-testid="jump-history" @click="toggleHistory">{{ showingHistory ? '开始新对练' : '对练记录' }}</el-button>
         <el-button :loading="catalogLoading || historyLoading" @click="loadCatalog(); loadHistory()">刷新大厅数据</el-button>
       </div>
     </header>
@@ -314,7 +347,7 @@ onMounted(() => {
     <el-alert
       v-if="!hasPracticePerm"
       type="error"
-      title="当前账号未开通「创建与参与对练」（coach:practice）权限，无法进入识人对练大厅"
+      title="当前账号未开通「创建与参与对练」权限，无法进入识人对练大厅"
       show-icon
       :closable="false"
       class="hall-alert"
@@ -325,7 +358,7 @@ onMounted(() => {
     </el-empty>
 
     <template v-else>
-      <div class="filter-bar zpy-card">
+      <div v-show="!showingHistory" class="filter-bar zpy-card">
         <div class="filter-left">
           <span class="filter-label">岗位族筛选</span>
           <el-select
@@ -341,7 +374,7 @@ onMounted(() => {
           <el-tag v-if="jobFamily" size="small" effect="plain" closable @close="resetFamilyFilter">当前：{{ jobFamily }}</el-tag>
         </div>
         <div class="filter-right">
-          <span class="filter-meta">场景与候选人均来自本租户已锁定知识包下的启用配置</span>
+          <span class="filter-meta">可选择本企业已启用的场景与候选人</span>
           <el-button size="small" type="primary" plain data-testid="open-upload-candidate" @click="openCandidateDialog('UPLOAD')">
             上传简历生成模板
           </el-button>
@@ -351,29 +384,29 @@ onMounted(() => {
         </div>
       </div>
 
-      <div class="hall-main-grid">
+      <div v-show="!showingHistory" class="hall-main-grid">
         <aside class="hall-sidebar">
           <section class="zpy-card mode-card">
             <p class="zpy-eyebrow">对练模式</p>
             <h2 class="side-card-title zpy-display">选择训练引导强度</h2>
             <el-radio-group v-model="mode" class="mode-radio-group" data-testid="coach-mode-group">
-              <el-radio-button value="FREE">FREE 自由对练</el-radio-button>
-              <el-radio-button value="GUIDED">GUIDED 引导</el-radio-button>
+              <el-radio-button value="FREE">自由对练</el-radio-button>
+              <el-radio-button value="GUIDED">规则引导</el-radio-button>
             </el-radio-group>
 
             <div class="mode-explain" :class="{ 'is-active': mode === 'FREE' }">
               <div class="mode-explain-title">
-                <strong>FREE · 自由对练</strong>
+                <strong>自由对练</strong>
                 <el-tag size="small" type="info" effect="plain">默认自主节奏</el-tag>
               </div>
               <p>不限定固定题目顺序，面试官自主决定先问什么、何时换话题或追问。右侧只展示客观轮次与 STAR 命中进度，不显示引导方向。</p>
             </div>
             <div class="mode-explain" :class="{ 'is-active': mode === 'GUIDED' }">
               <div class="mode-explain-title">
-                <strong>GUIDED · 规则引导</strong>
+                <strong>规则引导</strong>
                 <el-tag size="small" type="primary" effect="plain">实时方向提示</el-tag>
               </div>
-              <p>事实解锁与评分规则与 FREE 完全一致；右侧额外显示「建议关注方向」（如个人分工或量化结果尚未确认），绝不透露隐藏事实数值。</p>
+              <p>事实解锁与评分规则与自由对练一致；右侧额外显示「建议关注方向」（如个人分工或量化结果尚未确认），绝不透露隐藏事实数值。</p>
             </div>
           </section>
 
@@ -403,7 +436,7 @@ onMounted(() => {
               type="primary"
               size="large"
               class="start-session-btn"
-              :disabled="!selectedScenarioId || !selectedCandidateId"
+              :disabled="catalogLoading || !selectedScenarioId || !selectedCandidateId"
               :loading="creatingSession"
               data-testid="start-coach-session"
               @click="startSession"
@@ -478,7 +511,7 @@ onMounted(() => {
                   <span class="select-indicator" :class="{ 'is-active': selectedScenarioId === scenario.id }" aria-hidden="true" />
                 </div>
                 <h3 class="scenario-name zpy-display">{{ scenario.name }}</h3>
-                <p class="scenario-code">{{ scenario.code }} · {{ scenarioTypeLabel(scenario.scenarioType) }}</p>
+                <p class="scenario-code">{{ scenarioTypeLabel(scenario.scenarioType) }}</p>
 
                 <div class="scenario-tags">
                   <el-tag v-if="scenarioHasAttraction(scenario)" size="small" type="warning" effect="light">考察人才吸引沟通</el-tag>
@@ -521,7 +554,7 @@ onMounted(() => {
             <div class="section-head-line">
               <div>
                 <h2 class="section-title zpy-display">候选人公开简历模板</h2>
-                <p class="section-desc">仅展示脱敏简历公开字段；隐藏 STAR 层由提问触发解锁，大厅与对练接口绝不展示</p>
+                <p class="section-desc">先阅读公开简历，再通过提问了解候选人的经历、行动和结果。</p>
               </div>
               <span class="section-meta zpy-num">{{ candidates.length }} 位候选人</span>
             </div>
@@ -561,13 +594,12 @@ onMounted(() => {
                 <div class="candidate-head">
                   <div>
                     <h3 class="candidate-name zpy-display">{{ candidate.label }}</h3>
-                    <p class="candidate-code">{{ candidate.code }} · 模板 #{{ candidate.id }}</p>
                   </div>
                   <el-tag size="small" type="primary" effect="plain">{{ candidate.jobFamily }}</el-tag>
                 </div>
 
                 <div class="public-only-badge">
-                  <span class="public-dot" />仅公开简历快照（resumeSnapshot）
+                  <span class="public-dot" />公开简历
                 </div>
                 <ResumeSnapshotView :resume="candidate.resumeSnapshot" compact :max-collapsed="4" />
 
@@ -588,7 +620,7 @@ onMounted(() => {
         </div>
       </div>
 
-      <section class="zpy-card history-section" data-testid="coach-history-section">
+      <section v-if="canViewHistory && showingHistory" class="zpy-card history-section" data-testid="coach-history-section">
         <div class="history-header">
           <div>
             <p class="zpy-eyebrow">历史训练档案</p>
@@ -615,7 +647,7 @@ onMounted(() => {
         </div>
 
         <p v-if="!canViewTeam" class="history-perm-note">
-          当前仅展示本人发起的对练；具备 coach:review_org 或 coach:review_all 权限的管理者可切换「团队对练」。
+          当前仅展示本人发起的对练；有团队复核权限的管理者可切换「团队对练」。
         </p>
 
         <el-alert
@@ -632,7 +664,7 @@ onMounted(() => {
           </template>
         </el-alert>
 
-        <el-empty v-if="!canViewHistory" description="当前账号未开通对练记录查看权限（coach:view_self）" :image-size="68" />
+        <el-empty v-if="!canViewHistory" description="当前账号未开通对练记录查看权限" :image-size="68" />
         <template v-else>
           <el-table :data="historyItems" v-loading="historyLoading" stripe class="history-table">
             <el-table-column label="对练场景" min-width="190">
@@ -646,7 +678,7 @@ onMounted(() => {
             </el-table-column>
             <el-table-column label="模式" width="120">
               <template #default="{ row }">
-                <el-tag size="small" effect="plain" :type="row.mode === 'GUIDED' ? 'primary' : 'info'">{{ row.mode }}</el-tag>
+                <el-tag size="small" effect="plain" :type="row.mode === 'GUIDED' ? 'primary' : 'info'">{{ modeLabel(row.mode) }}</el-tag>
               </template>
             </el-table-column>
             <el-table-column label="状态" min-width="150">
@@ -698,7 +730,7 @@ onMounted(() => {
             </el-table-column>
             <template #empty>
               <el-empty
-                :description="historyScope === 'mine' ? '您还没有对练记录，从上方选择一个情境与候选人开始对练' : '团队授权范围内暂无符合条件的对练记录'"
+                :description="historyStatus ? '当前状态下没有对练记录，可清除状态筛选后查看全部记录' : historyScope === 'mine' ? '还没有对练记录，点击上方“开始新对练”选择场景与候选人' : '团队授权范围内暂无符合条件的对练记录'"
                 :image-size="72"
               />
             </template>
@@ -1169,5 +1201,12 @@ onMounted(() => {
   .candidate-grid {
     grid-template-columns: 1fr;
   }
+}
+.scenario-card,.candidate-card,.hall-main-grid > * { min-width: 0; overflow-wrap: anywhere; }
+@media(max-width: 980px) {
+  .hall-main-grid { grid-template-columns: minmax(0, 1fr); }
+  .hall-sidebar { position: static; }
+  .role-mode-pill { display: none; }
+  .scenario-grid,.candidate-grid { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

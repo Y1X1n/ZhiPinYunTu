@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """G4 E2E：员工发展意愿、证据门禁（只用已审批正式评价）、双栏编辑 diff、定稿共享与反馈。
-
-DeepSeek 预算控制：最多 2 次 LLM 生成（1 次证据不足分支 0 LLM + 1 次充分证据生成）。
+仅由 run_all_gj_e2e.py 在隔离栈中运行。请用 --only 选择阶段并补齐依赖。
 """
 from __future__ import annotations
 
@@ -15,12 +14,7 @@ from datetime import date, timedelta
 from gj_common import AssertCounter, clients_from_context, load_demo_context
 
 
-def sql_scalar(sql: str) -> str:
-    r = subprocess.run(
-        ["docker", "exec", "zpy-postgres", "psql", "-U", "zpy", "-d", "zpy", "-t", "-A", "-c", sql],
-        capture_output=True, text=True, timeout=30,
-    )
-    return r.stdout.strip() if r.returncode == 0 else ""
+from gj_run import record_ids, ids, scalar as sql_scalar
 
 
 def ensure_official_eval_for_emp(hr, reviewer, emp_no: str, emp_id: int, counter: AssertCounter) -> None:
@@ -58,7 +52,7 @@ def main() -> int:
         r_cross = biz.raw("GET", f"/talent/dev/employees/{out_of_scope_emp['employeeId']}")
         counter.check(r_cross.json().get("code") == 20003, "业务管理者读取管辖外部门员工发展详情返回 20003", r_cross.json().get("code"))
     else:
-        counter.check(True, "当前页均为本部门员工（跨页场景由列表过滤保障）")
+        counter.check(False, "缺少跨部门对照员工")
 
     interviewer_id_ctx = itv.data("GET", "/talent/me/context")
     own_emp_id = int(interviewer_id_ctx["employeeId"])
@@ -80,36 +74,33 @@ def main() -> int:
                   "每条历史评价 ID 都来自表 19 正式快照（来源白名单核验）", (api_ids, len(allowed_ids)))
 
     counter.section("D03 证据不足分支（缺本人有效意愿时 0 LLM 输出补充清单）")
-    target_no_wish = next((e for e in emps["items"] if not e.get("hasValidWish")), None)
-    if target_no_wish:
-        tid = int(target_no_wish["employeeId"])
-        p_ins = biz.call("POST", "/talent/dev/plans", body={"employeeId": tid}, expect_code=None)
-        if p_ins.get("code") == 20003:
-            p_ins = hr.call("POST", "/talent/dev/plans", body={"employeeId": tid}, expect_code=None)
-        counter.check(p_ins.get("code") == 0, "可对缺意愿员工触发生成（走证据不足分支）", p_ins.get("message"))
-        if p_ins.get("code") == 0:
-            pid_ins = int(p_ins["data"]["id"])
-            final_ins = None
-            for _ in range(30):
-                time.sleep(1.5)
-                pd = hr.data("GET", f"/talent/dev/plans/{pid_ins}")
-                if pd.get("status") != "GENERATING":
-                    final_ins = pd
-                    break
-            counter.check(final_ins is not None and final_ins.get("status") == "NEED_MORE_EVIDENCE",
-                          "缺有效本人意愿时门禁进入 NEED_MORE_EVIDENCE（不硬编处方）", final_ins.get("status") if final_ins else None)
-            if final_ins:
-                counter.check(isinstance(final_ins.get("missingEvidence"), list) and len(final_ins["missingEvidence"]) >= 1,
-                              "返回明确缺失材料清单 missingEvidence")
-                dg = final_ins.get("discussionGuide")
-                counter.check(isinstance(dg, list) and len(dg) >= 1, "返回发展沟通访谈提纲（discussionGuide 数组）")
-                st = str(final_ins.get("status"))
-                counter.check(st == "NEED_MORE_EVIDENCE", "证据不足状态不可直接确认定稿前置检查")
-                r_confirm_ins = hr.call("POST", f"/talent/dev/plans/{pid_ins}/confirm",
-                                        body={"expectedVersion": final_ins["version"], "shareWithEmployee": True}, expect_code=None)
-                counter.check(r_confirm_ins.get("code") == 46004, "NEED_MORE_EVIDENCE 状态确认定稿被拒（46004）", r_confirm_ins)
-    else:
-        counter.check(True, "全员均已有有效意愿（跳过缺意愿样例，后续撤回环节覆盖）")
+    tid = int(ids()["insufficientEmployeeId"])
+    p_ins = biz.call("POST", "/talent/dev/plans", body={"employeeId": tid}, expect_code=None)
+    if p_ins.get("code") == 20003:
+        p_ins = hr.call("POST", "/talent/dev/plans", body={"employeeId": tid}, expect_code=None)
+    counter.check(p_ins.get("code") == 0, "可对缺意愿员工触发生成（走证据不足分支）", p_ins.get("message"))
+    if p_ins.get("code") == 0:
+        pid_ins = int(p_ins["data"]["id"])
+        record_ids(insufficientPlanId=pid_ins)
+        final_ins = None
+        for _ in range(30):
+            time.sleep(1.5)
+            pd = hr.data("GET", f"/talent/dev/plans/{pid_ins}")
+            if pd.get("status") != "GENERATING":
+                final_ins = pd
+                break
+        counter.check(final_ins is not None and final_ins.get("status") == "NEED_MORE_EVIDENCE",
+                      "缺有效本人意愿时门禁进入 NEED_MORE_EVIDENCE（不硬编处方）", final_ins.get("status") if final_ins else None)
+        if final_ins:
+            counter.check(isinstance(final_ins.get("missingEvidence"), list) and len(final_ins["missingEvidence"]) >= 1,
+                          "返回明确缺失材料清单 missingEvidence")
+            dg = final_ins.get("discussionGuide")
+            counter.check(isinstance(dg, list) and len(dg) >= 1, "返回发展沟通访谈提纲（discussionGuide 数组）")
+            st = str(final_ins.get("status"))
+            counter.check(st == "NEED_MORE_EVIDENCE", "证据不足状态不可直接确认定稿前置检查")
+            r_confirm_ins = hr.call("POST", f"/talent/dev/plans/{pid_ins}/confirm",
+                                    body={"expectedVersion": final_ins["version"], "shareWithEmployee": True}, expect_code=None)
+            counter.check(r_confirm_ins.get("code") == 46004, "NEED_MORE_EVIDENCE 状态确认定稿被拒（46004）", r_confirm_ins)
 
     counter.section("D04 本人意愿提交、防伪造 employeeId 与版本历史")
     ensure_official_eval_for_emp(hr, reviewer, emp_no, own_emp_id, counter)
@@ -149,6 +140,7 @@ def main() -> int:
     gp = biz.call("POST", "/talent/dev/plans", body={"employeeId": own_emp_id, "targetPositionId": pos_id}, expect_code=None)
     counter.check(gp.get("code") == 0, "管理者触发生成员工发展建议草稿成功", gp.get("message"))
     plan_id = int((gp.get("data") or {}).get("id")) if gp.get("code") == 0 else 0
+    record_ids(planId=plan_id,employeeId=own_emp_id,wishId=int(w2.get("wishId") or w2["id"]))
     plan = None
     for _ in range(60):
         time.sleep(3)
@@ -242,4 +234,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from gj_run import run_stage
+    raise SystemExit(run_stage(main, 'g4'))

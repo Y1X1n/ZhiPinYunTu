@@ -93,10 +93,15 @@ def flatten_orgs(nodes: list[dict[str, Any]], out: dict[str, int] | None = None)
 
 
 def bootstrap(base_url: str) -> dict[str, Any]:
+    demo_users = list(DEMO_USERS)
+    isolated = os.environ.get("GJ_STAGE") == "bootstrap" and bool(os.environ.get("GJ_PRIVATE"))
+    if isolated:
+        # Synthetic six-person fixture only. The department reviewer must remain out of scope.
+        demo_users.append(("reviewer2", "13988000006", "周复核（合成）"))
     api = ApiClient(base_url)
     try:
         accounts: dict[str, dict[str, Any]] = {}
-        for key, phone, nickname in DEMO_USERS:
+        for key, phone, nickname in demo_users:
             token, uid = login_or_register(api, phone, nickname)
             accounts[key] = {"phone": phone, "nickname": nickname, "token": token, "userId": uid}
             print(f"[ok] account {nickname} phone={phone} uid={uid}")
@@ -133,7 +138,7 @@ def bootstrap(base_url: str) -> dict[str, Any]:
             raise RuntimeError(f"演示企业认证未通过，当前状态 {cert_status}")
         print(f"[ok] demo company approved companyId={company_id}")
 
-        for key, _, _ in DEMO_USERS[1:]:
+        for key, _, _ in demo_users[1:]:
             api.call("POST", "/api/company/members", token=owner_token,
                      body={"phone": accounts[key]["phone"]}, allow_codes=(30010,))
         api.call("POST", "/api/talent/me/initialize-owner", token=owner_token, body={})
@@ -171,6 +176,8 @@ def bootstrap(base_url: str) -> dict[str, Any]:
             ("reviewer", "REVIEWER", None, [], "GJ0004"),
             ("bizApprover", "BIZ_MANAGER", org_map.get("RS"), ["inv:approve"], "GJ0005"),
         ]
+        if isolated:
+            role_specs.append(("reviewer2", "REVIEWER", None, [], "GJ0006"))
         for key, role_code, scope_org_id, extra_perms, emp_no in role_specs:
             target_uid = accounts[key]["userId"]
             employee_id = emp_map.get(emp_no)
@@ -201,11 +208,11 @@ def bootstrap(base_url: str) -> dict[str, Any]:
                 "extraPermissions": extra_perms,
                 "enabled": True,
             })
-        print("[ok] all 5 demo member roles assigned")
+        print(f"[ok] {len(role_specs)} demo member roles assigned")
 
         # 重新登录刷新并校验 /me/context
         result_accounts: dict[str, Any] = {}
-        for key, phone, _ in DEMO_USERS:
+        for key, phone, _ in demo_users:
             token, uid = login_or_register(api, phone, accounts[key]["nickname"])
             ctx = api.call("GET", "/api/talent/me/context", token=token)
             accounts[key]["token"] = token
@@ -217,7 +224,14 @@ def bootstrap(base_url: str) -> dict[str, Any]:
         out = {"baseUrl": base_url.rstrip("/"), "companyId": company_id, "adminToken": admin_token, "accounts": result_accounts}
         temp_dir = Path(os.environ.get("TEMP") or os.environ.get("TMP") or "/tmp")
         target = temp_dir / "zpy_guojin_demo.json"
-        target.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+        from gj_run import save, record_ids, private
+        save(target, out)
+        if os.environ.get("GJ_STAGE") == "bootstrap":
+            record_ids(companyId=int(company_id))
+            if len(result_accounts) != len(demo_users) or any(
+                    int(a["context"]["companyId"]) != int(company_id) for a in result_accounts.values()):
+                raise RuntimeError("bootstrap role/company mismatch")
+            save(private("cases.json"), [dict(id="ISOLATED", assertions=len(result_accounts), status="PASS")])
         print(f"[done] context saved to {target}")
         return out
     finally:

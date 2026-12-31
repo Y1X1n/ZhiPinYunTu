@@ -1,11 +1,16 @@
 package com.zhipinyuntu.talent.inventory.core.parser;
 
 import com.zhipinyuntu.talent.inventory.core.model.RawRowRecord;
+import com.zhipinyuntu.talent.inventory.core.model.ProjectFields;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipEntry;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
 import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.DateUtil;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
@@ -86,6 +91,7 @@ public class InventoryParser {
 
     private void parseXlsx(byte[] data, List<RawRowRecord> allRows, Map<String, Integer> rowCounts,
                            List<String> ignoredColumns, int[] ignoredCells) throws Exception {
+        checkExpandedSize(data);
         DataFormatter fmt = new DataFormatter(Locale.CHINA);
         try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(data))) {
             for (int s = 0; s < wb.getNumberOfSheets(); s++) {
@@ -120,9 +126,6 @@ public class InventoryParser {
                 String entity = detectEntity(sheetName, keys, "");
                 List<RawRowRecord> sheetRecords = new ArrayList<>();
                 for (int r = headerRowIdx + 1; r <= sheet.getLastRowNum(); r++) {
-                    if (sheetRecords.size() > MAX_SHEET_ROWS) {
-                        throw new InventoryParseException(45006, "单表数据行数超过上限（20000 行），请拆分后再导入");
-                    }
                     Row row = sheet.getRow(r);
                     if (row == null) {
                         continue;
@@ -146,15 +149,23 @@ public class InventoryParser {
                         if (key == null || key.isBlank()) {
                             continue;
                         }
-                        if (rawMap.containsKey(key) && !val.isBlank()) {
+                        if (!rawMap.getOrDefault(key, "").isBlank()) {
                             continue;
                         }
                         rawMap.put(key, val);
-                        parsedMap.put(key, parseValue(key, val));
+                        Cell cell = row.getCell(c);
+                        if (("start_date".equals(key) || "end_date".equals(key)) && cell != null
+                                && cell.getCellType() == CellType.NUMERIC && DateUtil.isCellDateFormatted(cell)) {
+                            // 保留原表显示值，按 Excel 日期系统解析，避免地区格式导致合法日期被误报。
+                            parsedMap.put(key, cell.getLocalDateTimeCellValue().toLocalDate().toString());
+                        } else {
+                            parsedMap.put(key, parseValue(key, val));
+                        }
                     }
                     if (!anyNonBlank || entity == null) {
                         continue;
                     }
+                    checkRowLimit(sheetRecords.size());
                     sheetRecords.add(new RawRowRecord(entity, sheetName, r + 1, buildBizKey(entity, parsedMap), rawMap, parsedMap));
                 }
                 allRows.addAll(sheetRecords);
@@ -167,11 +178,11 @@ public class InventoryParser {
                               List<String> ignoredColumns, int[] ignoredCells) throws Exception {
         CSVFormat format = CSVFormat.DEFAULT.builder().setSkipHeaderRecord(false).setIgnoreEmptyLines(false).build();
         try (CSVParser parser = format.parse(new java.io.StringReader(text))) {
-            List<CSVRecord> records = parser.getRecords();
-            if (records.isEmpty()) {
+            var records = parser.iterator();
+            if (!records.hasNext()) {
                 return;
             }
-            CSVRecord headerRec = records.get(0);
+            CSVRecord headerRec = records.next();
             int cols = headerRec.size();
             List<String> rawHeaders = new ArrayList<>();
             List<String> keys = new ArrayList<>();
@@ -188,11 +199,8 @@ public class InventoryParser {
             }
             String entity = detectEntity(fileName == null ? "CSV" : fileName, keys, "");
             List<RawRowRecord> csvRecords = new ArrayList<>();
-            for (int i = 1; i < records.size(); i++) {
-                if (csvRecords.size() > MAX_SHEET_ROWS) {
-                    throw new InventoryParseException(45006, "单表数据行数超过上限（20000 行），请拆分后再导入");
-                }
-                CSVRecord rec = records.get(i);
+            while (records.hasNext()) {
+                CSVRecord rec = records.next();
                 Map<String, String> rawMap = new LinkedHashMap<>();
                 Map<String, Object> parsedMap = new LinkedHashMap<>();
                 boolean anyNonBlank = false;
@@ -211,7 +219,7 @@ public class InventoryParser {
                     if (key == null || key.isBlank()) {
                         continue;
                     }
-                    if (rawMap.containsKey(key) && !val.isBlank()) {
+                    if (!rawMap.getOrDefault(key, "").isBlank()) {
                         continue;
                     }
                     rawMap.put(key, val);
@@ -220,11 +228,39 @@ public class InventoryParser {
                 if (!anyNonBlank) {
                     continue;
                 }
+                checkRowLimit(csvRecords.size());
                 csvRecords.add(new RawRowRecord(entity == null ? "EMPLOYEE" : entity, fileName == null ? "CSV" : fileName,
-                        i + 1, buildBizKey(entity == null ? "EMPLOYEE" : entity, parsedMap), rawMap, parsedMap));
+                        Math.toIntExact(rec.getRecordNumber()), buildBizKey(entity == null ? "EMPLOYEE" : entity, parsedMap), rawMap, parsedMap));
             }
             allRows.addAll(csvRecords);
             rowCounts.merge(entity == null ? "EMPLOYEE" : entity, csvRecords.size(), Integer::sum);
+        }
+    }
+
+    // Bound work before constructing the POI object graph. Do not change process-wide POI settings.
+    static void checkExpandedSize(byte[] data) throws java.io.IOException {
+        final long mib = 1024L * 1024;
+        byte[] buffer = new byte[16384];
+        long total = 0;
+        int parts = 0;
+        try (var zip = new ZipInputStream(new ByteArrayInputStream(data))) {
+            for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
+                if (++parts > 2048) throw new InventoryParseException(60005, "工作簿组件过多，请拆分导入");
+                long size = 0;
+                for (int n; (n = zip.read(buffer)) != -1; ) {
+                    size += n;
+                    total += n;
+                    if (size > 24 * mib || total > 48 * mib) {
+                        throw new InventoryParseException(60005, "工作簿展开后过大，请拆分导入");
+                    }
+                }
+            }
+        }
+    }
+
+    private static void checkRowLimit(int acceptedRows) {
+        if (acceptedRows >= MAX_SHEET_ROWS) {
+            throw new InventoryParseException(45006, "单表数据行数超过上限（20000 行），请拆分后再导入");
         }
     }
 
@@ -287,12 +323,12 @@ public class InventoryParser {
             "is_key_position", "authorized_headcount", "reported_headcount", "min_successors",
             "candidate_employee_no", "readiness", "nomination_source", "project_code", "project_name",
             "project_type", "role_in_project", "start_date", "end_date", "outcome_summary", "skill_tags",
-            "control_headcount", "reported_high_potential_pct");
+            "control_headcount", "reported_high_potential_pct", "reported_share_pct");
 
     private static String detectEntity(String sheetOrFileName, List<String> keys, String fallback) {
         String name = sheetOrFileName == null ? "" : sheetOrFileName;
         Set<String> ks = keys.stream().filter(k -> k != null && !k.startsWith("extra:")).collect(java.util.stream.Collectors.toSet());
-        if (ks.contains("reported_high_potential_pct") || ks.contains("control_headcount") || name.contains("汇总控制")) {
+        if (ks.contains("reported_share_pct") || ks.contains("reported_high_potential_pct") || ks.contains("control_headcount") || name.contains("汇总控制")) {
             return "CONTROL_SUM";
         }
         if (name.contains("员工底表") || name.contains("花名册")) {
@@ -383,24 +419,18 @@ public class InventoryParser {
     }
 
     private static String buildBizKey(String entityType, Map<String, Object> p) {
+        if ("PROJECT".equals(entityType)) {
+            String error = ProjectFields.lengthError(p);
+            if (error != null) throw new InventoryParseException(45011, error);
+        }
         switch (entityType) {
-            case "EMPLOYEE" -> {
-                Object v = p.get("employee_no");
-                return v == null ? null : String.valueOf(v);
-            }
-            case "ESTABLISHMENT" -> {
-                Object o = p.get("org_code");
-                Object pos = p.get("position_code");
-                return (o == null ? "" : o) + "|" + (pos == null ? "" : pos);
+            case "EMPLOYEE", "ESTABLISHMENT", "PROJECT" -> {
+                return RawRowRecord.identity(entityType, p);
             }
             case "SUCCESSOR" -> {
                 Object pos = p.get("position_code");
                 Object emp = p.get("candidate_employee_no");
                 return (pos == null ? "" : pos) + "|" + (emp == null ? "" : emp);
-            }
-            case "PROJECT" -> {
-                Object emp = p.get("employee_no");
-                return emp == null ? null : String.valueOf(emp);
             }
             default -> {
                 Object o = p.get("org_code");
@@ -466,6 +496,7 @@ public class InventoryParser {
         m.put("自报总人数", "control_headcount");
         m.put("控制人数", "control_headcount");
         m.put("自报高潜占比", "reported_high_potential_pct");
+        m.put("自报结构占比", "reported_share_pct");
         return m;
     }
 }

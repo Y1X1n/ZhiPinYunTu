@@ -66,7 +66,7 @@ class InventoryCalibrationServiceTest {
     @Test
     void listCalibrationsReturnsCamelCaseWithParsedAttachmentList() throws Exception {
         when(guard.require(TalentPermissionCatalog.INV_VIEW)).thenReturn(ctx(true, List.of()));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("CALIBRATING", 3L, null)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("CALIBRATING", 3L, null)));
         CalibrationInfo info = new CalibrationInfo(1L, "E001", "B", "MEDIUM", null, "A", "HIGH", null,
                 "EVIDENCE_SUPPLEMENT", "理由详细说明十个字以上够长度", "依据说明十个字以上满足要求",
                 "[\"talent/evidence/1/a.pdf\"]", 2L, "2026-12-01", "2026-12-02", "张三", "投行部");
@@ -86,7 +86,7 @@ class InventoryCalibrationServiceTest {
     @Test
     void listCalibrationsRejectsCrossOrgAccessWith20003() {
         when(guard.require(TalentPermissionCatalog.INV_VIEW)).thenReturn(ctx(false, List.of(50L)));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("CALIBRATING", 3L, 60L)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("CALIBRATING", 3L, 60L)));
 
         assertThatThrownBy(() -> service.listCalibrations(10L))
                 .isInstanceOf(BizException.class)
@@ -97,7 +97,7 @@ class InventoryCalibrationServiceTest {
     @Test
     void listCalibrationsMissingBatchThrows45001() {
         when(guard.require(TalentPermissionCatalog.INV_VIEW)).thenReturn(ctx(true, List.of()));
-        when(repository.findBatch(99L)).thenReturn(Optional.empty());
+        when(repository.findBatch(1L, 99L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.listCalibrations(99L))
                 .isInstanceOf(BizException.class)
@@ -108,7 +108,7 @@ class InventoryCalibrationServiceTest {
     @Test
     void listCalibrationsAllowsNonAllCompanyWhenScopeOrgMatches() {
         when(guard.require(TalentPermissionCatalog.INV_VIEW)).thenReturn(ctx(false, List.of(50L)));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("CALIBRATING", 3L, 50L)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("CALIBRATING", 3L, 50L)));
         when(repository.findCalibrations(10L, 2)).thenReturn(List.of());
 
         assertThat(service.listCalibrations(10L)).isEmpty();
@@ -118,7 +118,7 @@ class InventoryCalibrationServiceTest {
     void saveCalibrationLockedStatusesThrow45010() {
         for (String status : List.of("PENDING_APPROVAL", "APPROVED", "ARCHIVED")) {
             when(guard.require(TalentPermissionCatalog.INV_CALIBRATE)).thenReturn(ctx(true, List.of()));
-            when(repository.findBatch(10L)).thenReturn(Optional.of(batch(status, 3L, null)));
+            when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch(status, 3L, null)));
 
             assertThatThrownBy(() -> service.saveCalibration(10L, "E001", Map.of("proposedPerf", "A")))
                     .isInstanceOf(BizException.class)
@@ -132,7 +132,7 @@ class InventoryCalibrationServiceTest {
     @Test
     void saveCalibrationEmployeeNotInStagingThrows10002() {
         when(guard.require(TalentPermissionCatalog.INV_CALIBRATE)).thenReturn(ctx(true, List.of()));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("DATA_CHECKED", 3L, null)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("DATA_CHECKED", 3L, null)));
         when(repository.findEmployeeStagingRow(10L, 2, "NOPE")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.saveCalibration(10L, "NOPE", Map.of("proposedPerf", "A")))
@@ -146,7 +146,7 @@ class InventoryCalibrationServiceTest {
     @Test
     void saveCalibrationNonAllCompanyCannotCalibrateOtherOrgRow() {
         when(guard.require(TalentPermissionCatalog.INV_CALIBRATE)).thenReturn(ctx(false, List.of(50L)));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("DATA_CHECKED", 3L, 50L)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("DATA_CHECKED", 3L, 50L)));
         when(repository.findEmployeeStagingRow(10L, 2, "E001"))
                 .thenReturn(Optional.of(empRow("E001", "RS", "B", "MEDIUM", null)));
         when(repository.findOrgIdByCode(1L, "RS")).thenReturn(Optional.of(60L));
@@ -162,7 +162,7 @@ class InventoryCalibrationServiceTest {
     @Test
     void saveCalibrationRejectsWhenNoEffectiveChangeWith45021() {
         when(guard.require(TalentPermissionCatalog.INV_CALIBRATE)).thenReturn(ctx(true, List.of()));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("DATA_CHECKED", 3L, null)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("DATA_CHECKED", 3L, null)));
         when(repository.findEmployeeStagingRow(10L, 2, "E001"))
                 .thenReturn(Optional.of(empRow("E001", "IB", "B", "HIGH", null)));
 
@@ -191,7 +191,7 @@ class InventoryCalibrationServiceTest {
     @Test
     void saveCalibrationE2eNegativeShortDetailAndEmptyEvidenceThrows45021() {
         when(guard.require(TalentPermissionCatalog.INV_CALIBRATE)).thenReturn(ctx(true, List.of()));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("CALIBRATING", 3L, null)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("CALIBRATING", 3L, null)));
         when(repository.findEmployeeStagingRow(10L, 2, "E001"))
                 .thenReturn(Optional.of(empRow("E001", "IB", "B", "MEDIUM", null)));
 
@@ -208,7 +208,7 @@ class InventoryCalibrationServiceTest {
     @Test
     void saveCalibrationInvalidReasonCodeOrShortEvidenceThrows45021() {
         when(guard.require(TalentPermissionCatalog.INV_CALIBRATE)).thenReturn(ctx(true, List.of()));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("CALIBRATING", 3L, null)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("CALIBRATING", 3L, null)));
         when(repository.findEmployeeStagingRow(10L, 2, "E001"))
                 .thenReturn(Optional.of(empRow("E001", "IB", "B", "MEDIUM", null)));
 
@@ -233,7 +233,7 @@ class InventoryCalibrationServiceTest {
     @Test
     void saveCalibrationRejectsInvalidAttachmentKeyWith10002() {
         when(guard.require(TalentPermissionCatalog.INV_CALIBRATE)).thenReturn(ctx(true, List.of()));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("CALIBRATING", 3L, null)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("CALIBRATING", 3L, null)));
         when(repository.findEmployeeStagingRow(10L, 2, "E001"))
                 .thenReturn(Optional.of(empRow("E001", "IB", "B", "MEDIUM", null)));
 
@@ -255,7 +255,7 @@ class InventoryCalibrationServiceTest {
     @Test
     void saveCalibrationUpsertsServerBaseValuesAndMovesRejectedToCalibrating() {
         when(guard.require(TalentPermissionCatalog.INV_CALIBRATE)).thenReturn(ctx(true, List.of()));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("REJECTED", 4L, null)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("REJECTED", 4L, null)));
         when(repository.findEmployeeStagingRow(10L, 2, "E001"))
                 .thenReturn(Optional.of(empRow("E001", "IB", "B", "HIGH", null)));
         when(repository.markBatchCalibrating(10L)).thenReturn(1);
@@ -290,7 +290,7 @@ class InventoryCalibrationServiceTest {
     @Test
     void saveCalibrationDraftImportWithStagingRowAllowedAndMovesToCalibrating() {
         when(guard.require(TalentPermissionCatalog.INV_CALIBRATE)).thenReturn(ctx(true, List.of()));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("DRAFT_IMPORT", 1L, null)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("DRAFT_IMPORT", 1L, null)));
         when(repository.findEmployeeStagingRow(10L, 2, "E001"))
                 .thenReturn(Optional.of(empRow("E001", "IB", "B", "LOW", "READY_1Y")));
         when(repository.markBatchCalibrating(10L)).thenReturn(1);
@@ -310,7 +310,7 @@ class InventoryCalibrationServiceTest {
     @Test
     void saveCalibrationOnAlreadyCalibratingKeepsBatchVersion() {
         when(guard.require(TalentPermissionCatalog.INV_CALIBRATE)).thenReturn(ctx(true, List.of()));
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("CALIBRATING", 6L, null)));
+        when(repository.findBatch(1L, 10L)).thenReturn(Optional.of(batch("CALIBRATING", 6L, null)));
         when(repository.findEmployeeStagingRow(10L, 2, "E001"))
                 .thenReturn(Optional.of(empRow("E001", "IB", "B", "MEDIUM", null)));
 

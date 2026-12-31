@@ -1,0 +1,101 @@
+Guojin local verification • 7e110690075a4492e653a1d0bd3b402ae83cc5ef
+Maven 12 modules, 2093 tests, failures=0 errors=0 skipped=0, talent=407
+Runner • intentional negative cases included
+Ran 42 tests in 0.048s
+OK
+AI • local ONNX and isolated Milvus
+Fresh Milvus gjtest-002a35a1abc56f1d-milvus network=none
+85 passed in 26.24s
+PASS two unrelated recruitment vectors unchanged
+Frontend • Node v24.15.0
+apps/h5-web build$ vue-tsc --noEmit && vite build
+apps/admin-web build$ vue-tsc --noEmit && vite build
+apps/h5-web build: Done
+apps/hr-web build$ vue-tsc --noEmit && vite build
+apps/admin-web build: Done
+apps/hr-web build: Done
+STAR • development samples and browser checks
+STAR SUMMARY n=30 exact=30 targetHit=24/24 targetMissing=0 extraCases=0 controlHit=0/6
+PASS exact frozen reference and 6 invalid drawer cases
+PASS independent action statuses, deadlines, reversed history, legacy and employee isolation
+PASS RAW 120 rows / 119 eligible; exclusions visible; official disabled
+PASS DEDUP_PREVIEW 118 rows / 118 eligible; 1 duplicate and 1 blank explained
+PASS delayed draft response cannot replace RAW
+PASS coach weighted score 65 and discrepancy warning
+PASS PARTIAL warning and frozen gap visible
+PASS approved fixture: official mode displays 120 employees without inferring nomination gaps
+PASS manager and employee pages: one overdue, one done, feedback linked with no status fields
+PASS no external requests or uncaught browser exceptions
+PostgreSQL • synthetic data and adapters, separate from gateway timings
+Fresh database gjtest-80c3d27916354454-postgres network=none, CPU=3, heap=1024MiB
+postgres (PostgreSQL) 16.16
+PASS Flyway V1 to V6 on blank PostgreSQL
+PASS H1 old rates 2/10 and new nested 7, stale input before/after DONE leaves metrics unchanged
+PASS H1 missing/partial transcript rejected, no score, restored two turns and completed once
+PASS H1 timeout race, fresh and retried tasks protected, failed-delivery audit once, DONE protected
+PASS H1 created session with mixed weights, rule changed, bad callback, retry, stale ignored, DONE 40.0, unique audits
+PASS H1 offline missing rule and invalid callback failed with audits, both retried, stale ignored
+PASS E04 double approval 2 responses, 1 approval, 1 audit, 120 unique evaluations; self, withdrawal, stale, hash, scope rejected
+PASS E04/E05 rollback at audit, retry, two approved sources per project, changed project rejected; projects=30
+PASS G01/G02 legacy + same-event race + conflicting completions + reopen + employee feedback: 5 rows, 5 audits, immutable draft
+PASS D03 real offline generation, 16 combinations: 12 insufficient rejected, 3 partial, 1 sufficient
+PASS D01/D03/D04 invalid ref, two writers, one conflict, confirmed unchanged original, self and unrelated views, export, summary-only
+PASS L6 project groups with unique, conflicting and absent roster departments
+PASS E01/E02/F03 sizes 49/50/51, 35 visible IB rows, hidden counts, old array read, large group rollback, RAW 120/119 and preview 118
+PASS H2 dates on insert, conflict and missing date rejected, locked recheck rolls back, plan snapshots dates and approvedBatchIds
+PASS H2 SELF unverified, submit unchanged, approve verified same ID, development lineage and scope
+E03 sha256=2f510744d6b99fc2c7d6e189b943fb5bc373f7525d6b81842984f07180cfbe9e bytes=88808 rows=2000/200/500; file and identity adapters mocked, no transport
+E03 batch=15 warmup=true ms=432 sqlCalls=30 sqlMs=74.7
+E03 batch=16 warmup=true ms=365 sqlCalls=30 sqlMs=82.8
+E03 batch=17 warmup=true ms=361 sqlCalls=30 sqlMs=110.2
+E03 batch=18 warmup=false ms=353 sqlCalls=30 sqlMs=94.3
+E03 batch=19 warmup=false ms=279 sqlCalls=30 sqlMs=89.9
+E03 batch=20 warmup=false ms=272 sqlCalls=30 sqlMs=101.6
+E03 batch=21 warmup=false ms=271 sqlCalls=30 sqlMs=101.0
+E03 batch=22 warmup=false ms=264 sqlCalls=30 sqlMs=79.6
+E03 batch=23 warmup=false ms=238 sqlCalls=30 sqlMs=77.9
+E03 batch=24 warmup=false ms=254 sqlCalls=30 sqlMs=85.2
+E03 batch=25 warmup=false ms=218 sqlCalls=30 sqlMs=80.2
+E03 batch=26 warmup=false ms=230 sqlCalls=30 sqlMs=79.8
+E03 batch=27 warmup=false ms=225 sqlCalls=30 sqlMs=86.8
+E03 batch=28 warmup=false ms=255 sqlCalls=30 sqlMs=91.1
+E03 batch=29 warmup=false ms=220 sqlCalls=30 sqlMs=81.2
+E03 batch=30 warmup=false ms=221 sqlCalls=30 sqlMs=80.3
+E03 batch=31 warmup=false ms=236 sqlCalls=30 sqlMs=83.1
+E03 batch=32 warmup=false ms=223 sqlCalls=30 sqlMs=87.1
+E03 batch=33 warmup=false ms=206 sqlCalls=30 sqlMs=79.3
+E03 batch=34 warmup=false ms=219 sqlCalls=30 sqlMs=79.3
+E03 batch=35 warmup=false ms=211 sqlCalls=30 sqlMs=76.2
+E03 batch=36 warmup=false ms=238 sqlCalls=30 sqlMs=95.0
+E03 batch=37 warmup=false ms=237 sqlCalls=30 sqlMs=100.7
+E03 measured=20 p95Ms=279 peakHeapMiB=413
+PASS E01/E02 20000 R02 / 0 inline IDs / 200 ordered pages, oversized rollback 45006, totalMs=9968 peakHeapMiB=557
+PASS B02/B03 Java DTOs + PG lookup, latest-3 blocked, exact historical sources verified, wrong revision rejected, assertions= 23
+Additional reproductions • local service code and test doubles
+OBSERVED type=numeric source=frozen valid=true trial=40.0 effective=[40, 15, 15, 15, 15] noWeight=40.0 explicit=40.0
+OBSERVED type=numeric source=legacy valid=true trial=40.0 effective=[40, 15, 15, 15, 15] noWeight=40.0 explicit=40.0
+OBSERVED type=text source=frozen valid=true trial=40.0 effective=[40, 15, 15, 15, 15] noWeight=40.0 explicit=40.0
+OBSERVED type=text source=legacy valid=true trial=40.0 effective=[40, 15, 15, 15, 15] noWeight=40.0 explicit=40.0
+OBSERVED type=spaced source=frozen valid=true trial=40.0 effective=[40, 15, 15, 15, 15] noWeight=40.0 explicit=40.0
+OBSERVED type=spaced source=legacy valid=true trial=40.0 effective=[40, 15, 15, 15, 15] noWeight=40.0 explicit=40.0
+OBSERVED type=mixed source=frozen valid=true trial=40.0 effective=[40, 15, 15, 15, 15] noWeight=40.0 explicit=40.0
+OBSERVED type=mixed source=legacy valid=true trial=40.0 effective=[40, 15, 15, 15, 15] noWeight=40.0 explicit=40.0
+OBSERVED sync-throw finish=REPORT_FAILED recovered=REPORT_FAILED retry=GENERATING_REPORT sends=2 failWrites=1 retryWrites=1 newTask=true
+OBSERVED async-failure finish=GENERATING_REPORT recovered=REPORT_FAILED retry=GENERATING_REPORT sends=2 failWrites=1 retryWrites=1 newTask=true
+OBSERVED no-callback finish=GENERATING_REPORT recovered=REPORT_FAILED retry=GENERATING_REPORT sends=2 failWrites=1 retryWrites=1 newTask=true
+OBSERVED failed-callback finish=GENERATING_REPORT recovered=REPORT_FAILED retry=GENERATING_REPORT sends=2 failWrites=1 retryWrites=1 newTask=true
+OBSERVED sample start=2025-01-10 end=2025-11-20
+OBSERVED approval comparison unchanged ACCEPT
+OBSERVED approval comparison start+1 REJECT(45020)
+OBSERVED approval comparison end+1 REJECT(45020)
+OBSERVED approval comparison no-end REJECT(45020)
+OBSERVED approval comparison new-name REJECT(45020)
+OBSERVED tags 原本预期提升多少 [T_GOAL]
+OBSERVED tags 预计上线后提升多少 [T_GOAL]
+OBSERVED tags 预期转化率提升多少 [T_GOAL]
+OBSERVED tags 上线后预计提升多少 [T_GOAL]
+OBSERVED tags 原本预期是多少 [T_GOAL]
+OBSERVED tags 实际提升了多少 [R_QUANTIFIED_RESULT]
+OBSERVED tags 原本预期是多少，实际提升了多少 [T_GOAL, R_QUANTIFIED_RESULT]
+OBSERVED non-assertion error after 0 checks -> passed,failed (0, 0)
+OBSERVED non-assertion error after 3 checks -> passed,failed (3, 0)

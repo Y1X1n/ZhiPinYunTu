@@ -6,6 +6,7 @@ import type { FormInstance, FormRules } from 'element-plus';
 import { ApiError, clearAuth, login, register, setAuth } from '@zpy/shared';
 import type { UserRole } from '@zpy/shared';
 import ForgotPasswordDialog from '../components/ForgotPasswordDialog.vue';
+import { demoBuild as showDemoFill } from '../components/talent/delivery';
 import { getTalentContext } from '../api/talentMember';
 
 /**
@@ -16,16 +17,17 @@ import { getTalentContext } from '../api/talentMember';
  * - 忘记密码入口（ACC-06 / M8）：打开 ForgotPasswordDialog（验证码找回密码，成功后回填账号）。
  */
 const EXPECTED_ROLE: UserRole = 'HR';
-const showDemoFill = import.meta.env.VITE_DEMO_LOGIN_FILL !== 'false';
-const demoAccounts = [
+
+const demoAccounts = showDemoFill ? [
   { label: '王人力 · HR管理', phone: '13988000001' },
   { label: '李投行 · 业务主管', phone: '13988000002' },
   { label: '张面试 · 面试官/员工', phone: '13988000003' },
   { label: '赵复核 · 审批人', phone: '13988000004' },
   { label: '陈研究 · 主管兼审批', phone: '13988000005' },
-];
+] : [];
 
 function fillDemoAccount(phone: string): void {
+  if (!showDemoFill) return;
   form.phone = phone;
   form.password = 'Zpy@123456';
   errorMessage.value = '';

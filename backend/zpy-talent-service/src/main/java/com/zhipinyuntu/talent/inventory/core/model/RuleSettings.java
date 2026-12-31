@@ -26,8 +26,9 @@ public record RuleSettings(boolean enabled, String severity, Map<String, Object>
         m.put("R05_REPORTED_HEADCOUNT_MISMATCH", new RuleSettings(true, "BLOCKER", Map.of()));
         m.put("R06_TOTAL_HEADCOUNT_MISMATCH", new RuleSettings(true, "WARNING", Map.of()));
         m.put("R07_RATIO_OUT_OF_RANGE", new RuleSettings(true, "WARNING",
-                Map.of("highPotentialMaxPct", 20.0, "perfAboveAMaxPct", 30.0, "highPotentialMinPct", 0.0)));
-        m.put("R08_RATIO_SUM_OR_SELF_REPORT_MISMATCH", new RuleSettings(true, "WARNING", Map.of("ratioTolerancePct", 0.5)));
+                Map.of("highPotentialMaxPct", 20.0, "perfAboveAMaxPct", 30.0, "highPotentialMinPct", 0.0,
+                        "perfAboveAMinPct", 0.0, "lowPerfMaxPct", 100.0, "levelMaxPct", 100.0)));
+        m.put("R08_RATIO_SUM_OR_SELF_REPORT_MISMATCH", new RuleSettings(true, "WARNING", Map.of("ratioTolerancePct", 0.1, "sumTolerancePct", 0.1)));
         m.put("R09_KEY_POSITION_SUCCESSOR_GAP", new RuleSettings(true, "WARNING",
                 Map.of("minSuccessorsPerKeyPosition", 2, "minReadyNowPerKeyPosition", 0)));
         m.put("R10_PIPELINE_STRUCTURE_GAP", new RuleSettings(true, "WARNING",
@@ -72,6 +73,14 @@ public record RuleSettings(boolean enabled, String severity, Map<String, Object>
             }
             Object p = rm.get("params");
             if (p instanceof Map<?, ?> pm) {
+                if ("R11_LOGIC_CONFLICT".equals(code) && pm.get("minLevelTenureMonthsForReadyNow") != null
+                        && !pm.containsKey("minReadyNowTenureMonths")) {
+                    params.put("minReadyNowTenureMonths", pm.get("minLevelTenureMonthsForReadyNow"));
+                }
+                if ("R08_RATIO_SUM_OR_SELF_REPORT_MISMATCH".equals(code)
+                        && pm.get("tolerancePct") != null && !pm.containsKey("ratioTolerancePct")) {
+                    params.put("ratioTolerancePct", pm.get("tolerancePct"));
+                }
                 for (Map.Entry<?, ?> entry : pm.entrySet()) {
                     params.put(String.valueOf(entry.getKey()), entry.getValue());
                 }

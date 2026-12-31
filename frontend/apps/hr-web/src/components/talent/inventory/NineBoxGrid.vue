@@ -25,9 +25,9 @@ const PERF_ROWS = [
 ];
 
 const POT_COLS = [
-  { band: 'LOW', label: '低潜力', sub: 'LOW' },
-  { band: 'MEDIUM', label: '中潜力', sub: 'MEDIUM' },
-  { band: 'HIGH', label: '高潜力', sub: 'HIGH' },
+  { band: 'LOW', label: '低潜力' },
+  { band: 'MEDIUM', label: '中潜力' },
+  { band: 'HIGH', label: '高潜力' },
 ];
 
 function findCell(perfBand: string, potentialBand: string): NineBoxCell | undefined {
@@ -115,7 +115,6 @@ function openCell(perfBand: string, potentialBand: string): void {
       </div>
       <div v-for="col in POT_COLS" :key="col.band" class="axis-col-header">
         <div class="axis-title">{{ col.label }}</div>
-        <div class="axis-sub zpy-num">{{ col.sub }}</div>
       </div>
 
       <template v-for="row in PERF_ROWS" :key="row.band">
@@ -157,7 +156,7 @@ function openCell(perfBand: string, potentialBand: string): void {
     <el-drawer
       v-model="drawerVisible"
       :title="activeCell ? `${activeCell.perfLabel || perfBandLabel(activeCell.perfBand)} × ${activeCell.potentialLabel || potentialBandLabel(activeCell.potentialBand)} · 格内员工` : '格内员工'"
-      size="520px"
+      size="min(520px, 100vw)"
       class="nine-cell-drawer"
       data-testid="nine-cell-drawer"
     >

@@ -1,0 +1,249 @@
+{
+  "environment": "gjtest-8f6306bfd7d91714",
+  "commit": "7e110690075a4492e653a1d0bd3b402ae83cc5ef",
+  "rowCounts": [
+    2000,
+    200,
+    500
+  ],
+  "sha256": "f2049cb493f5ee0c8308ebe49dcc4a86a8da4bfeb9c203eb4ec826ecef5fd3b6",
+  "bytes": 87562,
+  "batches": [
+    {
+      "id": "9",
+      "success": true,
+      "warmup": true,
+      "uploadAndProcessingMs": 554,
+      "code": 0,
+      "elapsedMs": 657,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "10",
+      "success": true,
+      "warmup": true,
+      "uploadAndProcessingMs": 444,
+      "code": 0,
+      "elapsedMs": 521,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "11",
+      "success": true,
+      "warmup": true,
+      "uploadAndProcessingMs": 394,
+      "code": 0,
+      "elapsedMs": 479,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "12",
+      "success": true,
+      "warmup": false,
+      "uploadAndProcessingMs": 371,
+      "code": 0,
+      "elapsedMs": 438,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "13",
+      "success": true,
+      "warmup": false,
+      "uploadAndProcessingMs": 339,
+      "code": 0,
+      "elapsedMs": 403,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "14",
+      "success": true,
+      "warmup": false,
+      "uploadAndProcessingMs": 384,
+      "code": 0,
+      "elapsedMs": 461,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "15",
+      "success": true,
+      "warmup": false,
+      "uploadAndProcessingMs": 370,
+      "code": 0,
+      "elapsedMs": 456,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "16",
+      "success": true,
+      "warmup": false,
+      "uploadAndProcessingMs": 355,
+      "code": 0,
+      "elapsedMs": 428,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "17",
+      "success": true,
+      "warmup": false,
+      "uploadAndProcessingMs": 357,
+      "code": 0,
+      "elapsedMs": 431,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "18",
+      "success": true,
+      "warmup": false,
+      "uploadAndProcessingMs": 350,
+      "code": 0,
+      "elapsedMs": 433,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "19",
+      "success": true,
+      "warmup": false,
+      "uploadAndProcessingMs": 358,
+      "code": 0,
+      "elapsedMs": 435,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "20",
+      "success": true,
+      "warmup": false,
+      "uploadAndProcessingMs": 370,
+      "code": 0,
+      "elapsedMs": 481,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "21",
+      "success": true,
+      "warmup": false,
+      "uploadAndProcessingMs": 414,
+      "code": 0,
+      "elapsedMs": 497,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "22",
+      "success": true,
+      "warmup": false,
+      "uploadAndProcessingMs": 538,
+      "code": 0,
+      "elapsedMs": 616,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "23",
+      "success": true,
+      "warmup": false,
+      "uploadAndProcessingMs": 408,
+      "code": 0,
+      "elapsedMs": 491,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "24",
+      "success": true,
+      "warmup": false,
+      "uploadAndProcessingMs": 404,
+      "code": 0,
+      "elapsedMs": 482,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "25",
+      "success": true,
+      "warmup": false,
+      "uploadAndProcessingMs": 379,
+      "code": 0,
+      "elapsedMs": 452,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "26",
+      "success": true,
+      "warmup": false,
+      "uploadAndProcessingMs": 366,
+      "code": 0,
+      "elapsedMs": 460,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "27",
+      "success": true,
+      "warmup": false,
+      "uploadAndProcessingMs": 329,
+      "code": 0,
+      "elapsedMs": 411,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "28",
+      "success": true,
+      "warmup": false,
+      "uploadAndProcessingMs": 420,
+      "code": 0,
+      "elapsedMs": 520,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "29",
+      "success": true,
+      "warmup": false,
+      "uploadAndProcessingMs": 343,
+      "code": 0,
+      "elapsedMs": 431,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "30",
+      "success": true,
+      "warmup": false,
+      "uploadAndProcessingMs": 374,
+      "code": 0,
+      "elapsedMs": 460,
+      "stored": 2700,
+      "issues": 0
+    },
+    {
+      "id": "31",
+      "success": true,
+      "warmup": false,
+      "uploadAndProcessingMs": 414,
+      "code": 0,
+      "elapsedMs": 499,
+      "stored": 2700,
+      "issues": 0
+    }
+  ],
+  "result": {
+    "passed": true,
+    "failed": 0,
+    "p95Ms": 520,
+    "measured": 20
+  }
+}

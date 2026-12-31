@@ -1,5 +1,8 @@
 package com.zhipinyuntu.talent.coach.service;
 
+import com.zhipinyuntu.common.error.BizException;
+import com.zhipinyuntu.common.error.CommonErrorCode;
+import com.zhipinyuntu.talent.rulecfg.RuleConfigValidator;
 import com.zhipinyuntu.talent.coach.CoachConstants;
 import com.zhipinyuntu.talent.coach.JsonSupport;
 import org.springframework.stereotype.Component;
@@ -26,7 +29,54 @@ public class CoachRuleEngine {
     // 触发标签匹配与解锁
     // ------------------------------------------------------------------
 
+    public static final String MATCHER_VERSION = "star-clause-6";
+    private static final Pattern PAUSE = Pattern.compile(
+            "^(?:请|我们|咱们|这次|这里)*(?:先不|暂不|暂时不|不用|不必|别|不再)(?:聊|谈|说|提|问|讨论|介绍|展开|回答|考虑|看)"
+            + "|^(?:等会|待会|稍后|下一轮|以后|下次|一会儿).{0,8}(?:再|我来|我们来)"
+            + "|(?:还有|剩下?|需要)(?:多少|几)(?:分钟|时间|道题|个问题).{0,8}(?:面试|聊|休息|交流|提问|结束|收尾|到点)"
+            + "|^(?:我|我们|由我|让我)(?:先|来|想|会|再)*(?:介绍|说一下|讲)");
+    private static final Pattern CONTEXT = Pattern.compile(
+            "(?:最初|当初|当时).{0,8}(?:为何|缘何|为什么)|(?:处于|正值).{0,6}(?:阶段|时期|环境)");
+    private static final Pattern TARGET = Pattern.compile("验收标准|交付标准|预期(?:值|目标|标准|指标)|(?:原本|最初|之前|当初)预期|约定|计划达到|考核要求|初始目标");
+    private static final Pattern EXPECTED_CHANGE = Pattern.compile(
+            "(?:(?:上线|改造|发布|交付)后)?(?:预期|预计|计划|目标|期望)"
+            + "(?:(?!实际|最终|结果|成效|效果|已经|但|而)[\\p{IsHan}a-zA-Z0-9\\s]){0,20}?"
+            + "(?:提升|提高|缩短|改善|增加|增长|降低|下降|减少|变化|上升|效果|成效|结果)");
+    private static final Pattern ACTION = Pattern.compile(
+            "你(?:是)?(?:如何|怎样|怎么|做了哪些)(?!看|想|评价|理解|认为)|你.{0,5}(?:亲手|亲自|独立|亲身)|哪些.{0,12}由你");
+    private static final Pattern OUTCOME = Pattern.compile(
+            "上线后|改造后|实际(?:达到|完成|值|效果)|(?:指标|业绩|任务).{0,5}完成(?:了|率|多少|情况)|变化|(?:降|升|减|增)(?:到|至|了)|缩短|改善|提升|最终|结果|成效|效果");
+
     public List<String> matchTriggerTags(String text, Map<String, List<Pattern>> extraPatterns) {
+        if (text == null || text.isBlank()) return List.of();
+        Set<String> hits = new LinkedHashSet<>();
+        for (String part : text.split("[。！？；!?;，,\\n]+")) {
+            String clause = part.strip();
+            if (clause.isBlank() || PAUSE.matcher(clause).find()) continue;
+            List<String> tags = candidateTags(clause, extraPatterns);
+            // Remove only the prospective change. A second, actual outcome can occur in the same clause.
+            var expectation = EXPECTED_CHANGE.matcher(clause);
+            boolean prospective = expectation.find();
+            boolean outcome = OUTCOME.matcher(prospective ? expectation.replaceAll("") : clause).find();
+            boolean target = prospective || TARGET.matcher(clause).find();
+            if (clause.matches(".*(?:为什么|为何).{0,5}(?:选择|选用|选了|决定选|采用).*")) tags.add("TRADEOFF");
+            if (CONTEXT.matcher(clause).find() && !tags.contains("TRADEOFF")) tags.add("S_BACKGROUND");
+            if (ACTION.matcher(clause).find()) tags.add("A_PERSONAL_ACTION");
+            if (target) tags.add("T_GOAL");
+            if (outcome) tags.add("R_QUANTIFIED_RESULT");
+            // A target KPI describes the assignment. It does not reveal the result.
+            if (!outcome && (target || tags.contains("T_GOAL") || clause.matches(".*(?:指标|验收).*"))) {
+                tags.remove("R_QUANTIFIED_RESULT");
+            }
+            if (outcome && clause.contains("指标") && !target && !clause.contains("目标")) tags.remove("T_GOAL");
+            // A bare noun is ambiguous. A follow-up about a KPI asks for the goal only.
+            if (clause.matches("(?:多少|指标|团队|介绍一下|多少呢|多少啊)")) continue;
+            hits.addAll(tags);
+        }
+        return CoachConstants.TRIGGER_TAGS.stream().filter(hits::contains).toList();
+    }
+
+    private List<String> candidateTags(String text, Map<String, List<Pattern>> extraPatterns) {
         List<String> matched = new ArrayList<>();
         if (text == null || text.isBlank()) {
             return matched;
@@ -455,22 +505,26 @@ public class CoachRuleEngine {
         return rubrics;
     }
 
+    // Use the same number grammar as the publishing validator and the trial runner.
+    // Defaults apply to absent historical fields, never to a present but invalid number.
+    private static BigDecimal configured(Map<String, Object> values, String key, Number fallback) {
+        if (!values.containsKey(key)) return RuleConfigValidator.decimal(fallback);
+        BigDecimal parsed = RuleConfigValidator.decimal(values.get(key));
+        if (parsed == null || parsed.signum() < 0) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "评分配置不是非负数 " + key);
+        }
+        return parsed;
+    }
+
     public Map<String, Object> buildRuleConfigSnapshot(String rawConfigJson, Map<String, Object> ruleMetrics,
                                                        int baseAttractionDeduction) {
         Map<String, Object> cfg = rawConfigJson != null && !rawConfigJson.isBlank()
                 ? JsonSupport.parseMap(rawConfigJson) : new LinkedHashMap<>();
-        // 兼容嵌套在 coachScore 下的旧格式
-        if (cfg.get("weights") == null && cfg.get("coachScore") instanceof Map<?, ?> nested) {
-            Map<String, Object> inner = JsonSupport.asMap(nested);
-            for (Map.Entry<String, Object> e : inner.entrySet()) {
-                cfg.putIfAbsent(e.getKey(), e.getValue());
-            }
-        }
+        cfg = RuleConfigValidator.coachFields(cfg);
         Map<String, Object> weights = new LinkedHashMap<>();
         Map<String, Object> rawWeights = JsonSupport.asMap(cfg.get("weights"));
         for (String dim : CoachConstants.DIMENSION_CODES) {
-            Object w = rawWeights.get(dim);
-            weights.put(dim, w instanceof Number ? w : CoachConstants.DEFAULT_WEIGHTS.get(dim).intValue());
+            weights.put(dim, configured(rawWeights, dim, CoachConstants.DEFAULT_WEIGHTS.get(dim)));
         }
         Map<String, Object> names = new LinkedHashMap<>();
         Map<String, Object> rawNames = JsonSupport.asMap(cfg.get("dimensionNames"));
@@ -480,19 +534,17 @@ public class CoachRuleEngine {
         Map<String, Object> anchorScores = new LinkedHashMap<>();
         Map<String, Object> rawAnchorScores = JsonSupport.asMap(cfg.get("anchorLevelScores"));
         for (String lv : List.of("1", "2", "3", "4", "5")) {
-            Object s = rawAnchorScores.get(lv);
-            anchorScores.put(lv, s instanceof Number ? s : CoachConstants.DEFAULT_ANCHOR_LEVEL_SCORES.get(lv));
+            anchorScores.put(lv, configured(rawAnchorScores, lv, CoachConstants.DEFAULT_ANCHOR_LEVEL_SCORES.get(lv)));
         }
 
         Map<String, Object> deductions = new LinkedHashMap<>();
         Map<String, Object> rawDeductions = JsonSupport.asMap(cfg.get("dimensionDeductions"));
         for (String dim : CoachConstants.DIMENSION_CODES) {
-            int base = rawDeductions.get(dim) instanceof Number n ? n.intValue() : 0;
+            BigDecimal base = configured(rawDeductions, dim, 0);
             if (dim.equals(CoachConstants.DIM_ATTRACTION_COMPLIANCE)) {
-                deductions.put(dim, Math.min(100, Math.max(0, base + baseAttractionDeduction)));
-            } else {
-                deductions.put(dim, base);
+                base = base.add(BigDecimal.valueOf(baseAttractionDeduction));
             }
+            deductions.put(dim, base.max(BigDecimal.ZERO).min(BigDecimal.valueOf(100)));
         }
 
         List<String> forbiddenPhrases = JsonSupport.toStringList(cfg.get("forbiddenLabelPhrases"));
@@ -506,24 +558,22 @@ public class CoachRuleEngine {
         snapshot.put("anchorLevelScores", anchorScores);
         snapshot.put("dimensionDeductions", deductions);
         snapshot.put("forbiddenLabelPhrases", forbiddenPhrases);
-        if (cfg.get("sensitiveDeductionPerHit") instanceof Number) {
-            snapshot.put("sensitiveDeductionPerHit", cfg.get("sensitiveDeductionPerHit"));
+        for (String key : List.of("sensitiveDeductionPerHit", "promiseDeductionPerHit")) {
+            if (cfg.containsKey(key)) snapshot.put(key, perHit(cfg, key, 10));
         }
         return snapshot;
     }
 
     public int deductionParam(String rawConfigJson, String key, int defaultValue) {
-        if (rawConfigJson != null && !rawConfigJson.isBlank()) {
-            Map<String, Object> cfg = JsonSupport.parseMap(rawConfigJson);
-            Object v = cfg.get(key);
-            if (v instanceof Number n) {
-                return Math.max(0, Math.min(100, n.intValue()));
-            }
-            if (cfg.get("compliance") instanceof Map<?, ?> m && JsonSupport.asMap(m).get(key) instanceof Number n) {
-                return Math.max(0, Math.min(100, n.intValue()));
-            }
+        return perHit(RuleConfigValidator.coachFields(JsonSupport.parseMap(rawConfigJson)), key, defaultValue);
+    }
+
+    static int perHit(Map<String, Object> cfg, String key, int defaultValue) {
+        var value = configured(cfg, key, defaultValue);
+        if (value.compareTo(BigDecimal.valueOf(100)) > 0 || value.stripTrailingZeros().scale() > 0) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "每次扣分应为 0–100 之间的整数");
         }
-        return defaultValue;
+        return value.intValueExact();
     }
 
     // ------------------------------------------------------------------

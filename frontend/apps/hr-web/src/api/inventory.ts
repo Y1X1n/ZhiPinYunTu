@@ -47,6 +47,8 @@ export interface InventoryIssue {
   detail: string;
   status: string;
   relatedRowIds?: number[];
+  relatedCount?: number;
+  relatedTruncated?: boolean;
   stagingRowId?: number | null;
   [key: string]: unknown;
 }
@@ -95,6 +97,18 @@ export function getInventoryStagingRows(id: number, params: Record<string, strin
   return get(`/talent/inventory/batches/${id}/staging-rows`, params as Record<string, QueryValue>);
 }
 
+export interface RelatedLocation {
+  stagingRowId: number;
+  sheetName: string;
+  rowIndex: number;
+}
+
+export function getRelatedInventoryRows(id: number, issueId: number, revision: number, page: number):
+  Promise<{ revision: number; total: number; items: RelatedLocation[] }> {
+  return get('/talent/inventory/batches/' + id + '/issues/' + issueId + '/related-rows',
+    { revision, page, pageSize: 50 });
+}
+
 export function getInventoryIssues(id: number, params: Record<string, string | number | undefined> = {}): Promise<PageResult<InventoryIssue>> {
   return get(`/talent/inventory/batches/${id}/issues`, params as Record<string, QueryValue>);
 }
@@ -103,7 +117,7 @@ export function ackInventoryIssue(id: number, issueId: number, handleNote: strin
   return post(`/talent/inventory/batches/${id}/issues/${issueId}/ack`, { handleNote, expectedVersion });
 }
 
-export function getInventoryStats(id: number, mode: 'RAW' | 'CALIBRATION_DRAFT' | 'OFFICIAL' = 'RAW'): Promise<Record<string, unknown>> {
+export function getInventoryStats(id: number, mode: 'RAW' | 'DEDUP_PREVIEW' | 'CALIBRATION_DRAFT' | 'OFFICIAL' = 'RAW'): Promise<Record<string, unknown>> {
   return get(`/talent/inventory/batches/${id}/stats`, { mode });
 }
 

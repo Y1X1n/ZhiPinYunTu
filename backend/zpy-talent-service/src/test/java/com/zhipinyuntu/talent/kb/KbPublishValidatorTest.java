@@ -106,4 +106,15 @@ class KbPublishValidatorTest {
         assertTrue(errors.stream().anyMatch(e -> e.contains("actionType")));
         assertTrue(errors.stream().anyMatch(e -> e.contains("targetDimensions")));
     }
+
+    @Test
+    void rejectOutOfRangeSingleWeightAndNestedFractionEvenIfTotalIsWithinTolerance() {
+        var cfg = DefaultRuleConfigs.coachScore();
+        cfg.put("compliance",Map.of("promiseDeductionPerHit",2.5));
+        assertTrue(validator.validate(seedRows(), cfg).stream().anyMatch(x -> x.contains("promiseDeductionPerHit")));
+        cfg.remove("compliance");
+        cfg.put("weights",Map.of("COVERAGE",100.01,"STAR_PROBE",0,"QUESTION_QUALITY",0,
+                "ANCHOR_FEEDBACK",0,"ATTRACTION_COMPLIANCE",0));
+        assertTrue(validator.validate(seedRows(), cfg).stream().anyMatch(x -> x.contains("COVERAGE")));
+    }
 }

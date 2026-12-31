@@ -617,7 +617,7 @@ class InventoryImportServiceTest {
         when(repo.findIssueRow(10L, 42L, 9L)).thenReturn(new HashMap<>(Map.of(
                 "id", 9L, "severity", "WARNING", "status", "ACKNOWLEDGED")));
         Map<String, Object> item = Map.of("id", 9L, "status", "ACKNOWLEDGED");
-        when(repo.findIssueItemById(9L)).thenReturn(item);
+        when(repo.findIssueItemById(9L, true)).thenReturn(item);
 
         Map<String, Object> res = service.ackIssue(42L, 9L, Map.of("handleNote", "重复提交的旧说明", "expectedVersion", 1));
         assertEquals("ACKNOWLEDGED", res.get("status"));
@@ -634,7 +634,7 @@ class InventoryImportServiceTest {
                 "id", 9L, "severity", "WARNING", "status", "OPEN")));
         when(repo.touchBatchVersion(42L, 2L)).thenReturn(1);
         Map<String, Object> item = Map.of("id", 9L, "status", "ACKNOWLEDGED", "ruleCode", "R07_RATIO_OUT_OF_RANGE");
-        when(repo.findIssueItemById(9L)).thenReturn(item);
+        when(repo.findIssueItemById(9L, true)).thenReturn(item);
 
         Map<String, Object> res = service.ackIssue(42L, 9L, Map.of("handleNote", "已核对属于正常业务波动", "expectedVersion", 2));
         assertEquals("ACKNOWLEDGED", res.get("status"));
@@ -657,14 +657,16 @@ class InventoryImportServiceTest {
     }
 
     @Test
-    void statsThreeModesUseDifferentSourcesAndCalculatorModes() {
+    void statsFourModesUseDifferentSourcesAndCalculatorModes() {
         when(guard.require(TalentPermissionCatalog.INV_VIEW)).thenReturn(allCtx());
         when(repo.findBatch(10L, 42L)).thenReturn(batchRow("APPROVED", 1, 4L, null));
 
         Map<String, Object> raw = service.stats(42L, "RAW");
         assertEquals("RAW", raw.get("mode"));
         verify(repo).loadRawRows(42L, 1, null);
-        verify(repo).findCalibrations(10L, 42L, 1);
+        assertEquals("DEDUP_PREVIEW", service.stats(42L, "dedup_preview").get("mode"));
+        verify(repo, never()).findCalibrations(10L, 42L, 1);
+        verify(repo, never()).findOfficialEvalRows(10L, 42L);
 
         when(repo.findCalibrations(10L, 42L, 1)).thenReturn(List.of(Map.of("employeeRowKey", "E001", "proposedPerf", "S")));
         Map<String, Object> draft = service.stats(42L, "CALIBRATION_DRAFT");
@@ -878,5 +880,80 @@ class InventoryImportServiceTest {
         assertEquals(1L, issues.get(0).orgId());
         assertTrue(issues.get(0).relatedRowIdsJson().contains("1000"), issues.get(0).relatedRowIdsJson());
         assertTrue(issues.get(0).relatedRowIdsJson().contains("1001"), issues.get(0).relatedRowIdsJson());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void recheckLinksCompositeKeysWithinTheirOwnSheetEvenForLegacyProjectKeys() {
+        when(guard.require(TalentPermissionCatalog.INV_IMPORT)).thenReturn(allCtx());
+        when(repo.findBatch(10L, 42L)).thenReturn(batchRow("DATA_CHECKED", 1, 2L, null));
+        when(repo.lockBatch(10L, 42L)).thenReturn(batchRow("DATA_CHECKED", 1, 2L, null));
+        List<RawRowRecord> rows = new ArrayList<>();
+        List<Map<String, Object>> refs = new ArrayList<>();
+        List<IssueDraft> issues = new ArrayList<>();
+        for (String type : List.of("ESTABLISHMENT", "PROJECT")) {
+            for (int index : List.of(2, 3)) {
+                String stored = type.equals("PROJECT") ? "IB" : "IB|A";
+                rows.add(new RawRowRecord(type, type, index, stored, Map.of(), Map.of()));
+                refs.add(Map.of("id", 1000L + rows.size(), "entityType", type, "sheetName", type,
+                        "rowIndex", index, "bizKey", stored));
+                issues.add(new IssueDraft("R02_DUPLICATE_KEY", "BLOCKER", "FORMAT", type, type,
+                        index, "IB|A", null, "key", "IB|A", null, null, null, "重复"));
+            }
+        }
+        when(repo.loadRawRows(42L, 1, null)).thenReturn(rows);
+        when(repo.findStagingRefs(42L, 1)).thenReturn(refs);
+        when(ruleEngine.evaluate(anyList(), any(), anyMap())).thenReturn(
+                new RuleEvalResult(issues, Map.of("blockerCount", 4L), "test-hash"));
+        service.validateBatch(42L, 2L);
+        ArgumentCaptor<List<InventoryImportRepository.IssueInsert>> cap = ArgumentCaptor.forClass(List.class);
+        verify(repo).insertIssues(eq(10L), eq(42L), eq(1), eq(7L), cap.capture());
+        assertEquals(List.of("[1001,1002]", "[1001,1002]", "[1003,1004]", "[1003,1004]"),
+                cap.getValue().stream().map(InventoryImportRepository.IssueInsert::relatedRowIdsJson).toList());
+    }
+
+    @Test
+    void duplicateRowsHaveBoundedPayloadAndStableGroupId() {
+        for (int count : new int[]{49,50,51,20000}) {
+            List<IssueDraft> drafts = new ArrayList<>();
+            List<InventoryImportService.StagingLoc> rows = new ArrayList<>();
+            for (int i=0; i<count; i++) {
+                drafts.add(new IssueDraft("R02_DUPLICATE_KEY","BLOCKER","LOGIC","EMPLOYEE",
+                        "员工",i+2,"重复","IB","employee_no","重复",null,null,null,"重复"));
+                rows.add(new InventoryImportService.StagingLoc((long)count-i,"EMPLOYEE","员工",i+2,"重复"));
+            }
+            var out = service.buildIssueInserts(drafts,rows,Map.of("IB",1L),"OPEN",null);
+            assertEquals(count,out.size());
+            for (var issue : out) {
+                assertEquals(1L,issue.groupStagingId());
+                assertEquals(count,issue.groupSize());
+                assertEquals(count>50, "[]".equals(issue.relatedRowIdsJson()));
+            }
+            org.springframework.test.util.ReflectionTestUtils.setField(service,"pauseDuplicateGroups",true);
+            if (count > 50) {
+                assertEquals(45020,assertThrows(BizException.class,
+                        () -> service.buildIssueInserts(drafts,rows,Map.of("IB",1L),"OPEN",null)).getCode());
+            } else {
+                var old = service.buildIssueInserts(drafts,rows,Map.of("IB",1L),"OPEN",null).get(0);
+                org.junit.jupiter.api.Assertions.assertNull(old.groupStagingId());
+                assertEquals(old.relatedRowIdsJson(),out.get(0).relatedRowIdsJson());
+            }
+            org.springframework.test.util.ReflectionTestUtils.setField(service,"pauseDuplicateGroups",false);
+        }
+    }
+
+    @Test
+    void duplicatePagesRespectOrganizationAndRevisionEvenDuringRefresh() {
+        when(guard.require(TalentPermissionCatalog.INV_VIEW)).thenReturn(deptCtx(List.of(1L)));
+        var current = batchRow("DATA_CHECKED",2,3L,1L);
+        var next = batchRow("DATA_CHECKED",3,4L,1L);
+        when(repo.findBatch(10L,42L)).thenReturn(batchRow("DATA_CHECKED",2,3L,2L),
+                current,current,current,current,next);
+        when(repo.relatedRows(10L,42L,5L,2,1,50,false,List.of(1L))).thenReturn(Map.of("total",3L));
+        assertEquals(10002,assertThrows(BizException.class,() -> service.relatedRows(42L,5L,2,1,101)).getCode());
+        assertEquals(20003,assertThrows(BizException.class,() -> service.relatedRows(42L,5L,2,1,50)).getCode());
+        assertEquals(40004,assertThrows(BizException.class,() -> service.relatedRows(42L,5L,1,1,50)).getCode());
+        assertEquals(3L,service.relatedRows(42L,5L,2,1,50).get("total"));
+        assertEquals(40004,assertThrows(BizException.class,() -> service.relatedRows(42L,5L,2,1,50)).getCode());
     }
 }

@@ -15,6 +15,7 @@ import com.zhipinyuntu.talent.inventory.approval.InventoryApprovalRepository.Cal
 import com.zhipinyuntu.talent.inventory.approval.InventoryApprovalRepository.IssueStats;
 import com.zhipinyuntu.talent.inventory.approval.InventoryApprovalRepository.PositionRef;
 import com.zhipinyuntu.talent.inventory.approval.InventoryApprovalRepository.StagingRowInfo;
+import com.zhipinyuntu.talent.inventory.core.model.ProjectFields;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +24,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -66,7 +68,7 @@ public class InventoryApprovalFlowService {
     public Map<String, Object> submit(long batchId, Map<String, Object> rawBody) {
         TalentContext ctx = guard.require(TalentPermissionCatalog.INV_SUBMIT);
         Map<String, Object> body = rawBody == null ? Map.of() : rawBody;
-        BatchInfo batch = InventoryCalibrationService.requireBatchOf(repository, batchId);
+        BatchInfo batch = InventoryCalibrationService.requireBatchOf(repository, ctx.companyId(), batchId);
         InventoryCalibrationService.checkBatchScope(ctx, batch);
 
         String fromStatus = batch.status();
@@ -90,6 +92,8 @@ public class InventoryApprovalFlowService {
         }
 
         List<CalibrationInfo> calibrations = repository.findCalibrations(batchId, batch.currentRevision());
+        validateProjectRows(safeList(repository.findStagingRows(batchId, batch.currentRevision(), "PROJECT")));
+        validateExistingProjects(repository.matchedProjects(ctx.companyId(), batchId, batch.currentRevision()));
         String submitHash = computeSubmitHash(batch.dataHash(), calibrations);
 
         int updated = repository.casSubmitBatch(batchId, expectedVersion, ctx.userId(), submitHash);
@@ -131,7 +135,8 @@ public class InventoryApprovalFlowService {
     public Map<String, Object> withdraw(long batchId, Map<String, Object> rawBody) {
         TalentContext ctx = guard.require(TalentPermissionCatalog.INV_SUBMIT);
         Map<String, Object> body = rawBody == null ? Map.of() : rawBody;
-        BatchInfo batch = InventoryCalibrationService.requireBatchOf(repository, batchId);
+        BatchInfo batch = InventoryCalibrationService.requireBatchOf(repository, ctx.companyId(), batchId);
+        InventoryCalibrationService.checkBatchScope(ctx, batch);
 
         if (!"PENDING_APPROVAL".equals(batch.status())) {
             throw new BizException(TalentErrorCode.INV_BATCH_LOCKED);
@@ -172,9 +177,10 @@ public class InventoryApprovalFlowService {
     public Map<String, Object> approve(long batchId, Map<String, Object> rawBody) {
         TalentContext ctx = guard.require(TalentPermissionCatalog.INV_APPROVE);
         Map<String, Object> body = rawBody == null ? Map.of() : rawBody;
-        BatchInfo batch = repository.findBatchForUpdate(batchId)
+        BatchInfo batch = repository.findBatchForUpdate(ctx.companyId(), batchId)
                 .orElseThrow(() -> new BizException(TalentErrorCode.INV_BATCH_NOT_FOUND));
 
+        InventoryCalibrationService.checkBatchScope(ctx, batch);
         // 已批准批次幂等只读返回，不重复插入正式快照/流水
         if ("APPROVED".equals(batch.status())) {
             Map<String, Object> idempotent = new LinkedHashMap<>();
@@ -270,6 +276,7 @@ public class InventoryApprovalFlowService {
 
         // 项目经历同步进员工项目主档
         List<StagingRowInfo> projectRows = safeList(repository.findStagingRows(batchId, revision, "PROJECT"));
+        validateProjectRows(projectRows);
         for (StagingRowInfo row : projectRows) {
             Map<String, Object> parsed = row.parsedJson() == null ? Map.of() : row.parsedJson();
             String empNo = firstText(parsed, "employee_no", "employeeNo");
@@ -294,11 +301,27 @@ public class InventoryApprovalFlowService {
             Object tagsRaw = parsed.containsKey("skill_tags") ? parsed.get("skill_tags") : parsed.get("skillTags");
             List<Object> skillTags = normalizeSkillTags(tagsRaw);
 
-            repository.insertProject(ctx.companyId(), employeeId, truncate(projectCode, 64),
-                    truncate(strOr(projectName, "导入项目"), 120),
-                    truncate(projectType, 32), truncate(strOr(roleInProject, "参与成员"), 80),
-                    truncate(outcomeSummary, 4000), toJson(objectMapper, skillTags),
+            repository.insertProject(ctx.companyId(), employeeId, projectCode,
+                    strOr(projectName, "导入项目"),
+                    projectType, strOr(roleInProject, "参与成员"),
+                    ProjectFields.date(parsed, "start_date", "startDate"),
+                    ProjectFields.date(parsed, "end_date", "endDate"),
+                    outcomeSummary, toJson(objectMapper, skillTags),
                     batchId, ctx.userId());
+        }
+
+        // Read after insert as well. A concurrent importer may have won ON CONFLICT.
+        if (!projectRows.isEmpty()) {
+            var matches = repository.matchedProjects(ctx.companyId(), batchId, revision);
+            validateExistingProjects(matches);
+            long unverified = matches.stream().filter(m -> "UNVERIFIED".equals(m.verification())).count();
+            if (unverified > 0 && repository.verifyMatchedProjects(ctx.companyId(), batchId, revision, ctx.userId()) != unverified) {
+                throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT);
+            }
+            if (matches.size() != projectRows.size()
+                    || repository.recordProjectSources(ctx.companyId(),batchId,revision) != projectRows.size()) {
+                throw new BizException(TalentErrorCode.INV_SUBMIT_PRECONDITION_FAILED, "项目经历与导入行未能一一对应");
+            }
         }
 
         int updated = repository.casApproveBatch(batchId, expectedVersion, ctx.userId());
@@ -340,7 +363,8 @@ public class InventoryApprovalFlowService {
     public Map<String, Object> reject(long batchId, Map<String, Object> rawBody) {
         TalentContext ctx = guard.require(TalentPermissionCatalog.INV_APPROVE);
         Map<String, Object> body = rawBody == null ? Map.of() : rawBody;
-        BatchInfo batch = InventoryCalibrationService.requireBatchOf(repository, batchId);
+        BatchInfo batch = InventoryCalibrationService.requireBatchOf(repository, ctx.companyId(), batchId);
+        InventoryCalibrationService.checkBatchScope(ctx, batch);
 
         if (!"PENDING_APPROVAL".equals(batch.status())) {
             throw new BizException(TalentErrorCode.INV_BATCH_LOCKED);
@@ -395,7 +419,7 @@ public class InventoryApprovalFlowService {
 
     public List<Map<String, Object>> listApprovals(long batchId) {
         TalentContext ctx = guard.require(TalentPermissionCatalog.INV_VIEW);
-        BatchInfo batch = InventoryCalibrationService.requireBatchOf(repository, batchId);
+        BatchInfo batch = InventoryCalibrationService.requireBatchOf(repository, ctx.companyId(), batchId);
         InventoryCalibrationService.checkBatchScope(ctx, batch);
         List<ApprovalRow> rows = safeList(repository.findApprovals(batchId));
         List<Map<String, Object>> out = new ArrayList<>();
@@ -460,6 +484,46 @@ public class InventoryApprovalFlowService {
 
     private static <T> List<T> safeList(List<T> list) {
         return list == null ? List.of() : list;
+    }
+
+    private static void validateProjectRows(List<StagingRowInfo> rows) {
+        var keys = new java.util.HashSet<List<String>>();
+        for (var row : rows) {
+            Map<String,Object> parsed = row.parsedJson() == null ? Map.of() : row.parsedJson();
+            String error = ProjectFields.lengthError(parsed);
+            try {
+                var start = ProjectFields.date(parsed, "start_date", "startDate");
+                var end = ProjectFields.date(parsed, "end_date", "endDate");
+                if (start != null && end != null && end.isBefore(start)) error = "项目结束日期早于开始日期";
+            } catch (java.time.format.DateTimeParseException invalid) {
+                error = "请核对项目日期，格式为 YYYY-MM-DD";
+            }
+            String employee = firstText(parsed, "employee_no", "employeeNo");
+            String code = firstText(parsed, "project_code", "projectCode");
+            if (employee != null && code != null && !keys.add(List.of(employee, code))) {
+                error = "同一员工的项目编码重复";
+            }
+            if (error != null) throw new BizException(TalentErrorCode.INV_SUBMIT_PRECONDITION_FAILED,
+                    "暂存行 " + row.id() + " " + error);
+        }
+    }
+
+    static void validateExistingProjects(List<InventoryApprovalRepository.ProjectMatch> matches) {
+        for (var match : matches) {
+            var parsed = match.incoming();
+            List<String> diff = new ArrayList<>();
+            if (!Objects.equals(strOr(firstText(parsed,"project_name","projectName"),"导入项目"),match.name())) diff.add("名称");
+            if (!Objects.equals(firstText(parsed,"project_type","projectType"),match.type())) diff.add("类型");
+            if (!Objects.equals(strOr(firstText(parsed,"role_in_project","roleInProject"),"参与成员"),match.role())) diff.add("角色");
+            if (!Objects.equals(firstText(parsed,"outcome_summary","outcomeSummary"),match.outcome())) diff.add("成果");
+            // Missing on just one side is a conflict, including legacy rows without imported dates.
+            if (!Objects.equals(ProjectFields.date(parsed, "start_date", "startDate"), match.startDate())) diff.add("开始日期");
+            if (!Objects.equals(ProjectFields.date(parsed, "end_date", "endDate"), match.endDate())) diff.add("结束日期");
+            var tags = normalizeSkillTags(parsed.getOrDefault("skill_tags",parsed.get("skillTags")));
+            if (!new java.util.HashSet<>(tags).equals(new java.util.HashSet<>(normalizeSkillTags(match.tags())))) diff.add("技能标签");
+            if (!diff.isEmpty()) throw new BizException(TalentErrorCode.INV_SUBMIT_PRECONDITION_FAILED,
+                    "暂存行 " + match.rowId() + " 与同编码项目的" + String.join("、",diff) + "不一致，请核实后重新导入");
+        }
     }
 
     private static List<Object> normalizeSkillTags(Object raw) {

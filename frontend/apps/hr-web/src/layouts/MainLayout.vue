@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { provideLogoutCheck } from '../components/talent/useUnsavedChanges';
 import { ElMessage } from 'element-plus';
 import { clearAuth, getUser } from '@zpy/shared';
+import { roleLabel as talentRoleLabel } from '../components/talent/coach/coachShared';
 import { canShowTalentMenuItem, TALENT_MENU_ITEMS, useTalentStore } from '../stores/talent';
 
 interface MenuItem {
@@ -65,7 +67,8 @@ const talentMenuGroups = computed<MenuGroup[]>(() => {
   }
   return groups;
 });
-const allVisibleGroups = computed<MenuGroup[]>(() => [...talentMenuGroups.value, ...menuGroups]);
+const talentMode = computed(() => route.path.startsWith('/talent/') && talentMenuGroups.value.length > 0);
+const allVisibleGroups = computed(() => talentMode.value ? talentMenuGroups.value : [...talentMenuGroups.value, ...menuGroups]);
 const allVisibleMenuItems = computed<MenuItem[]>(() => [
   ...talentMenuGroups.value.flatMap((g) => g.items),
   ...menuItems,
@@ -121,6 +124,9 @@ const ROLE_LABEL: Record<string, string> = {
   ADMIN: '平台管理员',
 };
 const roleLabel = computed(() => {
+  if (route.path.startsWith('/talent/') && talentStore.context?.roles.length) {
+    return talentStore.context.roles.map(talentRoleLabel).join('、');
+  }
   const role = currentUser.value?.role;
   if (!role) {
     return '未登录';
@@ -129,7 +135,9 @@ const roleLabel = computed(() => {
 });
 
 // 退出登录（ACC-02）：清除本地 token / 用户信息并回到登录页
-function onLogout(): void {
+const canLogout = provideLogoutCheck();
+async function onLogout(): Promise<void> {
+  if (!await canLogout()) return;
   talentStore.clear();
   clearAuth();
   ElMessage.success('已退出登录');
@@ -145,12 +153,15 @@ const activeMenu = computed(() => {
   return matched[0] ?? route.path;
 });
 
+const menuOpen = ref(false);
+watch(() => route.path, () => { menuOpen.value = false; });
 const pageTitle = computed(() => (typeof route.meta.title === 'string' ? route.meta.title : ''));
 </script>
 
 <template>
-  <el-container class="layout">
-    <el-aside width="232px" class="layout-aside">
+  <el-container class="layout" :class="{ 'menu-open': menuOpen }" @keydown.esc="menuOpen = false">
+    <button v-if="menuOpen" type="button" class="menu-shade" aria-label="关闭导航" @click="menuOpen = false"></button>
+    <el-aside id="main-navigation" width="232px" class="layout-aside">
       <div class="layout-brand">
         <span class="zpy-mark brand-mark" aria-hidden="true"></span>
         <span class="brand-name zpy-display">智聘云图</span>
@@ -159,14 +170,22 @@ const pageTitle = computed(() => (typeof route.meta.title === 'string' ? route.m
       <nav class="layout-nav" aria-label="主导航">
         <section v-for="group in allVisibleGroups" :key="group.label" class="menu-group">
           <div class="menu-group-label zpy-eyebrow">{{ group.label }}</div>
-          <el-menu :default-active="activeMenu" router class="layout-menu">
+          <el-menu :default-active="activeMenu" router class="layout-menu" @select="menuOpen = false">
             <el-menu-item v-for="item in group.items" :key="item.path" :index="item.path">
               {{ item.title }}
             </el-menu-item>
           </el-menu>
         </section>
+        <details v-if="talentMode" class="recruiting">
+          <summary>招聘与企业管理</summary>
+          <el-menu :default-active="activeMenu" router class="layout-menu" @select="menuOpen = false">
+            <el-menu-item v-for="item in menuGroups.flatMap(group => group.items)" :key="item.path" :index="item.path">
+              {{ item.title }}
+            </el-menu-item>
+          </el-menu>
+        </details>
         <div class="layout-nav-foot">
-          <el-menu :default-active="activeMenu" router class="layout-menu">
+          <el-menu :default-active="activeMenu" router class="layout-menu" @select="menuOpen = false">
             <el-menu-item v-for="item in footMenu" :key="item.path" :index="item.path">
               {{ item.title }}
             </el-menu-item>
@@ -176,6 +195,7 @@ const pageTitle = computed(() => (typeof route.meta.title === 'string' ? route.m
     </el-aside>
     <el-container class="layout-body">
       <el-header class="layout-header" height="64px">
+        <el-button class="menu-toggle" aria-controls="main-navigation" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">菜单</el-button>
         <span class="layout-title zpy-display">{{ pageTitle }}</span>
         <div class="layout-user">
           <span class="user-avatar" aria-hidden="true">
@@ -190,14 +210,14 @@ const pageTitle = computed(() => (typeof route.meta.title === 'string' ? route.m
           </span>
           <div class="user-meta">
             <span class="layout-nickname" :title="nickname">{{ nickname }}</span>
-            <span class="user-role">{{ roleLabel }}</span>
+            <span class="user-role" :title="roleLabel">{{ roleLabel }}</span>
           </div>
           <el-button link class="logout-btn" @click="onLogout">退出登录</el-button>
         </div>
       </el-header>
       <el-main class="layout-main">
-        <div class="page-stage">
-          <router-view />
+        <div class="page-stage" :class="{ 'talent-content': talentMode }">
+          <router-view :key="route.path.startsWith('/talent/') ? route.path : undefined" />
         </div>
       </el-main>
     </el-container>
@@ -431,5 +451,26 @@ const pageTitle = computed(() => (typeof route.meta.title === 'string' ? route.m
   .layout-main {
     padding: 20px 20px 24px;
   }
+}
+.menu-toggle, .menu-shade { display: none; }
+@media (max-width: 760px) {
+  .menu-toggle { display: inline-flex; }
+  .menu-shade { display: block; position: fixed; inset: 0; z-index: 1000; background: #14224255; border: none; }
+  .layout-aside { display: none; position: fixed; inset: 0 auto 0 0; z-index: 1001; }
+  .menu-open .layout-aside { display: flex; }
+  .layout-body { min-width: 0; }
+  .layout-main { padding: 10px; }
+  .layout-header { padding: 0 12px; gap: 8px; }
+  .layout-title { font-size: 16px; white-space: normal; }
+  .user-avatar, .user-meta { display: none; }
+}
+.recruiting { border-top: 1px solid var(--zpy-line); margin: 12px 0 0; }
+.recruiting summary { padding: 14px 10px; font-size: 14px; color: var(--zpy-ink-2); cursor: pointer; }
+.layout-nav .menu-group { margin-bottom: 12px; }
+.layout-nav .menu-group-label { color: var(--zpy-ink-2); }
+.talent-content {
+  --zpy-ink-3: #606775;
+  --el-text-color-secondary: #606775;
+  --el-text-color-placeholder: #666e7c;
 }
 </style>

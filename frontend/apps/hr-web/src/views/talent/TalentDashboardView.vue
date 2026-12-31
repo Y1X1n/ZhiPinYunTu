@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { getTalentContext, getOrgTree, type OrgTreeNode } from '../../api/talentMember';
+import { getOrgTree, type OrgTreeNode } from '../../api/talentMember';
 import type { TalentContextInfo } from '../../api/talentShared';
 import { listInventoryBatches } from '../../api/inventory';
 import { listDevEmployees } from '../../api/development';
 import { listCoachSessions } from '../../api/coach';
+import { demoBuild } from '../../components/talent/delivery';
 import { useTalentStore } from '../../stores/talent';
 import {
   AI_HR_DECISION_NOTICE,
@@ -25,15 +26,12 @@ interface GuideCard {
   ruleDuty: string;
   aiDuty: string;
   humanDuty: string;
-  lockedHint: string;
 }
 
 interface TodoItem {
   key: string;
   title: string;
-  moduleLabel: string;
   path: string;
-  permHint: string;
   allowed: boolean;
   count: number | null;
   loading: boolean;
@@ -56,38 +54,35 @@ const guideCards: GuideCard[] = [
   {
     step: '01',
     title: '识人 · 模拟面试对练',
-    subtitle: '反向角色对练：AI 扮演候选人，训练面试官提问、STAR 深挖与吸引沟通',
+    subtitle: '由 AI 扮演候选人，练习提问、追问项目细节和介绍岗位。',
     path: '/talent/coach',
     perm: 'coach:practice',
-    permLabel: 'coach:practice',
-    ruleDuty: '触发词标签计算事实层解锁、统计轮数与敏感禁问词、按锁定权重与锚点映射分确定性算总分。',
+    permLabel: '识人对练',
+    ruleDuty: '按提问内容呈现候选人经历，记录对话轮数和合规问题，按评分标准计算总分。',
     aiDuty: '在公开简历与已解锁事实边界内扮演候选人应答与反问，识别考察点覆盖深度并给出示范追问参考。',
-    humanDuty: '面试官核对 ASR 转写后再发送提问、自由决定追问顺序；复核人可追加人工复核意见，训练反馈非人事评价。',
-    lockedHint: '需具备「识人对练」权限（coach:practice）方可进入对练大厅。四个预置业务角色默认均具备该权限，请联系成员管理员确认角色配置。',
+    humanDuty: '面试官核对语音转写后再发送，自行决定追问顺序。复核人可补充意见，训练反馈不用于人事评价。',
   },
   {
     step: '02',
     title: '盘点 · 数据校验与梯队校准',
-    subtitle: '材料归集、12 类规则体检、分布九宫格与梯队后备缺口校准',
+    subtitle: '导入材料，核对异常，查看人员分布和关键岗位的后备缺口。',
     path: '/talent/inventory',
     perm: 'inv:view',
-    permLabel: 'inv:view',
+    permLabel: '查看盘点',
     ruleDuty: '解析模板与字段校验、12 类确定性规则算缺失/人数/比例/缺口，精确计算分子分母与九宫格分布。',
-    aiDuty: '仅在冻结的统计快照上做事实串联与解释，提出「分析线索」与「待核实问题」，不算比例、不判通过驳回。',
-    humanDuty: '管理者补充依据、填写校准理由并确认提示项；审批人批准或驳回（禁止自审），正式评价只插不改。',
-    lockedHint: '当前角色未开通盘点查看权限（inv:view），仅人力资源管理人员、业务管理者与盘点复核审批人可查看。卡片已锁定，不会发起越权请求。',
+    aiDuty: '根据统计结果提供可能的解释和待核实问题。比例由系统计算，审批由人决定。',
+    humanDuty: '管理者补充依据、填写校准理由并确认提示项；审批人批准或驳回（禁止自审），正式评价生效后不可直接修改。',
   },
   {
     step: '03',
     title: '发展 · 证据驱动发展建议',
-    subtitle: '本人意愿、证据完备度门禁与短中长期发展沟通建议',
+    subtitle: '汇总本人意愿和项目证据，拟定短中长期发展建议',
     path: '/talent/development',
     perm: 'dev:view',
-    permLabel: 'dev:view',
-    ruleDuty: '校验正式评价、已核实项目与有效意愿的证据门禁，按序列与方式偏好过滤措施库并校验引用存在性。',
-    aiDuty: '基于证据快照解释补项理由，从措施库组织短中长期建议草稿与讨论问题，证据不足时不硬造计划。',
-    humanDuty: '员工本人填写意愿与反馈；管理者修改草稿、确认定稿并决定是否共享给员工，系统不触发任何人事调动。',
-    lockedHint: '当前角色未开通员工发展管理权限（dev:view）。普通面试官可前往下方「我的发展意愿」（若有 dev:wish_self 且绑定员工档案）处理本人事项。',
+    permLabel: '查看发展档案',
+    ruleDuty: '核对正式评价、项目经历与本人意愿，再按岗位序列和员工偏好筛选发展措施。',
+    aiDuty: '说明还缺哪些材料，整理短中长期建议和面谈问题。证据不足时暂缓生成计划。',
+    humanDuty: '员工本人填写意愿与反馈；管理者修改草稿、定稿并决定是否共享给员工。系统不会自动调动员工。',
   },
 ];
 
@@ -98,15 +93,9 @@ const dataScopeLabel = computed(() => {
   if (ctx.dataScope === 'SELF') return '仅本人';
   const names = (ctx.orgIds ?? []).map((id) => orgNameMap.value[id]).filter(Boolean);
   if (ctx.dataScope === 'ORG_TREE' || ctx.dataScope === 'DEPT_TREE') {
-    return names.length ? `${names.join('、')}（含下级）` : `授权部门 ID ${(ctx.orgIds ?? []).join('、')}（含下级）`;
+    return names.length ? `${names.join('、')}（含下级）` : '授权部门（含下级）';
   }
-  return names.length ? `${names.join('、')}（按角色授权）` : ctx.dataScope || '按角色授权';
-});
-
-const dataScopeTagType = computed(() => {
-  if (context.value?.dataScope === 'ALL_COMPANY') return 'primary';
-  if (context.value?.dataScope === 'SELF') return 'info';
-  return 'warning';
+  return names.length ? `${names.join('、')}（按角色授权）` : '按角色授权';
 });
 
 const employeeNoText = computed(() => {
@@ -114,23 +103,13 @@ const employeeNoText = computed(() => {
   return ctx?.employeeNo ?? '';
 });
 
-const hasAnyModulePerm = computed(() =>
-  Boolean(
-    context.value &&
-      (talentStore.hasPerm('coach:view_self') ||
-        talentStore.hasPerm('inv:view') ||
-        talentStore.hasPerm('dev:view')),
-  ),
-);
-
-const canSelfWish = computed(() =>
-  Boolean(context.value && (talentStore.hasPerm('dev:wish_self') || context.value.employeeId !== null)),
-);
-
-const todoErrorSummary = computed(() => {
-  const failed = todos.value.filter((item) => item.error);
-  if (!failed.length) return '';
-  return failed.map((item) => `${item.title}：${item.error}`).join('；');
+const canSelfWish = computed(() => talentStore.hasPerm('dev:wish_self'));
+const availableTodos = computed(() => todos.value.filter(item => item.allowed));
+const heading = computed(() => {
+  if (talentStore.hasPerm('inv:approve') && !talentStore.hasPerm('inv:import')) return '复核盘点评价';
+  if (talentStore.hasPerm('inv:import')) return '盘点与发展跟进';
+  if (talentStore.hasPerm('dev:view')) return '团队发展跟进';
+  return '面试训练与个人发展';
 });
 
 function flattenOrgNames(nodes: OrgTreeNode[], out: Record<number, string>): void {
@@ -155,7 +134,7 @@ async function loadOrgNames(ctx: TalentContextInfo): Promise<void> {
 }
 
 function buildTodoItems(): TodoItem[] {
-  const canViewCoachSelf = talentStore.hasPerm('coach:view_self');
+  const canViewCoachSelf = talentStore.hasPerm('coach:view_self') && talentStore.hasPerm('coach:practice');
   const canViewInventory = talentStore.hasPerm('inv:view');
   const canApproveInventory = canViewInventory && talentStore.hasPerm('inv:approve');
   const canViewDev = talentStore.hasPerm('dev:view');
@@ -163,10 +142,8 @@ function buildTodoItems(): TodoItem[] {
   return [
     {
       key: 'coach-active',
-      title: '进行中的本人对练',
-      moduleLabel: '识人对练',
+      title: '进行中的对练',
       path: '/talent/coach',
-      permHint: 'coach:view_self',
       allowed: canViewCoachSelf,
       count: null,
       loading: false,
@@ -178,10 +155,8 @@ function buildTodoItems(): TodoItem[] {
     },
     {
       key: 'coach-generating',
-      title: '报告生成中的对练',
-      moduleLabel: '识人对练',
+      title: '生成中的报告',
       path: '/talent/coach',
-      permHint: 'coach:view_self',
       allowed: canViewCoachSelf,
       count: null,
       loading: false,
@@ -193,10 +168,8 @@ function buildTodoItems(): TodoItem[] {
     },
     {
       key: 'inv-approve',
-      title: '待我审批的盘点批次',
-      moduleLabel: '盘点审批',
+      title: '范围内待审批',
       path: '/talent/inventory',
-      permHint: 'inv:view + inv:approve',
       allowed: canApproveInventory,
       count: null,
       loading: false,
@@ -208,10 +181,8 @@ function buildTodoItems(): TodoItem[] {
     },
     {
       key: 'inv-all',
-      title: '授权范围内盘点批次',
-      moduleLabel: '人才盘点',
+      title: '全部盘点批次',
       path: '/talent/inventory',
-      permHint: 'inv:view',
       allowed: canViewInventory,
       count: null,
       loading: false,
@@ -223,10 +194,8 @@ function buildTodoItems(): TodoItem[] {
     },
     {
       key: 'dev-employees',
-      title: '授权范围员工发展档案',
-      moduleLabel: '员工发展',
+      title: '员工发展档案',
       path: '/talent/development',
-      permHint: 'dev:view',
       allowed: canViewDev,
       count: null,
       loading: false,
@@ -264,17 +233,16 @@ async function loadTodos(): Promise<void> {
 }
 
 async function loadDashboard(): Promise<void> {
+  if (pageLoading.value) return;
   pageLoading.value = true;
   contextError.value = '';
   context.value = null;
   todos.value = [];
   try {
-    const ctx = await getTalentContext();
+    const ctx = await talentStore.load(true);
+    if (!ctx) throw new Error('暂时无法获取工作台权限，请重试或联系管理员。');
     context.value = ctx;
-    talentStore.context = ctx;
-    talentStore.loaded = true;
-    await loadOrgNames(ctx);
-    await loadTodos();
+    await Promise.all([loadOrgNames(ctx), loadTodos()]);
   } catch (err) {
     contextError.value = errMessage(err);
   } finally {
@@ -286,14 +254,16 @@ function canEnter(card: GuideCard): boolean {
   return talentStore.hasPerm(card.perm);
 }
 
-function openGuide(card: GuideCard): void {
-  if (!canEnter(card)) return;
-  router.push(card.path);
-}
-
 function openTodo(item: TodoItem): void {
-  if (!item.allowed || item.error) return;
-  router.push(item.path);
+  if (!item.allowed || item.loading) return;
+  if (item.error) {
+    void runTodoItem(item);
+    return;
+  }
+  const status = {
+    'coach-active': 'IN_PROGRESS', 'coach-generating': 'GENERATING_REPORT', 'inv-approve': 'PENDING_APPROVAL',
+  }[item.key];
+  void router.push({ path: item.path, query: status ? { status } : {} });
 }
 
 onMounted(() => {
@@ -302,639 +272,114 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="talent-dashboard-page talent-view-root" data-testid="talent-dashboard">
-    <header class="page-head">
-      <div class="page-head-main">
-        <p class="zpy-eyebrow">人才发展（国金演示） · 人机协同工作台</p>
-        <h1 class="page-head-title zpy-display">人才管理工作台</h1>
-        <p class="page-head-desc">围绕识人对练、人才盘点、员工发展三环节协同工作；菜单与操作均按您的业务角色权限实时判定。</p>
+  <section class="workspace" data-testid="talent-dashboard">
+    <header class="bar">
+      <div>
+        <div class="eyebrow">{{ demoBuild ? '国金演示 · 模拟数据' : '人才管理' }}</div>
+        <h1 class="zpy-display">{{ heading }}</h1>
       </div>
-      <div class="page-head-side">
-        <el-tag type="info" effect="plain" round>模拟数据 · AI 辅助参考</el-tag>
-        <el-button size="small" :loading="pageLoading || todosLoading" @click="loadDashboard">刷新工作台</el-button>
-      </div>
+      <el-button :loading="pageLoading || todosLoading" @click="loadDashboard">刷新工作台</el-button>
     </header>
 
-    <el-alert
-      v-if="contextError"
-      type="error"
-      :title="contextError"
-      show-icon
-      :closable="false"
-      class="dashboard-alert"
-      data-testid="dashboard-error"
-    >
-      <template #default>
-        <el-button size="small" type="primary" plain :loading="pageLoading" @click="loadDashboard">重试加载身份与待办</el-button>
-      </template>
+    <el-alert v-if="contextError" :title="contextError" type="error" show-icon :closable="false" data-testid="dashboard-error">
+      <el-button link type="primary" @click="loadDashboard">重试</el-button>
     </el-alert>
-
-    <div v-if="pageLoading && !context" class="dashboard-loading" v-loading="true" element-loading-text="正在加载人才身份与权限上下文…">
-      <el-skeleton :rows="6" animated />
-    </div>
-
-    <template v-else-if="context">
-      <section class="zpy-card identity-card" data-testid="identity-card">
-        <div class="identity-main">
-          <div class="identity-topline">
-            <span class="zpy-eyebrow">当前业务身份与数据范围</span>
-            <el-tag size="small" effect="dark" type="primary">人才域角色生效</el-tag>
+    <el-skeleton v-else-if="!context" :rows="6" animated />
+    <template v-else>
+      <section class="overview zpy-card" data-testid="identity-card">
+        <div class="identity">
+          <div class="roles">
+            <span v-for="role in context.roles" :key="role" :title="ROLE_SCOPE_HINTS[role]">{{ roleLabel(role) }}</span>
           </div>
-          <h2 class="zpy-display identity-title">当前业务角色与授权边界</h2>
-          <div class="role-tags">
-            <el-tag v-for="role in context.roles" :key="role" size="default" effect="plain" type="primary" class="role-tag">
-              {{ roleLabel(role) }}
-            </el-tag>
-          </div>
-          <ul class="role-hint-list">
-            <li v-for="role in context.roles" :key="`${role}-hint`">
-              <strong>{{ roleLabel(role) }}：</strong>{{ ROLE_SCOPE_HINTS[role] || '按管理员分配的业务权限开展工作' }}
-            </li>
-          </ul>
+          <span>可查看 {{ dataScopeLabel }}</span>
+          <span v-if="employeeNoText">工号 {{ employeeNoText }}</span>
+          <router-link v-if="canSelfWish" to="/talent/my-development">我的发展意愿 →</router-link>
         </div>
-
-        <div class="identity-scope-grid">
-          <div class="scope-cell">
-            <span class="scope-label">数据范围（dataScope）</span>
-            <div class="scope-value-row">
-              <el-tag :type="dataScopeTagType" effect="light">{{ dataScopeLabel }}</el-tag>
-              <code class="scope-code">{{ context.dataScope }}</code>
-            </div>
-          </div>
-          <div class="scope-cell">
-            <span class="scope-label">可见部门 ID 集合（orgIds）</span>
-            <span class="scope-value zpy-num">
-              {{ context.dataScope === 'ALL_COMPANY' ? '全部部门（不限 org_id）' : context.orgIds.length ? context.orgIds.join(', ') : '无部门级范围' }}
-            </span>
-          </div>
-          <div class="scope-cell">
-            <span class="scope-label">绑定员工档案（employeeId）</span>
-            <span class="scope-value">
-              <template v-if="context.employeeId !== null">
-                <span class="zpy-num">#{{ context.employeeId }}</span>
-                <span v-if="employeeNoText" class="employee-no">（工号 {{ employeeNoText }}）</span>
-              </template>
-              <span v-else class="muted-value">未绑定员工档案</span>
-            </span>
-          </div>
-          <div class="scope-cell">
-            <span class="scope-label">平台用户 / 企业编号</span>
-            <span class="scope-value zpy-num">UID {{ context.userId }} · 企业 {{ context.companyId }}</span>
-          </div>
+        <el-alert v-if="orgError" type="warning" title="部门名称暂时不可用，数据仍按授权范围显示。" :closable="false" />
+        <div v-if="availableTodos.length" class="todos" data-testid="dashboard-todos" aria-label="工作概览">
+          <button v-for="item in availableTodos" :key="item.key" type="button" :data-testid="`todo-${item.key}`"
+            :disabled="item.loading" :class="{ attention: item.key === 'inv-approve' && !!item.count }"
+            :aria-label="item.title + (item.error ? '，获取失败，点击重试' : '，' + (item.count ?? '加载中'))" @click="openTodo(item)">
+            <span>{{ item.title }}</span>
+            <strong class="zpy-num">{{ item.loading ? '…' : item.count ?? '—' }}</strong>
+            <span class="jump">{{ item.error ? '加载失败，点击重试' : '查看列表 →' }}</span>
+          </button>
         </div>
-
-        <div v-if="orgError" class="identity-org-error">
-          <el-alert type="warning" :closable="false" :title="`部门名称加载失败（不影响权限判定）：${orgError}`" show-icon />
-        </div>
+        <p v-else>当前没有可查看的工作列表。如需开通业务权限，请联系管理员。</p>
       </section>
 
-      <section class="guide-section">
-        <div class="section-heading-row">
-          <div>
-            <p class="zpy-eyebrow">端到端主流程</p>
-            <h2 class="section-title zpy-display">三环节连贯导览</h2>
-          </div>
-          <span class="section-note">点击有权限的卡片直达对应列表页；无权限卡片显示锁定原因，不误导跳转</span>
-        </div>
-
-        <div class="guide-grid">
-          <article
-            v-for="card in guideCards"
-            :key="card.step"
-            class="zpy-card guide-card"
-            :class="{ 'is-locked': !canEnter(card), 'is-clickable': canEnter(card) }"
-            :data-testid="`guide-card-${card.step}`"
-            @click="openGuide(card)"
-          >
-            <div class="guide-card-top">
-              <span class="guide-step zpy-num">{{ card.step }}</span>
-              <div class="guide-top-badges">
-                <el-tag v-if="canEnter(card)" size="small" type="success" effect="plain">可进入</el-tag>
-                <el-tag v-else size="small" type="info" effect="plain" class="lock-tag">
-                  <svg class="lock-icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <rect x="5" y="11" width="14" height="9" rx="2" />
-                    <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-                  </svg>
-                  已锁定
-                </el-tag>
-              </div>
-            </div>
-            <h3 class="guide-title zpy-display">{{ card.title }}</h3>
-            <p class="guide-subtitle">{{ card.subtitle }}</p>
-
-            <div class="duty-list">
-              <div class="duty-item">
-                <span class="duty-badge duty-rule">确定性规则</span>
-                <p>{{ card.ruleDuty }}</p>
-              </div>
-              <div class="duty-item">
-                <span class="duty-badge duty-ai">AI 语义</span>
-                <p>{{ card.aiDuty }}</p>
-              </div>
-              <div class="duty-item">
-                <span class="duty-badge duty-human">人工确认</span>
-                <p>{{ card.humanDuty }}</p>
-              </div>
-            </div>
-
+      <div class="bar"><h2>开始工作</h2><span class="muted">按当前角色开放</span></div>
+      <div class="guide">
+        <article v-for="card in guideCards" :key="card.step" class="zpy-card" :data-testid="`guide-card-${card.step}`" :class="{ locked: !canEnter(card) }">
+          <div class="bar"><span class="step zpy-num">{{ card.step }}</span><span v-if="!canEnter(card)" class="muted">未开通</span></div>
+          <h3>{{ card.title }}</h3>
+          <p>{{ card.subtitle }}</p>
+          <router-link v-if="canEnter(card)" :to="card.path">{{ card.step === '01' ? '进入对练大厅' : card.step === '02' ? '查看盘点批次' : '查看员工发展' }} →</router-link>
+          <span v-else class="muted">需要“{{ card.permLabel }}”权限</span>
+          <details>
+            <summary>{{ canEnter(card) ? '工作步骤与分工' : '如何开通' }}</summary>
             <template v-if="canEnter(card)">
-              <div class="guide-card-footer">
-                <el-button type="primary" link @click.stop="openGuide(card)">进入{{ card.title.split(' · ')[0] }}环节 →</el-button>
-              </div>
+              <p><b>系统检查</b>{{ card.ruleDuty }}</p>
+              <p><b>AI 辅助</b>{{ card.aiDuty }}</p>
+              <p><b>由您确认</b>{{ card.humanDuty }}</p>
             </template>
-            <div v-else class="locked-box" @click.stop>
-              <p class="locked-reason">{{ card.lockedHint }}</p>
-              <el-button size="small" disabled>需要权限：{{ card.permLabel }}</el-button>
-            </div>
-          </article>
-        </div>
-
-        <div v-if="!canEnter(guideCards[2]) && canSelfWish" class="self-dev-entry">
-          <el-button link type="primary" @click="router.push('/talent/my-development')">
-            您绑定了员工档案或拥有本人发展意愿权限，点击前往「我的发展意愿与已共享建议」 →
-          </el-button>
-        </div>
-      </section>
-
-      <section class="todo-section" data-testid="dashboard-todos">
-        <div class="section-heading-row">
-          <div>
-            <p class="zpy-eyebrow">权限内汇总 · 列表接口 pageSize=1 读取 total</p>
-            <h2 class="section-title zpy-display">我的待办与模块概况</h2>
-          </div>
-          <span class="section-note">无权限模块自动跳过请求并显示「—」，避免越权报错</span>
-        </div>
-
-        <el-alert
-          v-if="todoErrorSummary"
-          type="warning"
-          :title="todoErrorSummary"
-          show-icon
-          :closable="false"
-          class="dashboard-alert"
-        >
-          <template #default>
-            <el-button size="small" :loading="todosLoading" @click="loadTodos">重试全部待办查询</el-button>
-          </template>
-        </el-alert>
-
-        <el-empty
-          v-if="!hasAnyModulePerm && !todosLoading"
-          description="当前角色暂无待办列表模块权限，上方已授权入口仍可使用"
-          :image-size="72"
-        />
-
-        <div v-else class="todo-grid" v-loading="todosLoading">
-          <article
-            v-for="item in todos"
-            :key="item.key"
-            class="zpy-card todo-card"
-            :class="{ 'is-locked': !item.allowed, 'is-clickable': item.allowed && !item.error }"
-            :data-testid="`todo-${item.key}`"
-            @click="openTodo(item)"
-          >
-            <div class="todo-head">
-              <el-tag size="small" effect="plain" :type="item.allowed ? 'primary' : 'info'">{{ item.moduleLabel }}</el-tag>
-              <span v-if="!item.allowed" class="todo-perm-lock">无权限</span>
-            </div>
-            <div class="todo-count-row">
-              <span v-if="item.loading" class="todo-count-placeholder">…</span>
-              <span v-else class="todo-count zpy-num">{{ item.allowed ? item.count ?? '—' : '—' }}</span>
-            </div>
-            <h3 class="todo-title">{{ item.title }}</h3>
-            <p class="todo-foot-note">
-              {{ item.allowed ? (item.error ? '加载失败，可点击下方重试' : '点击查看对应列表') : `需权限：${item.permHint}` }}
-            </p>
-            <el-button v-if="item.error" size="small" link type="primary" @click.stop="runTodoItem(item)">单独重试</el-button>
-          </article>
-        </div>
-      </section>
-
-      <section class="zpy-card boundary-section">
-        <div class="section-heading-row">
-          <h2 class="section-title zpy-display">能力边界与数据安全常驻说明</h2>
-          <el-tag type="warning" effect="plain" size="small">固定合规口径</el-tag>
-        </div>
-        <p class="boundary-full">{{ BOUNDARY_NOTICE }}</p>
-        <div class="boundary-points">
-          <div><strong>语音最小化：</strong>录音仅用于 ASR 转写为文字，确认后文本才参与评分与证据校验；原始转写与修订文本同时留痕。</div>
-          <div><strong>隐私脱敏：</strong>简历仅保留教育、经历、项目、技能等公开白名单字段，不持久化身份证、真实手机号、婚育与健康信息。</div>
-          <div><strong>防剧透与锁版本：</strong>隐藏事实层只在提问命中规则后解锁；对练锁定知识包与规则版本，事后发布新版本不篡改历史口径。</div>
-        </div>
-      </section>
-
-      <div class="decision-sticky-bar" role="note" data-testid="human-decision-bar">
-        <span class="decision-dot" />
-        <strong>AI 参考 · 决策归人：</strong>
-        <span>{{ AI_HR_DECISION_NOTICE }}</span>
+            <p v-else>如需开展这项工作，请联系本企业的权限管理员开通“{{ card.permLabel }}”权限。</p>
+          </details>
+        </article>
       </div>
+      <aside class="policy zpy-card">
+        <h2>使用说明</h2>
+        <p data-testid="human-decision-bar">{{ AI_HR_DECISION_NOTICE }}</p>
+        <p>{{ BOUNDARY_NOTICE }}</p>
+        <details><summary>了解数据使用范围与版本</summary>
+          <p>录音用于语音转写。确认后的提问参与评分，原始转写与修订文本同时保留。</p>
+          <p>请仅使用脱敏简历。对练中，候选人经历随提问逐步披露，知识和评分规则沿用本次开始时的版本。</p>
+        </details>
+      </aside>
     </template>
-
-    <el-empty
-      v-else-if="!pageLoading && !contextError"
-      description="未获取到有效人才业务上下文，请确认已分配人才业务角色"
-    >
-      <el-button type="primary" @click="loadDashboard">重新获取</el-button>
-    </el-empty>
   </section>
 </template>
 
 <style scoped>
-.talent-dashboard-page {
-  padding-bottom: 8px;
+.workspace { color: var(--zpy-ink); line-height: 1.65; font-size: 14px; overflow-wrap: anywhere; }
+h1,h2,h3,p { margin: 0; }
+h1 { font-size: 26px; }
+h2 { font-size: 18px; }
+h3 { font-size: 17px; margin: 12px 0 4px; }
+.bar,.identity,.roles { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.bar { justify-content: space-between; }
+.eyebrow,.muted,.identity,summary,.jump { font-size: 13px; color: var(--zpy-ink-2); }
+.identity { gap: 12px 22px; }
+.identity a { margin-left: auto; }
+.roles span { color: var(--zpy-accent); background: var(--zpy-accent-soft); padding: 3px 10px; border-radius: 6px; }
+.overview,.policy,article { padding: 22px 24px; min-width: 0; }
+.overview { margin: 16px 0 26px; }
+.todos,.guide { display: grid; gap: 14px; }
+.todos { grid-template-columns: repeat(auto-fit,minmax(min(145px,100%),1fr)); border-top: 1px solid var(--zpy-line); padding-top: 14px; margin: 16px -8px -6px; }
+.todos button { text-align: left; border: 0; background: transparent; font: inherit; padding: 8px 10px; border-radius: 8px; color: inherit; cursor: pointer; }
+.todos button:hover,.todos button:focus-visible { background: var(--zpy-paper); }
+.todos button:disabled { cursor: wait; }
+.todos strong { display: block; font-size: 29px; line-height: 1.4; margin: 4px 0; }
+.attention strong { color: var(--zpy-warning); }
+a,.jump { color: var(--zpy-accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.guide { grid-template-columns: repeat(3,minmax(0,1fr)); margin: 12px 0 18px; align-items: start; }
+.step { font-size: 18px; color: var(--zpy-accent); border-bottom: 2px solid currentColor; }
+.locked .step { color: var(--zpy-ink-2); }
+p { color: var(--zpy-ink-2); line-height: 1.75; margin: 6px 0 12px; }
+article > p { min-height: 4.9em; }
+details { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--zpy-line); }
+summary { cursor: pointer; }
+details b { display: block; color: var(--zpy-ink); }
+.policy p { font-size: 13px; }
+@media(max-width:1100px) {
+  .overview,.policy,article { padding: 16px; }
+  .todos { gap: 4px; grid-template-columns: repeat(auto-fit,minmax(114px,1fr)); }
 }
-
-.dashboard-alert {
-  margin-bottom: 16px;
-}
-
-.dashboard-loading {
-  min-height: 240px;
-  padding: 24px;
-  background: var(--zpy-surface);
-  border-radius: var(--zpy-radius-lg);
-}
-
-.identity-card {
-  display: grid;
-  grid-template-columns: minmax(300px, 0.95fr) minmax(0, 1.35fr);
-  gap: 28px;
-  padding: 24px 28px;
-  margin-bottom: 26px;
-}
-
-.identity-topline {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 8px;
-}
-
-.identity-title {
-  margin: 0 0 12px;
-  font-size: 24px;
-  color: var(--zpy-ink);
-}
-
-.role-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.role-hint-list {
-  margin: 0;
-  padding-left: 16px;
-  font-size: 12px;
-  line-height: 1.7;
-  color: var(--zpy-ink-2);
-}
-
-.identity-scope-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px 24px;
-  align-content: center;
-  padding: 18px 20px;
-  background: var(--zpy-surface-2);
-  border: 1px solid var(--zpy-line);
-  border-radius: var(--zpy-radius);
-}
-
-.scope-cell {
-  min-width: 0;
-}
-
-.scope-label {
-  display: block;
-  margin-bottom: 6px;
-  font-size: 12px;
-  color: var(--zpy-ink-3);
-}
-
-.scope-value-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.scope-code {
-  font-family: var(--zpy-font-mono);
-  font-size: 11px;
-  color: var(--zpy-ink-3);
-}
-
-.scope-value {
-  font-size: 13px;
-  color: var(--zpy-ink);
-  word-break: break-word;
-}
-
-.employee-no {
-  font-size: 12px;
-  color: var(--zpy-ink-2);
-}
-
-.muted-value {
-  color: var(--zpy-ink-3);
-}
-
-.identity-org-error {
-  grid-column: 1 / -1;
-}
-
-.section-heading-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
-}
-
-.section-title {
-  margin: 4px 0 0;
-  font-size: 19px;
-  color: var(--zpy-ink);
-}
-
-.section-note {
-  font-size: 12px;
-  color: var(--zpy-ink-3);
-}
-
-.guide-section {
-  margin-bottom: 26px;
-}
-
-.guide-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 18px;
-}
-
-.guide-card {
-  display: flex;
-  flex-direction: column;
-  padding: 22px 22px 18px;
-  transition: border-color var(--zpy-dur) var(--zpy-ease), box-shadow var(--zpy-dur) var(--zpy-ease), transform var(--zpy-dur) var(--zpy-ease);
-}
-
-.guide-card.is-clickable {
-  cursor: pointer;
-}
-
-.guide-card.is-clickable:hover {
-  border-color: var(--zpy-accent-line);
-  box-shadow: var(--zpy-shadow-sm);
-  transform: translateY(-2px);
-}
-
-.guide-card.is-locked {
-  background: var(--zpy-surface-2);
-  border-style: dashed;
-}
-
-.guide-card-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
-}
-
-.guide-step {
-  font-size: 22px;
-  font-weight: 600;
-  color: var(--zpy-accent);
-}
-
-.lock-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.lock-icon {
-  width: 12px;
-  height: 12px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.guide-title {
-  margin: 0 0 8px;
-  font-size: 18px;
-  color: var(--zpy-ink);
-}
-
-.guide-subtitle {
-  margin: 0 0 16px;
-  font-size: 12px;
-  line-height: 1.65;
-  color: var(--zpy-ink-3);
-  min-height: 40px;
-}
-
-.duty-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  flex: 1;
-}
-
-.duty-item p {
-  margin: 5px 0 0;
-  font-size: 12px;
-  line-height: 1.7;
-  color: var(--zpy-ink-2);
-}
-
-.duty-badge {
-  display: inline-block;
-  padding: 1px 8px;
-  font-size: 11px;
-  line-height: 1.6;
-  border-radius: 4px;
-}
-
-.duty-rule {
-  color: var(--zpy-ink);
-  background: var(--zpy-surface-3);
-}
-
-.duty-ai {
-  color: var(--zpy-accent);
-  background: var(--zpy-accent-soft);
-}
-
-.duty-human {
-  color: var(--zpy-success);
-  background: var(--zpy-success-soft);
-}
-
-.guide-card-footer {
-  margin-top: 14px;
-  padding-top: 10px;
-  border-top: 1px solid var(--zpy-line);
-}
-
-.locked-box {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px dashed var(--zpy-line-strong);
-}
-
-.locked-reason {
-  margin: 0 0 10px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--zpy-ink-3);
-}
-
-.self-dev-entry {
-  margin-top: 10px;
-}
-
-.todo-section {
-  margin-bottom: 24px;
-}
-
-.todo-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 14px;
-  min-height: 140px;
-}
-
-.todo-card {
-  padding: 16px 18px;
-}
-
-.todo-card.is-locked {
-  background: var(--zpy-surface-2);
-  border-style: dashed;
-}
-
-.todo-card.is-clickable {
-  cursor: pointer;
-  transition: border-color var(--zpy-dur) var(--zpy-ease);
-}
-
-.todo-card.is-clickable:hover {
-  border-color: var(--zpy-accent-line);
-}
-
-.todo-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.todo-perm-lock {
-  font-size: 11px;
-  color: var(--zpy-ink-3);
-}
-
-.todo-count-row {
-  margin: 12px 0 4px;
-  min-height: 44px;
-}
-
-.todo-count {
-  font-size: 36px;
-  font-weight: 600;
-  line-height: 1.1;
-  color: var(--zpy-ink);
-}
-
-.is-locked .todo-count {
-  color: var(--zpy-ink-3);
-}
-
-.todo-count-placeholder {
-  font-size: 32px;
-  color: var(--zpy-ink-3);
-}
-
-.todo-title {
-  margin: 4px 0;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--zpy-ink);
-}
-
-.todo-foot-note {
-  margin: 0;
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--zpy-ink-3);
-}
-
-.boundary-section {
-  padding: 22px 26px;
-  margin-bottom: 16px;
-}
-
-.boundary-full {
-  margin: 0 0 14px;
-  padding: 12px 16px;
-  font-size: 13px;
-  line-height: 1.85;
-  color: var(--zpy-ink);
-  background: var(--zpy-warning-soft);
-  border-left: 3px solid var(--zpy-warning);
-  border-radius: 0 var(--zpy-radius-sm) var(--zpy-radius-sm) 0;
-}
-
-.boundary-points {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  font-size: 12px;
-  line-height: 1.7;
-  color: var(--zpy-ink-2);
-}
-
-.decision-sticky-bar {
-  position: sticky;
-  bottom: 0;
-  z-index: 8;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 12px 18px;
-  font-size: 13px;
-  color: var(--zpy-ink);
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(8px);
-  border: 1px solid var(--zpy-accent-line);
-  border-radius: var(--zpy-radius);
-  box-shadow: var(--zpy-shadow-sm);
-}
-
-.decision-dot {
-  width: 8px;
-  height: 8px;
-  margin-right: 4px;
-  background: var(--zpy-accent);
-  border-radius: 50%;
-}
-
-@media (max-width: 1280px) {
-  .todo-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .boundary-points {
-    grid-template-columns: 1fr;
-  }
+@media(max-width:920px) {
+  .guide { grid-template-columns: 1fr; }
+  article > p { min-height: 0; }
+  .identity a { margin-left: 0; }
+  h1 { font-size: 21px; }
 }
 </style>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
+import { useUnsavedChanges } from '../useUnsavedChanges';
 import { ElMessage } from 'element-plus';
 import {
   createCoachCandidate,
@@ -78,6 +79,22 @@ const form = reactive({
 const publicFacts = ref<Array<{ factKey: string; text: string }>>([]);
 const hiddenLayers = ref<HiddenLayerRow[]>([]);
 
+function draftSnapshot() {
+  return JSON.stringify([form, publicFacts.value, hiddenLayers.value]);
+}
+const initialDraft = ref('');
+const canDiscard = useUnsavedChanges(
+  () => dialogVisible.value && step.value === 'edit' && draftSnapshot() !== initialDraft.value,
+  () => saveLoading.value || parseLoading.value,
+  '本次模板还有未保存的修改。继续操作将丢失这些内容。',
+);
+async function closeEditor() {
+  if (await canDiscard()) dialogVisible.value = false;
+}
+async function pickAnotherFile() {
+  if (await canDiscard()) step.value = 'pick';
+}
+
 const familyOptions = computed(() => {
   const set = new Set<string>([...props.jobFamilyOptions, ...JOB_FAMILY_OPTIONS]);
   if (form.jobFamily.trim()) set.add(form.jobFamily.trim());
@@ -127,7 +144,10 @@ function resetForm(): void {
 watch(
   () => props.modelValue,
   (visible) => {
-    if (visible) resetForm();
+    if (visible) {
+      resetForm();
+      initialDraft.value = draftSnapshot();
+    }
   },
 );
 
@@ -195,6 +215,7 @@ function applyParsedResult(res: Record<string, unknown>): void {
 
   parseWarnings.value = asArray(res.warnings ?? draft.warnings).map((item) => toStr(item)).filter(Boolean);
   step.value = 'edit';
+  initialDraft.value = draftSnapshot();
 }
 
 async function runParse(): Promise<void> {
@@ -315,18 +336,18 @@ function validateAndBuildBody(): Record<string, unknown> | null {
 
   for (const layer of layerRows) {
     if (!layer.factKey) {
-      formError.value = '已填写隐藏层内容时，必须填写对应的 factKey';
+      formError.value = '请给每条补充经历填写要点编号';
       return null;
     }
     if (!layer.triggerTags.length) {
-      formError.value = `隐藏层 ${layer.factKey} 未选择触发标签 triggerTags`;
+      formError.value = `要点 ${layer.factKey} 未选择触发标签`;
       return null;
     }
   }
 
   const allKeys = [...factRows.map((r) => r.factKey), ...layerRows.map((r) => r.factKey)];
   if (new Set(allKeys).size !== allKeys.length) {
-    formError.value = 'factKey 不能重复（含公开事实与隐藏层之间），请修改重复项';
+    formError.value = '要点编号重复，请检查公开事实和补充经历中的编号';
     return null;
   }
 
@@ -369,9 +390,9 @@ async function submitCandidate(): Promise<void> {
 
 <template>
   <el-dialog
-    v-model="dialogVisible"
+    v-model="dialogVisible" append-to-body :before-close="closeEditor"
     :title="step === 'pick' ? '上传简历生成候选人模板' : sourceMode === 'UPLOAD' ? '确认解析结果并生成模板' : '手动录入候选人模板'"
-    width="920px"
+    width="min(920px, 94vw)"
     top="5vh"
     :close-on-click-modal="false"
     class="candidate-form-dialog"
@@ -381,7 +402,7 @@ async function submitCandidate(): Promise<void> {
         <p class="zpy-eyebrow">脱敏简历附件解析</p>
         <h3 class="zpy-display upload-heading">选择候选人简历文件</h3>
         <p class="upload-tip">
-          支持 PDF / DOC / DOCX，不超过 10MB。后端会做白名单脱敏，剔除联系方式、性别、年龄、婚育等敏感信息；
+          支持 PDF / DOC / DOCX，不超过 10MB。系统会做脱敏处理，剔除联系方式、性别、年龄、婚育等敏感信息；
           解析结果不会直接入库，需您在下一步核对并确认后保存。
         </p>
         <input
@@ -429,7 +450,7 @@ async function submitCandidate(): Promise<void> {
         type="info"
         :closable="false"
         show-icon
-        title="候选人以代号展示；公开简历对面试官可见，隐藏层仅在提问命中触发标签后由规则解锁"
+        title="候选人以代号展示；公开简历对面试官可见，补充经历仅在面试官问到对应话题后披露"
         class="dialog-alert"
       />
       <div v-if="parseWarnings.length" class="warning-list">
@@ -452,18 +473,18 @@ async function submitCandidate(): Promise<void> {
         data-testid="candidate-save-error"
       />
 
-      <div class="edit-scroll-area">
+      <div class="edit-scroll-area" :inert="saveLoading">
         <section class="form-section">
           <h4 class="section-heading">基础标识</h4>
           <el-form label-position="top">
             <div class="form-grid-3">
-              <el-form-item label="模板编码 code（唯一）" required>
+              <el-form-item label="模板编号（不可重复）" required>
                 <el-input v-model="form.code" maxlength="40" data-testid="candidate-code-input" />
               </el-form-item>
               <el-form-item label="候选人显示代号" required>
                 <el-input v-model="form.label" maxlength="60" placeholder="如：候选人 C-07" data-testid="candidate-label-input" />
               </el-form-item>
-              <el-form-item label="岗位族 jobFamily" required>
+              <el-form-item label="岗位族" required>
                 <el-select v-model="form.jobFamily" filterable allow-create default-first-option placeholder="选择或输入岗位族" data-testid="candidate-family-select">
                   <el-option v-for="item in familyOptions" :key="item" :label="item" :value="item" />
                 </el-select>
@@ -504,12 +525,12 @@ async function submitCandidate(): Promise<void> {
 
         <section class="form-section">
           <div class="section-title-row">
-            <h4 class="section-heading">公开事实要点 publicFacts（可选）</h4>
+            <h4 class="section-heading">公开事实要点（可选）</h4>
             <el-button size="small" @click="addPublicFact">添加公开事实</el-button>
           </div>
           <p class="section-desc">公开事实用于候选人已知公开信息锚定；留空的行保存时自动忽略。</p>
           <div v-for="(row, index) in publicFacts" :key="index" class="inline-row-editor">
-            <el-input v-model="row.factKey" class="fact-key-input" placeholder="factKey，如 PF_1" />
+            <el-input v-model="row.factKey" class="fact-key-input" placeholder="要点编号，如 PF_1" />
             <el-input v-model="row.text" placeholder="公开事实描述（须与公开简历一致）" />
             <el-button link type="danger" :disabled="publicFacts.length <= 1" @click="removePublicFact(index)">删除</el-button>
           </div>
@@ -518,10 +539,10 @@ async function submitCandidate(): Promise<void> {
         <section class="form-section hidden-layer-section">
           <div class="section-title-row">
             <div>
-              <h4 class="section-heading">手工 S / T / A / R 隐藏层（可选）</h4>
-              <p class="section-desc">不自动编造：只有您在下方填写的 layerText 才会保存。对练中接口不下发未解锁内容，仅在报告完成后复盘展示。</p>
+              <h4 class="section-heading">追问后才披露的经历（可选）</h4>
+              <p class="section-desc">请按情境、任务、行动和结果填写具体经历。面试官问到对应话题时，候选人才会补充这些细节。</p>
             </div>
-            <el-button size="small" @click="addHiddenLayer">添加更多层</el-button>
+            <el-button size="small" @click="addHiddenLayer">添加经历</el-button>
           </div>
 
           <div v-for="(row, index) in hiddenLayers" :key="index" class="hidden-layer-card" :data-testid="`hidden-layer-card-${index}`">
@@ -531,11 +552,11 @@ async function submitCandidate(): Promise<void> {
             </div>
             <div class="hidden-layer-fields">
               <div class="hidden-fact-col">
-                <span class="mini-field-label">factKey</span>
+                <span class="mini-field-label">要点编号</span>
                 <el-input v-model="row.factKey" :data-testid="`hidden-fact-key-${index}`" />
               </div>
               <div class="hidden-tag-col">
-                <span class="mini-field-label">触发标签 triggerTags（可多选）</span>
+                <span class="mini-field-label">触发标签（可多选）</span>
                 <el-select v-model="row.triggerTags" multiple collapse-tags placeholder="选择提问命中标签" :data-testid="`hidden-triggers-${index}`">
                   <el-option v-for="opt in TRIGGER_TAG_OPTIONS" :key="opt.value" :label="opt.label" :value="opt.value" />
                 </el-select>
@@ -565,13 +586,13 @@ async function submitCandidate(): Promise<void> {
 
     <template #footer>
       <div class="dialog-footer-bar">
-        <el-button v-if="step === 'edit' && sourceMode === 'UPLOAD'" :disabled="saveLoading" @click="step = 'pick'">
+        <el-button v-if="step === 'edit' && sourceMode === 'UPLOAD'" :disabled="saveLoading" @click="pickAnotherFile">
           重新选择文件
         </el-button>
         <span v-else />
         <div class="dialog-footer-actions">
-          <el-button :disabled="saveLoading || parseLoading" @click="dialogVisible = false">取消</el-button>
-          <el-button v-if="step === 'pick'" @click="dialogVisible = false">关闭</el-button>
+          <el-button :disabled="saveLoading || parseLoading" @click="closeEditor">取消</el-button>
+          <el-button v-if="step === 'pick'" @click="closeEditor">关闭</el-button>
           <el-button
             v-if="step === 'edit'"
             type="primary"
@@ -759,5 +780,13 @@ async function submitCandidate(): Promise<void> {
 
 .dialog-footer-actions .el-button + .el-button {
   margin-left: 0;
+}
+@media (max-width: 680px) {
+  .form-grid-3, .form-grid-2, .inline-row-editor, .hidden-layer-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .hidden-layer-head, .section-title-row, .dialog-footer-bar, .dialog-footer-actions { flex-wrap: wrap; }
+  .form-section { padding: 12px; }
 }
 </style>

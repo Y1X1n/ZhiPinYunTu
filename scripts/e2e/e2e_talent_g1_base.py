@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""G1 E2E：权限守卫、动态撤权、知识/规则版本发布、向量检索与内外部安全边界（K01–K08）。"""
+"""G1 E2E：权限守卫、动态撤权、知识/规则版本发布、向量检索与内外部安全边界（K01–K08）。
+仅由 run_all_gj_e2e.py 在隔离栈中运行。请用 --only 选择阶段并补齐依赖。
+"""
 from __future__ import annotations
 
 import os
@@ -160,7 +162,7 @@ def main() -> int:
                   and rebuild_vec.get("syncedCount") == rebuild_vec.get("itemCount"),
                   "知识包向量重灌全部真实写入 Milvus（failedCount=0 且 syncedCount=itemCount）", rebuild_vec)
 
-    real_search = httpx.post("http://127.0.0.1:8200/api/ai/talent-kb/search",
+    real_search = httpx.post(os.environ["GJ_AI_URL"]+"/api/ai/talent-kb/search",
                              headers={"X-Internal-Token": internal_token},
                              json={"companyId": company_id, "packageId": int(draft_pkg["id"]),
                                    "queryText": (anchor_item.get("title") or "个人行动 STAR")[:12], "topK": 5},
@@ -171,7 +173,7 @@ def main() -> int:
                   "向量检索真实从 Milvus 召回到已发布条目（retrievalMode=VECTOR 且 items 非空）",
                   f"http={real_search.status_code} mode={rs_json.get('retrievalMode')} count={len(rs_json.get('items') or [])}")
 
-    search_resp = httpx.post("http://127.0.0.1:8200/api/ai/talent-kb/search",
+    search_resp = httpx.post(os.environ["GJ_AI_URL"]+"/api/ai/talent-kb/search",
                              headers={"X-Internal-Token": internal_token},
                              json={"companyId": company_id, "packageId": int(base_pkg["id"]),
                                    "queryText": "尽职调查 追问", "kbTypes": ["STAR_METHOD", "COMPETENCY"], "topK": 3},
@@ -228,9 +230,9 @@ def main() -> int:
         ("AI-INV-01", "/api/ai/talent-insight/inventory"),
         ("AI-DVP-01", "/api/ai/talent-insight/development"),
     ]:
-        direct = httpx.post("http://127.0.0.1:8200" + req, json={}, timeout=15)
+        direct = httpx.post(os.environ["GJ_AI_URL"] + req, json={}, timeout=15)
         counter.check(direct.status_code == 403, f"直连 AI {req} 无 X-Internal-Token 首先返回 403（而非 422）", direct.status_code)
-        wrong = httpx.post("http://127.0.0.1:8200" + req, json={}, headers={"X-Internal-Token": "wrong-token"}, timeout=15)
+        wrong = httpx.post(os.environ["GJ_AI_URL"] + req, json={}, headers={"X-Internal-Token": "wrong-token"}, timeout=15)
         counter.check(wrong.status_code == 403, f"直连 AI {req} 错误 Token 返回 403", wrong.status_code)
 
     counter.section("K06 跨角色越权矩阵")
@@ -253,4 +255,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from gj_run import run_stage
+    raise SystemExit(run_stage(main, 'g1'))

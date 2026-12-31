@@ -89,6 +89,9 @@ public class InventoryImportService {
             new Object[]{"HR-SPECIALIST", "人力资源专员岗", "HRD", "职能管理", false, 0}
     );
 
+    @org.springframework.beans.factory.annotation.Value("${zpy.talent.pause-duplicate-groups:false}")
+    private boolean pauseDuplicateGroups;
+
     private final InventoryImportRepository repo;
     private final InventoryParser parser;
     private final SampleWorkbookFactory sampleFactory;
@@ -532,9 +535,7 @@ public class InventoryImportService {
             for (int i = 0; i < allRows.size(); i++) {
                 RawRowRecord r = allRows.get(i);
                 Long sid = i < stagingIds.size() ? stagingIds.get(i) : null;
-                String orgCode = str(r.parsedMap().get("org_code"));
-                locs.add(new StagingLoc(sid, r.entityType(), r.sheetName(), r.rowIndex(), r.bizKey(), orgCode,
-                        str(r.parsedMap().get("employee_no"))));
+                locs.add(new StagingLoc(sid, r.entityType(), r.sheetName(), r.rowIndex(), r.bizKey()));
             }
 
             InventoryRefData ref = loadRef(cid);
@@ -582,8 +583,7 @@ public class InventoryImportService {
         return result == null ? Map.of() : result;
     }
 
-    private record StagingLoc(Long id, String entityType, String sheetName, Integer rowIndex, String bizKey,
-                              String orgCode, String employeeNo) {
+    record StagingLoc(Long id, String entityType, String sheetName, Integer rowIndex, String bizKey) {
     }
 
     private static final class CollectionsHelper {
@@ -647,19 +647,34 @@ public class InventoryImportService {
         };
     }
 
-    private List<InventoryImportRepository.IssueInsert> buildIssueInserts(List<IssueDraft> drafts, List<StagingLoc> locs,
+    List<InventoryImportRepository.IssueInsert> buildIssueInserts(List<IssueDraft> drafts, List<StagingLoc> locs,
                                                                           Map<String, Long> orgCodeToId, String defaultStatus,
                                                                           Map<String, Map<String, Object>> ackByFp) {
         Map<String, List<StagingLoc>> bySheetRow = new HashMap<>();
-        Map<String, List<Long>> empStagingIds = new HashMap<>();
         for (StagingLoc loc : locs) {
             if (loc.sheetName() != null && loc.rowIndex() != null) {
                 bySheetRow.computeIfAbsent(loc.sheetName() + "#" + loc.rowIndex(), k -> new ArrayList<>()).add(loc);
             }
-            if ("EMPLOYEE".equals(loc.entityType()) && loc.employeeNo() != null && !loc.employeeNo().isBlank() && loc.id() != null) {
-                empStagingIds.computeIfAbsent(loc.employeeNo(), k -> new ArrayList<>()).add(loc.id());
+        }
+
+        // 首次导入与复验共用本次 R02 计算出的完整键，不依赖数据库截断后的 biz_key。
+        record Group(String entity, String key) {}
+        Map<Group, List<Long>> duplicateIds = new HashMap<>();
+        for (IssueDraft draft : drafts) {
+            if (!"R02_DUPLICATE_KEY".equals(draft.ruleCode()) || draft.bizKey() == null) continue;
+            Long id = findStagingRowId(draft, bySheetRow);
+            if (id != null) {
+                duplicateIds.computeIfAbsent(new Group(draft.entityType(), draft.bizKey()),
+                        ignored -> new ArrayList<>()).add(id);
             }
         }
+        if (pauseDuplicateGroups && duplicateIds.values().stream().anyMatch(ids -> ids.size() > 50)) {
+            throw new BizException(TalentErrorCode.INV_SUBMIT_PRECONDITION_FAILED, "大重复组暂时只读，请修正重复行后重新导入");
+        }
+        record Members(long first, int size, String inline) {}
+        Map<Group, Members> groups = new HashMap<>();
+        duplicateIds.forEach((group, ids) -> groups.put(group, new Members(java.util.Collections.min(ids),
+                ids.size(), ids.size() <= 50 ? writeJson(ids) : "[]")));
 
         List<InventoryImportRepository.IssueInsert> out = new ArrayList<>(drafts.size());
         for (IssueDraft d : drafts) {
@@ -678,17 +693,15 @@ public class InventoryImportService {
             }
 
             Long stagingRowId = findStagingRowId(d, bySheetRow);
-            List<Long> relatedIds = List.of();
-            if ("R02_DUPLICATE_KEY".equals(d.ruleCode()) && d.bizKey() != null) {
-                List<Long> groupIds = empStagingIds.get(d.bizKey());
-                if (groupIds != null) {
-                    relatedIds = groupIds;
-                }
-            }
+            Members members = "R02_DUPLICATE_KEY".equals(d.ruleCode()) && stagingRowId != null
+                    ? groups.get(new Group(d.entityType(), d.bizKey())) : null;
             Long orgId = d.orgCode() == null ? null : orgCodeToId.get(d.orgCode());
             out.add(new InventoryImportRepository.IssueInsert(
                     d.ruleCode(), d.severity(), d.category(), d.entityType(),
-                    stagingRowId, writeJson(relatedIds), d.sheetName(), d.rowIndex(), d.bizKey(),
+                    stagingRowId, members == null ? "[]" : members.inline(),
+                    members == null || pauseDuplicateGroups ? null : members.first(),
+                    members == null || pauseDuplicateGroups ? null : members.size(),
+                    d.sheetName(), d.rowIndex(), d.bizKey(),
                     orgId, d.fieldName(), d.rawValue(), d.expectedDesc(),
                     d.metricValue(), d.compareValue(), d.detail() == null ? "" : d.detail(),
                     status, d.fingerprint(), handledBy, handleNote, handledAt));
@@ -770,8 +783,7 @@ public class InventoryImportService {
                 String entityType = str(refRow.get("entityType"));
                 String bizKey = str(refRow.get("bizKey"));
                 locs.add(new StagingLoc(toLong(refRow.get("id")), entityType,
-                        str(refRow.get("sheetName")), ri, bizKey, null,
-                        "EMPLOYEE".equals(entityType) ? bizKey : null));
+                        str(refRow.get("sheetName")), ri, bizKey));
             }
             List<InventoryImportRepository.IssueInsert> issueInserts = buildIssueInserts(
                     eval.issues(), locs, CollectionsHelper.orgCodeToId(ref), "OPEN", ackByFp);
@@ -955,6 +967,28 @@ public class InventoryImportService {
     // 10. 规则问题分页
     // ==================================================================
 
+    public Map<String,Object> relatedRows(long batchId, long issueId, int revision, int page, int pageSize) {
+        TalentContext ctx = guard.require(TalentPermissionCatalog.INV_VIEW);
+        if (page < 1 || pageSize < 1 || pageSize > 100 || revision <= 0) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "分页参数或批次修订号无效");
+        }
+        Map<String,Object> batch = requireBatch(ctx.companyId(), batchId);
+        Long scope = toLong(batch.get("scopeOrgId"));
+        if (!ctx.allCompanyScope() && (ctx.orgIds().isEmpty() || (scope != null && !ctx.canAccessOrg(scope)))) {
+            throw new BizException(CommonErrorCode.FORBIDDEN);
+        }
+        if (revision != asInt(batch.get("currentRevision"),0)) {
+            throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT);
+        }
+        var result = repo.relatedRows(ctx.companyId(),batchId,issueId,revision,page,pageSize,
+                ctx.allCompanyScope(),ctx.orgIds());
+        if (revision != asInt(requireBatch(ctx.companyId(),batchId).get("currentRevision"),0)) {
+            throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT);
+        }
+        if (result == null) throw new BizException(TalentErrorCode.INV_BATCH_NOT_FOUND);
+        return result;
+    }
+
     public PageResult<Map<String, Object>> issues(long batchId, Map<String, String> filters, int page, int pageSize) {
         TalentContext ctx = guard.require(TalentPermissionCatalog.INV_VIEW);
         Map<String, Object> batch = requireBatch(ctx.companyId(), batchId);
@@ -991,7 +1025,7 @@ public class InventoryImportService {
                 throw new BizException(CommonErrorCode.PARAM_INVALID, "异常问题不存在或不属于该批次");
             }
             if ("ACKNOWLEDGED".equals(issue.get("status"))) {
-                Map<String, Object> existing = repo.findIssueItemById(issueId);
+                Map<String, Object> existing = repo.findIssueItemById(issueId, ctx.allCompanyScope());
                 return existing != null ? existing : issue;
             }
 
@@ -1015,7 +1049,7 @@ public class InventoryImportService {
             auditService.record(cid, ctx.userId(), "USER", "INV_ISSUE_ACK", "INVENTORY_ISSUE",
                     String.valueOf(issueId), "确认异常说明 issueId=" + issueId,
                     Map.of("afterStatus", "ACKNOWLEDGED"));
-            Map<String, Object> updatedItem = repo.findIssueItemById(issueId);
+            Map<String, Object> updatedItem = repo.findIssueItemById(issueId, ctx.allCompanyScope());
             return updatedItem != null ? updatedItem : issue;
         });
         return result == null ? Map.of() : result;
@@ -1043,10 +1077,9 @@ public class InventoryImportService {
         InventoryRefData ref = loadRef(cid);
         Map<String, Object> result;
         switch (m) {
-            case "RAW" -> {
+            case "RAW", "DEDUP_PREVIEW" -> {
                 List<RawRowRecord> rows = rev > 0 ? repo.loadRawRows(batchId, rev, null) : List.of();
-                List<Map<String, Object>> calibrations = rev > 0 ? repo.findCalibrations(cid, batchId, rev) : List.of();
-                result = statsCalculator.computeStats("RAW", rows, calibrations, ref);
+                result = statsCalculator.computeStats(m, rows, List.of(), ref);
             }
             case "CALIBRATION_DRAFT" -> {
                 List<RawRowRecord> rows = rev > 0 ? repo.loadRawRows(batchId, rev, null) : List.of();
@@ -1158,13 +1191,13 @@ public class InventoryImportService {
                 }
                 default -> {
                     headers = List.of("规则编码", "规则名称", "严重级别", "问题分类", "Sheet", "行号", "业务键", "字段",
-                            "原始值", "期望/参考", "指标值", "对比值", "问题说明", "处理状态");
+                            "原始值", "期望/参考", "指标值", "对比值", "问题说明", "处理状态", "关联行数");
                     int rev = asInt(batch.get("currentRevision"), 0);
                     for (Map<String, Object> i : repo.findIssueRows(batchId, rev, ctx.allCompanyScope(), ctx.orgIds())) {
                         rows.add(listOfNullable(i.get("ruleCode"), i.get("ruleName"), i.get("severity"), i.get("category"),
                                 i.get("sheetName"), i.get("rowIndex"), i.get("bizKey"), i.get("fieldName"),
                                 i.get("rawValue"), i.get("expectedDesc"), i.get("metricValue"), i.get("compareValue"),
-                                i.get("detail"), i.get("status")));
+                                i.get("detail"), i.get("status"), i.get("relatedCount")));
                     }
                 }
             }

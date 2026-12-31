@@ -17,6 +17,7 @@ import com.zhipinyuntu.talent.development.DevEvidenceGate.Thresholds;
 import com.zhipinyuntu.talent.development.dto.DevDtoMapper;
 import com.zhipinyuntu.talent.development.dto.EmployeeSharedPlanView;
 import com.zhipinyuntu.talent.development.model.DevModels.CommInfo;
+import com.zhipinyuntu.talent.development.model.DevModels.FollowUp;
 import com.zhipinyuntu.talent.development.model.DevModels.CompetencyInfo;
 import com.zhipinyuntu.talent.development.model.DevModels.EmployeeInfo;
 import com.zhipinyuntu.talent.development.model.DevModels.EvalInfo;
@@ -60,6 +61,9 @@ public class DevPlanService {
 
     private static final Logger log = LoggerFactory.getLogger(DevPlanService.class);
     private static final Set<String> SHARED_STATUSES = Set.of("CONFIRMED", "COMMUNICATED");
+
+    @org.springframework.beans.factory.annotation.Value("${zpy.talent.pause-action-followup:false}")
+    private boolean pauseActionFollowUp;
 
     private final DevRepository repository;
     private final TalentAccessGuard guard;
@@ -271,6 +275,7 @@ public class DevPlanService {
                 m.put("successorReadiness", e.successorReadiness());
                 m.put("approvedAt", DevJson.iso(e.approvedAt()));
                 m.put("batchId", e.batchId());
+                m.put("batchRevision", e.batchRevision());
                 evalSnapshots.add(m);
                 allowedRefIds.add(refId);
                 evidenceLabels.put(refId, (e.periodLabel() == null ? "" : e.periodLabel() + " ") + "正式评价");
@@ -278,6 +283,7 @@ public class DevPlanService {
             snapshot.put("officialEvaluations", evalSnapshots);
 
             List<Map<String, Object>> projectSnapshots = new ArrayList<>();
+            var sources = repository.approvedProjectSources(ctx.companyId(), employeeId);
             for (ProjectInfo p : gate.verifiedProjects()) {
                 String refId = "PROJECT:" + p.id();
                 Map<String, Object> m = new LinkedHashMap<>();
@@ -291,6 +297,7 @@ public class DevPlanService {
                 m.put("outcomeSummary", p.outcomeSummary());
                 m.put("verificationStatus", p.verificationStatus());
                 m.put("sourceType", p.sourceType());
+                m.put("approvedBatchIds", sources.getOrDefault(p.id(), List.of()));
                 m.put("startDate", DevJson.iso(p.startDate()));
                 m.put("endDate", DevJson.iso(p.endDate()));
                 projectSnapshots.add(m);
@@ -763,19 +770,23 @@ public class DevPlanService {
                 ? DevJson.str(planResult.get("promptVersion")) : DevJson.str(body.get("promptVersion"));
         Map<String, Object> snapshot = DevJson.mapFromJsonOrEmpty(plan.evidenceSnapshotJson());
 
-        if ("NEED_MORE_EVIDENCE".equals(outcomeType)) {
+        String overallLevel = effectiveEvidence(plan, snapshot);
+        boolean requiresGuide = "INSUFFICIENT".equals(overallLevel);
+        boolean replaceDraft = requiresGuide && !"NEED_MORE_EVIDENCE".equals(outcomeType);
+        if (requiresGuide || "NEED_MORE_EVIDENCE".equals(outcomeType)) {
             List<Object> missingEvidence = DevJson.asList(planResult.get("missingEvidence"));
-            if (missingEvidence == null || missingEvidence.isEmpty()) {
+            if (replaceDraft || missingEvidence == null || missingEvidence.isEmpty()) {
                 missingEvidence = fallbackMissingItems(snapshot, plan);
             }
 
             List<Object> discussionGuide = DevJson.asList(planResult.get("discussionGuide"));
-            List<?> guideToStore = discussionGuide != null
+            List<?> guideToStore = !replaceDraft && discussionGuide != null && !discussionGuide.isEmpty()
                     ? discussionGuide : DevOfflineGenerator.buildDiscussionGuide(missingEvidence);
             String guideJson = DevJson.toJson(guideToStore);
 
             Map<String, Object> guardOut = mergeBaseGuardReport(body, planResult);
             guardOut.put("javaGuardApplied", true);
+            if (replaceDraft) guardOut.put("evidenceGateOverride", true);
             if (model != null) {
                 guardOut.put("model", model);
             }
@@ -805,12 +816,12 @@ public class DevPlanService {
             return resp;
         }
 
+        if (!"DRAFT".equals(outcomeType)) {
+            return applyFailedInternal(plan, taskToken, body, "发展建议回调结果类型无效");
+        }
         // DRAFT 分支：Java 二次守卫过滤
         List<Map<String, Object>> candidateMeasures = mapList(snapshot.get("candidateMeasures"));
-        List<String> allowedRefIds = DevJson.stringList(snapshot.get("allowedRefIds"));
-        if (allowedRefIds.isEmpty()) {
-            allowedRefIds = deriveAllowedRefIdsFromSnapshot(snapshot);
-        }
+        List<String> allowedRefIds = FrozenEvidence.of(plan).ids();
         Map<String, String> refLabels = toStringMap(snapshot.get("evidenceLabels"));
 
         Map<String, Object> ruleSnapshot = DevJson.asMap(snapshot.get("ruleConfigSnapshot"));
@@ -822,10 +833,6 @@ public class DevPlanService {
 
         Map<String, Object> wishSnap = DevJson.asMap(snapshot.get("wish"));
         String rotationScope = wishSnap != null ? DevJson.str(wishSnap.get("rotationScope")) : null;
-        Map<String, Object> assessment = DevJson.asMap(snapshot.get("evidenceAssessment"));
-        String overallLevel = assessment != null && DevJson.str(assessment.get("level")) != null
-                ? DevJson.str(assessment.get("level")) : plan.evidenceLevel();
-
         GuardOutcome outcome = actionGuard.guardAiStages(
                 planResult.get("stages"), candidateMeasures, allowedRefIds, forbiddenPhrases,
                 rotationScope, overallLevel, plan.id(), refLabels);
@@ -865,7 +872,7 @@ public class DevPlanService {
         }
 
         List<Object> missingEvidence = DevJson.asList(planResult.get("missingEvidence"));
-        if (missingEvidence == null) {
+        if (missingEvidence == null || "PARTIAL".equals(overallLevel)) {
             missingEvidence = fallbackMissingItems(snapshot, plan);
         }
         String guideJson = DevJson.asList(planResult.get("discussionGuide")) != null
@@ -985,32 +992,7 @@ public class DevPlanService {
         return out;
     }
 
-    private static List<String> deriveAllowedRefIdsFromSnapshot(Map<String, Object> snapshot) {
-        List<String> out = new ArrayList<>();
-        for (Map<String, Object> e : mapList(snapshot.get("officialEvaluations"))) {
-            String r = DevJson.str(e.get("refId"));
-            if (r != null) {
-                out.add(r);
-            }
-        }
-        for (Map<String, Object> p : mapList(snapshot.get("projects"))) {
-            String r = DevJson.str(p.get("refId"));
-            if (r != null) {
-                out.add(r);
-            }
-        }
-        Map<String, Object> w = DevJson.asMap(snapshot.get("wish"));
-        if (w != null && DevJson.str(w.get("refId")) != null) {
-            out.add(DevJson.str(w.get("refId")));
-        }
-        for (Map<String, Object> c : mapList(snapshot.get("competencyRequirements"))) {
-            String r = DevJson.str(c.get("refId"));
-            if (r != null) {
-                out.add(r);
-            }
-        }
-        return out;
-    }
+
 
     private static List<Object> fallbackMissingItems(Map<String, Object> snapshot, PlanInfo plan) {
         Map<String, Object> assessment = DevJson.asMap(snapshot.get("evidenceAssessment"));
@@ -1149,6 +1131,26 @@ public class DevPlanService {
 
     // ================================================================== 5. 草稿编辑
 
+    /** 生成和人工操作使用相同的上限。旧版快照没有等级时沿用计划等级。 */
+    private static String effectiveEvidence(PlanInfo plan, Map<String, Object> snapshot) {
+        Map<String, Object> assessment = DevJson.asMap(snapshot.get("evidenceAssessment"));
+        String frozen = assessment == null ? null : DevJson.str(assessment.get("level"));
+        String level = plan.evidenceLevel();
+        if (frozen == null) frozen = level;
+        if ("SUFFICIENT".equals(level) && "SUFFICIENT".equals(frozen)) return "SUFFICIENT";
+        if (("SUFFICIENT".equals(level) || "PARTIAL".equals(level))
+                && ("SUFFICIENT".equals(frozen) || "PARTIAL".equals(frozen))) return "PARTIAL";
+        return "INSUFFICIENT";
+    }
+
+    private static String requireDraftEvidence(PlanInfo plan) {
+        String level = effectiveEvidence(plan, DevJson.mapFromJsonOrEmpty(plan.evidenceSnapshotJson()));
+        if ("INSUFFICIENT".equals(level)) {
+            throw new BizException(TalentErrorCode.DEV_PLAN_STATE_INVALID, "证据不足，请先补充证据并重新生成发展建议");
+        }
+        return level;
+    }
+
     public Map<String, Object> saveDraft(long planId, Map<String, Object> rawBody) {
         Map<String, Object> body = rawBody == null ? Map.of() : rawBody;
         TalentContext ctx = guard.require(TalentPermissionCatalog.DEV_DRAFT);
@@ -1181,10 +1183,11 @@ public class DevPlanService {
             throw new BizException(CommonErrorCode.PARAM_MISSING, "currentDraft 不能为空");
         }
 
+        String draftLevel = requireDraftEvidence(plan);
         String rotationScope = extractRotationScope(plan);
         List<String> phrases = loadForbiddenPhrases(plan);
         ManualDraftResult mr = actionGuard.normalizeManualDraft(
-                rawDraft, plan.id(), phrases, rotationScope);
+                rawDraft, plan.id(), phrases, rotationScope, draftLevel, FrozenEvidence.of(plan), false);
 
         Map<String, Object> oldDraft = DevJson.mapFromJson(plan.currentDraftJson());
         if (oldDraft == null) {
@@ -1217,6 +1220,7 @@ public class DevPlanService {
             resp.put("revision", newRevision);
             resp.put("diffSummary", diffSummary);
             resp.put("warnings", mr.warnings());
+            resp.put("issues", mr.issues());
             return resp;
         });
         return result;
@@ -1262,18 +1266,21 @@ public class DevPlanService {
         Map<String, Object> rawDraft = DevJson.asMap(body.get("currentDraft"));
         String draftJsonToStore;
         Map<String, Object> draftObjForCheck;
-        boolean hasNewDraft = rawDraft != null;
-        ManualDraftResult manualResult = null;
-        if (hasNewDraft) {
-            manualResult = actionGuard.normalizeManualDraft(
-                    rawDraft, plan.id(), loadForbiddenPhrases(plan), extractRotationScope(plan));
-            draftObjForCheck = manualResult.draftObj();
-            draftJsonToStore = DevJson.toJson(draftObjForCheck);
-        } else {
-            draftJsonToStore = plan.currentDraftJson() != null ? plan.currentDraftJson()
-                    : (plan.aiDraftJson() != null ? plan.aiDraftJson() : "{\"stages\":[]}");
-            draftObjForCheck = DevJson.mapFromJson(draftJsonToStore);
+        String draftLevel = requireDraftEvidence(plan);
+        Map<String,Object> storedDraft = DevJson.mapFromJson(plan.currentDraftJson() != null
+                ? plan.currentDraftJson() : plan.aiDraftJson());
+        if (rawDraft == null && body.containsKey("currentDraft") && body.get("currentDraft") != null) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "currentDraft 格式无效");
         }
+        ManualDraftResult manualResult = actionGuard.normalizeManualDraft(
+                rawDraft == null ? storedDraft : rawDraft, plan.id(), loadForbiddenPhrases(plan),
+                extractRotationScope(plan), draftLevel, FrozenEvidence.of(plan), true);
+        draftObjForCheck = manualResult.draftObj();
+        // Persist checked evidence and capped levels even without edits. Automatic
+        // enrichment (e.g. measureTitle) is not a new manager-authored revision.
+        boolean hasNewDraft = rawDraft != null && !rawDraft.equals(storedDraft)
+                && !draftObjForCheck.equals(storedDraft);
+        draftJsonToStore = DevJson.toJson(draftObjForCheck);
 
         int actionCount = countActions(draftObjForCheck);
         if (actionCount == 0 && (effectiveManagerSummary == null || effectiveManagerSummary.isBlank())) {
@@ -1402,6 +1409,10 @@ public class DevPlanService {
             draftObj = new LinkedHashMap<>();
             draftObj.put("stages", List.of());
         }
+        String draftLevel = requireDraftEvidence(plan);
+        ManualDraftResult restored = actionGuard.normalizeManualDraft(draftObj, plan.id(), loadForbiddenPhrases(plan),
+                extractRotationScope(plan), draftLevel, FrozenEvidence.of(plan), false);
+        draftObj = restored.draftObj();
         String editNote = DevJson.str(body.get("editNote"));
         if (editNote == null) {
             editNote = "恢复自第 " + revision + " 版";
@@ -1431,6 +1442,8 @@ public class DevPlanService {
             resp.put("version", expectedVersion + 1);
             resp.put("revision", newRevision);
             resp.put("restoredFrom", revision);
+            resp.put("issues", restored.issues());
+            resp.put("warnings", restored.warnings());
             resp.put("diffSummary", diff);
             return resp;
         });
@@ -1438,6 +1451,88 @@ public class DevPlanService {
     }
 
     // ================================================================== 8. 沟通反馈
+
+    private Map<String,Object> followUp(TalentContext base, long planId, Map<String,Object> body, String summary,
+                                        String feedback, LocalDate nextDate) {
+        PlanInfo plan = repository.lockPlan(base.companyId(),planId);
+        if (plan == null) throw new BizException(TalentErrorCode.DEV_PLAN_NOT_FOUND);
+        boolean self = base.employeeId()!=null && base.employeeId().equals(plan.employeeId());
+        // A manager recording feedback on their own plan is always the employee.
+        if (self) {
+            if (!isSharedVisibleToEmployee(plan)) throw new BizException(TalentErrorCode.DEV_PLAN_NOT_SHARED);
+            if (summary!=null || nextDate!=null || body.get("ownerRole")!=null || body.get("actionStatus")!=null
+                    || body.get("reviewResult")!=null || body.get("previousManagerEventId")!=null) {
+                throw new BizException(CommonErrorCode.FORBIDDEN);
+            }
+            if (feedback==null || feedback.isBlank() || feedback.length()>1000) throw new BizException(CommonErrorCode.PARAM_INVALID,"请填写本人反馈");
+        } else {
+            var ctx = guard.require(TalentPermissionCatalog.DEV_DRAFT);
+            DevAccessSupport.requireOrgScope(ctx, plan.employeeOrgId());
+            if (summary==null || summary.isBlank() || summary.length()>2000 || feedback!=null) {
+                throw new BizException(CommonErrorCode.PARAM_INVALID,"经理须填写沟通纪要，本人反馈由员工提交");
+            }
+        }
+        if (!SHARED_STATUSES.contains(plan.status())) throw new BizException(TalentErrorCode.DEV_PLAN_STATE_INVALID);
+        String key = DevJson.str(body.get("actionKey"));
+        String eventId = DevJson.str(body.get("clientEventId"));
+        if (key==null || key.length()>128 || eventId==null || !eventId.matches("[A-Za-z0-9_-]{1,80}")) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID,"措施或事件标识无效");
+        }
+        Map<String,Object> draft = DevJson.mapFromJsonOrEmpty(plan.currentDraftJson());
+        long count = mapList(draft.get("stages")).stream().flatMap(s -> mapList(s.get("actions")).stream())
+                .filter(a -> key.equals(a.get("actionKey"))).count();
+        if (count!=1) throw new BizException(CommonErrorCode.PARAM_INVALID,"无法在确认稿中唯一定位措施");
+        int revision = repository.maxRevisionNo(planId);
+        Long requested = parseOptionalLong(body.get("confirmedRevision"),"confirmedRevision");
+        if (revision<1 || (!self && requested==null) || (requested!=null && requested!=revision)) {
+            throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT);
+        }
+        String status = DevJson.str(body.get("actionStatus"));
+        String owner = DevJson.str(body.get("ownerRole"));
+        String result = DevJson.str(body.get("reviewResult"));
+        Long previous = parseOptionalLong(body.get("previousManagerEventId"),"previousManagerEventId");
+        FollowUp event = new FollowUp(key,revision,eventId,previous,status,owner,result);
+        CommInfo last = null;
+        for (var row : repository.findCommunicationsByPlan(planId)) {
+            var f = row.followUp();
+            if (f==null) continue;
+            if (row.authorUserId()==base.userId() && eventId.equals(f.clientEventId())) {
+                if (!event.equals(f) || !java.util.Objects.equals(summary,row.managerSummary())
+                        || !java.util.Objects.equals(feedback,row.employeeFeedback())
+                        || !java.util.Objects.equals(nextDate,row.nextReviewDate())) {
+                    throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT);
+                }
+                return DevDtoMapper.commMap(row);
+            }
+            if (f.confirmedRevision()==revision && key.equals(f.actionKey()) && "MANAGER_RECORDED".equals(row.feedbackSource())
+                    && (last==null || row.id()>last.id())) last=row;
+        }
+        if (!self) {
+            if (!java.util.Objects.equals(previous,last==null ? null : Long.valueOf(last.id()))) {
+                throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT,"进度已更新，请刷新后重试");
+            }
+            if (owner==null || !Set.of("MANAGER","EMPLOYEE").contains(owner) || status==null
+                    || !Set.of("DONE","BLOCKED","IN_PROGRESS").contains(status) || (result!=null && result.length()>1000)) {
+                throw new BizException(CommonErrorCode.PARAM_INVALID,"请指定责任角色与处理状态，复查结果最长 1000 字");
+            }
+            if ("DONE".equals(status)) {
+                if (result==null || nextDate!=null) throw new BizException(CommonErrorCode.PARAM_INVALID,"完成须有成果且无需下次日期");
+            } else if (nextDate==null || nextDate.isBefore(LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")))) {
+                throw new BizException(CommonErrorCode.PARAM_INVALID,"未完成须填写不早于今日的复盘日期，重开时在纪要中说明理由");
+            }
+        }
+        if (pauseActionFollowUp) {
+            throw new BizException(TalentErrorCode.DEV_PLAN_STATE_INVALID, "逐项沟通暂时只读，仍可使用计划级沟通");
+        }
+        String source = self ? DevConstants.SOURCE_EMPLOYEE_SELF : "MANAGER_RECORDED";
+        long id = repository.insertCommunication(new CommInsert(plan.companyId(),planId,plan.employeeId(),source,
+                base.userId(),summary,feedback,nextDate,event));
+        repository.updatePlanAfterCommunication(planId,false,null,"COMMUNICATED");
+        auditService.record(plan.companyId(),base.userId(),"USER","DEV_COMM_ADD","DEV_PLAN",String.valueOf(planId),
+                "逐项沟通 commId="+id,Map.of("actionKey",key,"confirmedRevision",revision));
+        return DevDtoMapper.commMap(new CommInfo(id,planId,plan.employeeId(),source,base.userId(),summary,feedback,
+                nextDate,OffsetDateTime.now(),event));
+    }
 
     public Map<String, Object> addCommunication(long planId, Map<String, Object> rawBody) {
         Map<String, Object> body = rawBody == null ? Map.of() : rawBody;
@@ -1460,6 +1555,14 @@ public class DevPlanService {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "nextReviewDate 日期格式不正确（yyyy-MM-dd）");
         }
 
+        if (body.containsKey("actionKey")) {
+            final LocalDate reviewDate = nextReviewDate;
+            return txTemplate.execute(st -> followUp(base, planId, body, managerSummary, employeeFeedback, reviewDate));
+        }
+        if (List.of("clientEventId","actionStatus","confirmedRevision","previousManagerEventId","ownerRole","reviewResult")
+                .stream().anyMatch(body::containsKey)) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "逐项沟通须指定 actionKey");
+        }
         boolean managerBranch = managerAllowed
                 && (!isSelfEmployee || managerSummary != null
                         || (nextReviewDate != null && employeeFeedback == null));
@@ -1554,15 +1657,35 @@ public class DevPlanService {
 
         List<CommInfo> comms = repository.findCommunicationsByPlan(plan.id());
         List<RevisionInfo> revisions = managerExport ? repository.findRevisions(plan.id()) : List.of();
-        byte[] content = buildMarkdown(plan, managerExport, comms, revisions).getBytes(StandardCharsets.UTF_8);
+        byte[] content = (managerExport ? buildMarkdown(plan, true, comms, revisions)
+                : sharedMarkdown(DevDtoMapper.toSharedPlanView(plan, comms))).getBytes(StandardCharsets.UTF_8);
 
         auditService.record(plan.companyId(), base.userId(), "USER", "DEV_PLAN_EXPORT", "DEV_PLAN",
                 String.valueOf(plan.id()), "导出发展沟通纪要 Markdown（managerView=" + managerExport + "）", null);
         return content;
     }
 
+    private String sharedMarkdown(EmployeeSharedPlanView view) {
+        StringBuilder text = new StringBuilder("# 本人发展建议\n\n");
+        for (var stage : mapList(DevJson.asMap(view.currentDraft()).get("stages"))) {
+            text.append("## ").append(mdSafe(stage.get("stageLabel"))).append("\n\n");
+            for (var action : mapList(stage.get("actions"))) {
+                text.append("- ").append(mdSafe(action.get("title"))).append("\n");
+                for (String field : List.of("actionDetail","expectedOutcome","reviewMilestone")) {
+                    if (DevJson.str(action.get(field)) != null) text.append("  - ").append(mdSafe(action.get(field))).append("\n");
+                }
+                for (var ref : mapList(action.get("evidenceRefs"))) {
+                    text.append("  - 依据类别 ").append(mdSafe(ref.get("label"))).append("\n");
+                }
+            }
+        }
+        if (view.managerSummary()!=null) text.append("\n## 沟通纪要\n\n").append(mdSafe(view.managerSummary())).append("\n");
+        return text.toString();
+    }
+
     private String buildMarkdown(PlanInfo plan, boolean managerView,
                                  List<CommInfo> comms, List<RevisionInfo> revisions) {
+        FrozenEvidence exportEvidence = FrozenEvidence.of(plan);
         Map<String, Object> snapshot = DevJson.mapFromJsonOrEmpty(plan.evidenceSnapshotJson());
         Map<String, Object> draft = DevJson.mapFromJson(plan.currentDraftJson());
         if (draft == null) {
@@ -1677,7 +1800,7 @@ public class DevPlanService {
                     if (a == null) {
                         continue;
                     }
-                    String refsText = formatRefs(a.get("evidenceRefs"));
+                    String refsText = formatRefs(exportEvidence.project(a.get("evidenceRefs"), true));
                     sb.append("| ").append(mdSafe(DevConstants.actionTypeLabel(DevJson.str(a.get("actionType")))))
                             .append(" | ").append(mdSafe(a.get("title")))
                             .append(" | ").append(mdSafe(a.get("actionDetail")))
@@ -1772,6 +1895,7 @@ public class DevPlanService {
         List<String> parts = new ArrayList<>();
         for (Object ro : refs) {
             Map<String, Object> r = DevJson.asMap(ro);
+            if (r != null && r.get("id") == null) parts.add("来源待核");
             if (r != null && r.get("id") != null) {
                 String label = DevJson.str(r.get("label"));
                 parts.add(String.valueOf(r.get("id")) + (label != null ? "(" + label + ")" : ""));

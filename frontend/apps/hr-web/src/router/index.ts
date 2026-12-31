@@ -222,8 +222,7 @@ router.beforeEach(async (to) => {
       return { path: '/dashboard', query: { talentUnavailable: '1' } };
     }
     const required = typeof to.meta.talentPerm === 'string' ? to.meta.talentPerm : '';
-    const allowed = !required
-      || (required === 'coach:view_self' ? ctx.permissions.includes('coach:view_self') : ctx.permissions.includes(required));
+    const allowed = !required || ctx.permissions.includes(required);
     if (!allowed) {
       const first = TALENT_MENU_ITEMS.find((item) => canShowTalentMenuItem(item, ctx));
       return { path: first ? first.path : '/dashboard', replace: true };
@@ -233,9 +232,15 @@ router.beforeEach(async (to) => {
   return true;
 });
 
-router.afterEach((to) => {
+router.afterEach((to, from, failure) => {
+  if (failure) return;
+  const store = useTalentStore();
+  const list = store.listReturn?.path;
+  if (list && to.path !== list && !to.path.startsWith(`${list}/`)) store.listReturn = null;
+  if (from.path !== to.path) document.querySelector('.layout-main')?.scrollTo(0, 0);
   const title = typeof to.meta.title === 'string' ? to.meta.title : '';
-  document.title = title ? `${title} · 智聘云图招聘端` : '智聘云图招聘端';
+  const app = to.path.startsWith('/talent/') ? '智聘云图人才管理' : '智聘云图招聘端';
+  document.title = title ? `${title} · ${app}` : app;
 });
 
 export default router;

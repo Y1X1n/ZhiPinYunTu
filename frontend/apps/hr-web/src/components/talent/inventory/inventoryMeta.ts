@@ -2,7 +2,7 @@ import type { InventoryBatch } from '../../../api/inventory';
 import type { OrgTreeNode } from '../../../api/talentMember';
 
 export type TagType = 'primary' | 'success' | 'warning' | 'danger' | 'info';
-export type InventoryMode = 'RAW' | 'CALIBRATION_DRAFT' | 'OFFICIAL';
+export type InventoryMode = 'RAW' | 'DEDUP_PREVIEW' | 'CALIBRATION_DRAFT' | 'OFFICIAL';
 
 export const BATCH_STATUS_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'DRAFT_IMPORT', label: '待导入材料' },
@@ -180,6 +180,10 @@ export function gapStatusMeta(status?: unknown): { label: string; tagType: TagTy
   const raw = status === null || status === undefined ? '' : String(status);
   const key = raw.toUpperCase();
   if (!raw) return { label: '-', tagType: 'info' };
+  if (key === 'OK') return { label: '后备充足', tagType: 'success' };
+  if (key === 'NO_SUCCESSOR') return { label: '暂无后备', tagType: 'danger' };
+  if (key === 'BELOW_MIN') return { label: '后备人数不足', tagType: 'warning' };
+  if (key === 'NO_READY_NOW') return { label: '暂无可立即上岗人选', tagType: 'warning' };
   if (['OK', 'ENOUGH', 'SUFFICIENT', 'COVERED', 'FULL', 'NORMAL', 'PASS'].some((k) => key.includes(k))) {
     return { label: raw, tagType: 'success' };
   }
@@ -309,7 +313,7 @@ export function rowEmployeeNo(row: Record<string, unknown>): string {
   const parsed = asRecord(row.parsedJson);
   const value =
     pickFirst(parsed, ['employee_no', 'employeeNo']) ??
-    pickFirst(raw, ['工号', '员工编号', '人员编号', 'employee_no']) ??
+    pickFirst(raw, ['工号', '员工工号', '员工编号', '人员编号', 'employee_no']) ??
     row.bizKey;
   return asText(value).trim();
 }
@@ -486,6 +490,11 @@ export interface InventoryStatsData {
   headcount: number;
   distinctEmployeeCount: number | null;
   validPerfDenominator: number | null;
+  rawRowCount: number | null;
+  duplicateRowCount: number | null;
+  missingEmployeeNoCount: number | null;
+  nineBoxDenominator: number | null;
+  nineBoxExcludedCount: number | null;
   perfDist: DistItem[];
   potentialDist: DistItem[];
   nineBoxCells: NineBoxCell[];
@@ -581,6 +590,11 @@ export function parseInventoryStats(data: Record<string, unknown>): InventorySta
     mode: asText(data.mode),
     headcount: numOrZero(data.headcount),
     distinctEmployeeCount: numOrNull(data.distinctEmployeeCount),
+    rawRowCount: numOrNull(data.rawRowCount),
+    duplicateRowCount: numOrNull(data.duplicateRowCount),
+    missingEmployeeNoCount: numOrNull(data.missingEmployeeNoCount),
+    nineBoxDenominator: numOrNull(data.nineBoxDenominator),
+    nineBoxExcludedCount: numOrNull(data.nineBoxExcludedCount),
     validPerfDenominator: numOrNull(data.validPerfDenominator) ?? numOrNull(data.validDenom),
     perfDist,
     potentialDist,

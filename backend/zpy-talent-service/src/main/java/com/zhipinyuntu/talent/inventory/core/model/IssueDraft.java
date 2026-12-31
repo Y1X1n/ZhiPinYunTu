@@ -29,6 +29,10 @@ public record IssueDraft(
     public String fingerprint() {
         String src = String.join("|",
                 str(ruleCode), str(sheetName), str(rowIndex), str(fieldName), str(rawValue));
+        // R07 为聚合问题，没有原表行号。同一百分比不能让不同部门或指标共用 ACK。
+        if ("R07_RATIO_OUT_OF_RANGE".equals(ruleCode)) {
+            src += "|" + str(orgCode) + "|" + str(bizKey);
+        }
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             return HexFormat.of().formatHex(md.digest(src.getBytes(StandardCharsets.UTF_8)));

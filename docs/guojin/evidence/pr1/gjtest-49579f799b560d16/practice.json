@@ -1,0 +1,288 @@
+{
+  "environment": "gjtest-49579f799b560d16",
+  "roles": [
+    {
+      "role": "IB",
+      "sessionId": 2,
+      "questionEvidence": [
+        {
+          "turnNo": 2,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 2,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 2,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 2,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 2,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        }
+      ],
+      "answerEvidence": [
+        {
+          "turnNo": 2,
+          "speaker": "CANDIDATE",
+          "factKey": "F_IB01_A"
+        },
+        {
+          "turnNo": 3,
+          "speaker": "CANDIDATE",
+          "factKey": "F_IB01_R"
+        }
+      ],
+      "factCounts": [
+        0,
+        1,
+        1
+      ]
+    },
+    {
+      "role": "RS",
+      "sessionId": 3,
+      "questionEvidence": [
+        {
+          "turnNo": 2,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 2,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 2,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        }
+      ],
+      "answerEvidence": [
+        {
+          "turnNo": 2,
+          "speaker": "CANDIDATE",
+          "factKey": "F_RS01_A"
+        },
+        {
+          "turnNo": 3,
+          "speaker": "CANDIDATE",
+          "factKey": "F_RS01_R"
+        }
+      ],
+      "factCounts": [
+        0,
+        1,
+        1
+      ]
+    },
+    {
+      "role": "WM",
+      "sessionId": 4,
+      "questionEvidence": [
+        {
+          "turnNo": 2,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 2,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 2,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 2,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        }
+      ],
+      "answerEvidence": [
+        {
+          "turnNo": 2,
+          "speaker": "CANDIDATE",
+          "factKey": "F_WM01_A"
+        },
+        {
+          "turnNo": 3,
+          "speaker": "CANDIDATE",
+          "factKey": "F_WM01_R"
+        }
+      ],
+      "factCounts": [
+        0,
+        1,
+        1
+      ]
+    },
+    {
+      "role": "FT",
+      "sessionId": 5,
+      "questionEvidence": [
+        {
+          "turnNo": 2,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 2,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 2,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 2,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        },
+        {
+          "turnNo": 3,
+          "speaker": "INTERVIEWER",
+          "verbatim": true
+        }
+      ],
+      "answerEvidence": [
+        {
+          "turnNo": 2,
+          "speaker": "CANDIDATE",
+          "factKey": "F_FT01_A"
+        },
+        {
+          "turnNo": 3,
+          "speaker": "CANDIDATE",
+          "factKey": "F_FT01_R"
+        }
+      ],
+      "factCounts": [
+        0,
+        1,
+        1
+      ]
+    }
+  ],
+  "unchanged": [
+    "employees",
+    "official_evaluations",
+    "employee_projects",
+    "dev_plans"
+  ]
+}

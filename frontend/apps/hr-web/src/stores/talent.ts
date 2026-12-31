@@ -7,16 +7,13 @@ export const TALENT_MENU_ITEMS: Array<{ path: string; title: string; perm: strin
   { path: '/talent/coach', title: '识人对练大厅', perm: 'coach:practice', group: '识人对练' },
   { path: '/talent/inventory', title: '人才盘点批次', perm: 'inv:view', group: '人才盘点' },
   { path: '/talent/development', title: '员工发展总览', perm: 'dev:view', group: '员工发展' },
-  { path: '/talent/my-development', title: '我的发展意愿', perm: '__SELF_EMPLOYEE__', group: '员工发展' },
+  { path: '/talent/my-development', title: '我的发展意愿', perm: 'dev:wish_self', group: '员工发展' },
   { path: '/talent/knowledge', title: '知识与胜任锚点库', perm: 'kb:view', group: '知识与规则' },
   { path: '/talent/rules', title: '规则参数配置', perm: 'kb:view', group: '知识与规则' },
   { path: '/talent/access', title: '业务角色与数据权限', perm: 'talent:member_manage', group: '权限治理' },
 ];
 
 export function canShowTalentMenuItem(item: { path: string; perm: string }, ctx: TalentContextInfo): boolean {
-  if (item.perm === '__SELF_EMPLOYEE__') {
-    return ctx.employeeId != null || ctx.permissions.includes('dev:wish_self');
-  }
   return ctx.permissions.includes(item.perm);
 }
 
@@ -25,6 +22,8 @@ export const useTalentStore = defineStore('talent', {
     context: null as TalentContextInfo | null,
     loaded: false,
     loading: false,
+    // In-memory only. Never include employee searches in URLs or persistent storage.
+    listReturn: null as null | { path: string; filters: Record<string, string | number> },
     unavailable: false,
   }),
   getters: {
@@ -59,7 +58,13 @@ export const useTalentStore = defineStore('talent', {
       if (!this.context) return false;
       return this.context.permissions.includes(perm);
     },
+    takeListFilters(path: string) {
+      const saved = this.listReturn;
+      this.listReturn = null;
+      return saved?.path === path ? saved.filters : {};
+    },
     clear(): void {
+      this.listReturn = null;
       this.context = null;
       this.loaded = false;
       this.unavailable = false;

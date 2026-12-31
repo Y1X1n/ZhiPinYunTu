@@ -1,0 +1,48 @@
+{
+  "name": "g3",
+  "status": "PASS",
+  "exitCode": 0,
+  "cases": [
+    {
+      "id": "I01",
+      "assertions": 6,
+      "status": "PASS"
+    },
+    {
+      "id": "I02",
+      "assertions": 11,
+      "status": "PASS"
+    },
+    {
+      "id": "I03",
+      "assertions": 13,
+      "status": "PASS"
+    },
+    {
+      "id": "I04",
+      "assertions": 2,
+      "status": "PASS"
+    },
+    {
+      "id": "I05",
+      "assertions": 5,
+      "status": "PASS"
+    },
+    {
+      "id": "I06",
+      "assertions": 17,
+      "status": "PASS"
+    },
+    {
+      "id": "I07",
+      "assertions": 12,
+      "status": "PASS"
+    }
+  ],
+  "passed": 66,
+  "failed": 0,
+  "failedSections": 0,
+  "executionErrors": 0,
+  "elapsedMs": 3438,
+  "runId": "gjtest-eb0802cd3d8663b6"
+}

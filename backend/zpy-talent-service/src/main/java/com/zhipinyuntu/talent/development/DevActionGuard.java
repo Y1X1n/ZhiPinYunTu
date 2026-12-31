@@ -40,7 +40,7 @@ public class DevActionGuard {
             List<Map<String, Object>> droppedDetails) {
     }
 
-    public record ManualDraftResult(Map<String, Object> draftObj, List<String> warnings) {
+    public record ManualDraftResult(Map<String, Object> draftObj, List<String> warnings, List<Map<String,String>> issues) {
     }
 
     // ------------------------------------------------------------------ AI 二次守卫
@@ -207,6 +207,13 @@ public class DevActionGuard {
                         evidenceLevel = "PARTIAL".equals(overallEvidenceLevel) ? "MEDIUM"
                                 : ("SUFFICIENT".equals(overallEvidenceLevel) ? "HIGH" : "MEDIUM");
                     }
+                    if ("PARTIAL".equals(overallEvidenceLevel)) {
+                        if ("HIGH".equals(evidenceLevel)) {
+                            evidenceLevel = "MEDIUM";
+                            warnings.add("部分证据不足，单条措施的证据强度已从高调整为中");
+                        }
+                        if (!rationale.contains("待核实")) rationale = "部分依据待核实。" + rationale;
+                    }
                     String expectedOutcome = DevJson.str(a.get("expectedOutcome"));
                     if (expectedOutcome == null) {
                         expectedOutcome = "形成可观察、可复盘的工作产出或学习成果";
@@ -323,6 +330,19 @@ public class DevActionGuard {
     public ManualDraftResult normalizeManualDraft(Map<String, Object> currentDraft, long planId,
                                                   List<String> forbiddenPhrases,
                                                   String rotationScope) {
+        return normalizeManualDraft(currentDraft, planId, forbiddenPhrases, rotationScope, null);
+    }
+
+    public ManualDraftResult normalizeManualDraft(Map<String, Object> currentDraft, long planId,
+                                                  List<String> forbiddenPhrases, String rotationScope,
+                                                  String overallLevel) {
+        return normalizeManualDraft(currentDraft, planId, forbiddenPhrases, rotationScope, overallLevel, null, false);
+    }
+
+    public ManualDraftResult normalizeManualDraft(Map<String, Object> currentDraft, long planId,
+                                                  List<String> forbiddenPhrases, String rotationScope,
+                                                  String overallLevel, FrozenEvidence index, boolean confirm) {
+        List<Map<String,String>> issues = new ArrayList<>();
         Map<String, List<Map<String, Object>>> byStage = newStageBuckets();
         Set<String> usedKeys = new HashSet<>();
         Set<String> warnings = new LinkedHashSet<>();
@@ -372,7 +392,7 @@ public class DevActionGuard {
                 throw new BizException(CommonErrorCode.PARAM_INVALID, "自定义措施须填写具体做法 actionDetail");
             }
             String measureId = DevJson.str(a.get("measureId"));
-            if (!isCustom && measureId == null) {
+            if (!isCustom && measureId == null && (index == null || confirm)) {
                 throw new BizException(CommonErrorCode.PARAM_INVALID,
                         "非自定义措施须关联措施库 measureId；临时自定义措施请设置 isCustom=true 并填写标题与做法");
             }
@@ -409,6 +429,10 @@ public class DevActionGuard {
             if (evidenceLevel == null || !LEVELS.contains(evidenceLevel)) {
                 evidenceLevel = "MEDIUM";
             }
+            if ("PARTIAL".equals(overallLevel) && "HIGH".equals(evidenceLevel)) {
+                evidenceLevel = "MEDIUM";
+                warnings.add("部分证据不足，单条措施的证据强度已从高调整为中");
+            }
             String riskNote = DevJson.str(a.get("riskNote"));
 
             String labelHit = findMatchedLabelRule(title + "\n" + rationale + "\n" + actionDetail, forbiddenPhrases);
@@ -431,6 +455,31 @@ public class DevActionGuard {
             normalized.put("isCustom", isCustom);
             normalized.put("title", title);
             normalized.put("rationale", rationale);
+            if (index != null) {
+                List<Map<String,Object>> canonical = new ArrayList<>();
+                List<Object> rawRefs = DevJson.asList(a.get("evidenceRefs"));
+                if (a.get("evidenceRefs") != null && (rawRefs == null || rawRefs.size() != evidenceRefs.size())) {
+                    throw new BizException(CommonErrorCode.PARAM_INVALID, "依据引用格式无效，请重新选择");
+                }
+                if (!isCustom && index.measure(measureId) == null) {
+                    issues.add(Map.of("actionKey", actionKey, "field","measureId","reason","措施不在本次措施库"));
+                } else if (!isCustom) {
+                    normalized.put("measureTitle",index.measure(measureId));
+                }
+                for (var ref : evidenceRefs) {
+                    var locked = index.resolve(ref);
+                    if (locked == null) {
+                        issues.add(Map.of("actionKey",actionKey,"field","evidenceRefs","reason","引用超出本次证据，请重新选择"));
+                        canonical.add(Map.of("id",ref.get("id"),"type",ref.get("type"),"label","来源待核"));
+                    } else canonical.add(locked);
+                }
+                if (evidenceRefs.isEmpty()) {
+                    if (isCustom && !rationale.isBlank()) normalized.put("manualUncited", true);
+                    else issues.add(Map.of("actionKey",actionKey,"field","evidenceRefs","reason",
+                            isCustom ? "人工补充须填写理由" : "措施须引用本次冻结证据"));
+                }
+                evidenceRefs = canonical;
+            }
             normalized.put("evidenceRefs", evidenceRefs);
             normalized.put("actionDetail", actionDetail);
             normalized.put("expectedOutcome", expectedOutcome == null ? "" : expectedOutcome);
@@ -447,7 +496,12 @@ public class DevActionGuard {
         String outcomeType = currentDraft == null ? null : DevJson.str(currentDraft.get("outcomeType"));
         draftObj.put("outcomeType", outcomeType == null ? "DRAFT" : outcomeType);
         draftObj.put("stages", buildStageList(byStage));
-        return new ManualDraftResult(draftObj, new ArrayList<>(warnings));
+        for (var issue : issues) {
+            String message = issue.get("actionKey") + " " + issue.get("field") + " " + issue.get("reason");
+            if (confirm) throw new BizException(CommonErrorCode.PARAM_INVALID, message);
+            warnings.add(message);
+        }
+        return new ManualDraftResult(draftObj, new ArrayList<>(warnings), issues);
     }
 
     private static Map<String, Object> withParentStage(Map<String, Object> a, String parentStage) {

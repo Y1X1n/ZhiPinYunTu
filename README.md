@@ -5,7 +5,14 @@ AI 驱动的智能招聘平台：招聘端 Web（PC）/ 应聘端 Web（H5）/ �
 > **国金证券「识人 · 盘点 · 发展」命题改造**：在原招聘底座上新增独立 `zpy-talent-service`（8110 / `talent_svc`）与 AI 模拟候选人对练、人才盘点规则引擎、证据门禁发展建议，以及 4 张真实 LangGraph 编排图。专项文档：
 > - [国金改造 PRD（范围/边界/25 表/页面/排期）](docs/PRD_GUOJIN_ADAPTATION.md) · [跨模块契约](docs/TALENT_CONTRACTS.md) · [项目实施方案](docs/guojin/实施方案.md)
 > - [规则与数据字典手册](docs/guojin/规则与数据字典手册.md) · [语音/情绪/非语言表达边界说明](docs/guojin/语音情绪与非语言表达边界说明.md) · [演示逐字稿与评委问答](docs/guojin/演示逐字稿与评委问答QA.md)
+> - [国金人才工作台交付检查、常规包与演示包构建](docs/guojin/人才工作台交付检查.md)
+> - [PR #1 第二轮复核、兼容处理与隔离证据](docs/guojin/PR1第二轮复核.md)
+> - [PR #1 评审修复、两轮隔离验收与回退记录](docs/guojin/PR1复核.md)
+> - [国金 V2 实施与验收（离线检查、增量接口、迁移与回退）](docs/guojin/V2实施与验收.md)
+> - [国金专项复验指南（数据口径、异常样例、离线与联调边界）](docs/guojin/专项复验指南.md)
 > - [国金验收报告（真实实测数据与截图索引）](docs/ACCEPTANCE_GUOJIN.md) · [执行台账](docs/guojin/STATUS.md)
+>
+> **复验入口**　先运行 `python3 -B scripts/e2e/run_all_gj_e2e.py --profile offline --with-ui --dry-run` 查看计划。按 [V2 隔离联调](docs/guojin/V2实施与验收.md#隔离联调) 准备两套空白环境，再分别用 `--fixture`、`--out`、`--with-ui` 和 `--require-full` 实跑。旧演示脚本会初始化数据，无法作为空白验收栈。各阶段由编排器传入本轮临时上下文。
 >
 > **分支说明**：国金改造全部在 `guojin` 分支；`main` 保持原招聘平台代码。切换分支后请按所选模式构建再启动。
 >
@@ -14,7 +21,7 @@ AI 驱动的智能招聘平台：招聘端 Web（PC）/ 应聘端 Web（H5）/ �
 > - **宿主机进程联调模式**：先 `scripts/guojin/stop-docker-demo.ps1` 停掉 Docker 应用容器，再 `scripts/guojin/start-local.ps1`（`start-local.ps1` 会将 Kafka 切回 `localhost:9092` 单监听供宿主机连接；加 `-OfflineRuleMode` 走离线规则模式，`-SkipBuild` 跳过打包）。停止用 `scripts/guojin/stop-local.ps1`。
 > - **显式离线规则模式**：`TALENT_OFFLINE_RULE_MODE=true`（或上述脚本 `-OfflineRuleMode`）时，候选人应答标 `responseSource=RULE_TEMPLATE`、对练报告 `model=OFFLINE_RULE_ENGINE`、盘点洞察 `summarySource=RULE_TEMPLATE`/`model=OFFLINE_RULE_ENGINE`、发展建议 `model=OFFLINE_RULE_ENGINE`（`guardReport`/`aiDraft`），全站横幅提示，绝不伪装大模型；该模式不调 LLM，可在无外部 AI 配额下完整演示三环节。
 >
-> **三端入口与演示账号**（密码 `Zpy@123456`）：HR 人才工作台 `http://localhost:5173`（王人力 `13988000001`、李投行 `13988000002`、张面试 `13988000003`、赵复核 `13988000004`、陈研究 `13988000005`，登录页默认显示一键填充卡，设 `VITE_DEMO_LOGIN_FILL=false` 可隐藏）；H5 `http://localhost:5174/h5/login`；管理端 `http://localhost:5175/admin/login`。全部自带组织、岗位标准、简历、评价与发展数据均为虚构演示数据，AI 仅作训练与分析参考，人事决策由人作出。
+> **三端入口与演示账号**（密码 `Zpy@123456`）：HR 人才工作台 `http://localhost:5173`（王人力 `13988000001`、李投行 `13988000002`、张面试 `13988000003`、赵复核 `13988000004`、陈研究 `13988000005`，常规构建默认隐藏一键填充和样例导入。仅隔离演示构建显式设置 `VITE_DEMO_LOGIN_FILL=true`）；H5 `http://localhost:5174/h5/login`；管理端 `http://localhost:5175/admin/login`。全部自带组织、岗位标准、简历、评价与发展数据均为虚构演示数据，AI 仅作训练与分析参考，人事决策由人作出。
 
 仓库：https://github.com/Y1X1n/ZhiPinYunTu （阶段性完成即 commit + push 到 `main`）
 
