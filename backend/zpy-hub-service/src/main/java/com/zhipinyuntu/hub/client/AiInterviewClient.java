@@ -3,6 +3,7 @@ package com.zhipinyuntu.hub.client;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.zhipinyuntu.common.auth.AuthInterceptor;
 import com.zhipinyuntu.hub.config.HubProperties;
 import org.springframework.stereotype.Component;
 
@@ -39,8 +40,10 @@ public class AiInterviewClient {
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
     private final String baseUrl;
+    private final String internalToken;
 
     public AiInterviewClient(ObjectMapper objectMapper, HubProperties properties) {
+        this.internalToken = properties.getInternalToken();
         this.objectMapper = objectMapper;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(5))
@@ -102,6 +105,7 @@ public class AiInterviewClient {
                     .timeout(timeout)
                     .header("Content-Type", "application/json; charset=utf-8")
                     .header("Accept", "application/json")
+                    .header(AuthInterceptor.INTERNAL_TOKEN_HEADER, internalToken)
                     .POST(HttpRequest.BodyPublishers.ofString(
                             objectMapper.writeValueAsString(body), StandardCharsets.UTF_8))
                     .build();

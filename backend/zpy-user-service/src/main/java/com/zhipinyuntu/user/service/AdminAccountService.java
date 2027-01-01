@@ -82,8 +82,9 @@ public class AdminAccountService {
                 ? null
                 : adminRoleRepository.findById(user.adminRoleId()).orElse(null);
         if (role == null) {
+            // 角色缺失时返回空权限（fail-closed），与管理端菜单过滤、Token 签发口径一致
             return new AdminMeResponse(user.id(), user.phone(), user.nickname(), user.status(),
-                    null, null, null, false, List.of(AdminPermissionCatalog.ALL));
+                    null, null, null, false, List.of());
         }
         return new AdminMeResponse(user.id(), user.phone(), user.nickname(), user.status(),
                 role.id(), role.code(), role.name(), role.builtin(), role.permissions());

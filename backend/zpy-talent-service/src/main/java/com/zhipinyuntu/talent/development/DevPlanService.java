@@ -1486,8 +1486,11 @@ public class DevPlanService {
                         plan.companyId(), plan.id(), plan.employeeId(), "MANAGER_RECORDED",
                         base.userId(), finalManagerSummary, finalEmployeeFeedback, finalNextReview));
                 String newStatus = SHARED_STATUSES.contains(plan.status()) ? "COMMUNICATED" : plan.status();
-                repository.updatePlanAfterCommunication(plan.id(), finalManagerSummary != null,
-                        finalManagerSummary, newStatus);
+                int bumped = repository.updatePlanAfterCommunication(plan.id(), finalManagerSummary != null,
+                        finalManagerSummary, newStatus, plan.version(), plan.status());
+                if (bumped != 1) {
+                    throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT, "计划状态已变化，请刷新后重试");
+                }
                 auditService.record(plan.companyId(), base.userId(), "USER", "DEV_COMM_ADD", "DEV_PLAN",
                         String.valueOf(plan.id()), "管理者新增沟通记录 commId=" + id, null);
                 CommInfo inserted = new CommInfo(id, plan.id(), plan.employeeId(), "MANAGER_RECORDED",
@@ -1520,7 +1523,11 @@ public class DevPlanService {
                     base.userId(), null, finalFeedback, finalNextReview));
             String newStatus = SHARED_STATUSES.contains(plan.status()) ? "COMMUNICATED" : plan.status();
             // 员工反馈绝不覆盖 manager_summary
-            repository.updatePlanAfterCommunication(plan.id(), false, null, newStatus);
+            int bumped = repository.updatePlanAfterCommunication(plan.id(), false, null, newStatus,
+                    plan.version(), plan.status());
+            if (bumped != 1) {
+                throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT, "计划状态已变化，请刷新后重试");
+            }
             auditService.record(plan.companyId(), base.userId(), "USER", "DEV_COMM_ADD", "DEV_PLAN",
                     String.valueOf(plan.id()), "员工本人新增发展反馈 commId=" + id, null);
             CommInfo inserted = new CommInfo(id, plan.id(), plan.employeeId(), DevConstants.SOURCE_EMPLOYEE_SELF,

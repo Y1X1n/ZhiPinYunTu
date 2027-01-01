@@ -1,7 +1,12 @@
-"""知识图谱路由（AI-KG）：技能图谱构建与关系召回（Neo4j，M4 真实实现）。"""
+"""知识图谱路由（AI-KG）：技能图谱构建与关系召回（Neo4j，M4 真实实现）。
+
+- ``POST /api/ai/kg/build``：内部写接口（按调用方 sourceId MERGE / DELETE），须校验 ``X-Internal-Token``；
+- ``POST /api/ai/kg/recall``：公开只读接口（网关 JWT），前端 / E2E 直接调用，不加内部 Token。
+"""
 
 from fastapi import APIRouter
 
+from app.core.internal_auth import internal_guard
 from app.schemas.common import DEFAULT_ERROR_RESPONSES
 from app.schemas.kg import KgBuildRequest, KgBuildResponse, KgRecallRequest, KgRecallResponse
 from app.services import kg as kg_service
@@ -14,9 +19,12 @@ router = APIRouter(prefix="/api/ai/kg", tags=["知识图谱 AI-KG"])
     response_model=KgBuildResponse,
     responses=DEFAULT_ERROR_RESPONSES,
     summary="技能图谱构建（AI-KG-01）",
+    dependencies=[internal_guard("AI-KG-01")],
 )
 async def build_skill_graph(payload: KgBuildRequest) -> KgBuildResponse:
     """AI-KG-01 技能图谱构建（Neo4j + DeepSeek，真实实现）。
+
+    鉴权：请求头 ``X-Internal-Token`` 须与服务端配置一致，否则 403 ``FORBIDDEN``（先于请求体校验）。
 
     输入（见 KgBuildRequest）：``{type:"JOB"|"RESUME", sourceId, text?, skills?}``；
     校验：``type`` 非法、``sourceId`` 为空、``skills`` 与 ``text`` 同时为空 → HTTP 422 ``VALIDATION_ERROR``

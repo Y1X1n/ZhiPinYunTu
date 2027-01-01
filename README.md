@@ -16,7 +16,9 @@ AI 驱动的智能招聘平台：招聘端 Web（PC）/ 应聘端 Web（H5）/ �
 >
 > **三端入口与演示账号**（密码 `Zpy@123456`）：HR 人才工作台 `http://localhost:5173`（王人力 `13988000001`、李投行 `13988000002`、张面试 `13988000003`、赵复核 `13988000004`、陈研究 `13988000005`，登录页默认显示一键填充卡，设 `VITE_DEMO_LOGIN_FILL=false` 可隐藏）；H5 `http://localhost:5174/h5/login`；管理端 `http://localhost:5175/admin/login`。全部自带组织、岗位标准、简历、评价与发展数据均为虚构演示数据，AI 仅作训练与分析参考，人事决策由人作出。
 
-仓库：https://github.com/Y1X1n/ZhiPinYunTu （阶段性完成即 commit + push 到 `main`）
+仓库：https://github.com/Y1X1n/ZhiPinYunTu （原招聘平台 `main` 分支；国金改造在 `guojin` 分支，阶段性完成即 commit + push）
+
+> **安全部署说明（非本机演示环境必读）**：仓库内的 `INTERNAL_TOKEN=zpy-internal-dev-token`、`JWT_SECRET=zpy-dev-jwt-secret-…`、管理员 `Admin@123456` 与 PostgreSQL `zpy_dev_password` 均为**公开的开发默认值**，仅供本机演示。对外部署前必须通过环境变量/`deploy/.env` 覆盖 `INTERNAL_TOKEN`、`JWT_SECRET`、`ADMIN_PASSWORD`、`POSTGRES_PASSWORD`，并置于反向代理之后（网关已按 `X-Real-IP` 做限流，仅信任内网/本机代理写入的头）。网关对全部 `/api/<service>/internal/**` 与 AI 私有写接口做外部边界拦截（HTTP 403 + 20003），业务内部调用走内网直连 + `X-Internal-Token`。全新 clone 构建 AI 镜像前需先执行 `python ai-service/scripts/download_embedding_model.py` 下载本地 ONNX 模型（`ai-service/models/` 已 gitignore，缺模型时向量接口如实返回 503 而非伪造结果）。
 
 - 产品需求文档：[docs/PRD.md](docs/PRD.md)（v1.8，决策 D1–D22 已全部确认）
 - 开发规范与约束：[docs/DEV_STANDARDS.md](docs/DEV_STANDARDS.md)

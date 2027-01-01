@@ -42,6 +42,8 @@ OUTPUT_FIELDS = ["item_code", "kb_type", "title", "snippet", "item_pk"]
 DEFAULT_TIMEOUT_SECONDS = 5.0
 WRITE_TIMEOUT_SECONDS = 20.0
 CREATE_TIMEOUT_SECONDS = 30.0
+# 删除分页循环上限：若删除未生效导致每页始终满页，最多循环该次数后告警退出，避免死循环
+MAX_REMOVE_PAGES = 20
 
 # 模块级可重入锁：_get_client 内调用 _discard_client 需要重入
 _lock = threading.RLock()
@@ -320,7 +322,7 @@ def remove_items(
         _ensure_loaded(client, name)
         removed = 0
         page_size = 10000
-        while True:
+        for _page in range(MAX_REMOVE_PAGES):
             batch = client.query(
                 collection_name=name,
                 filter=expr,
@@ -342,6 +344,16 @@ def remove_items(
             removed += len(pks)
             if len(batch) < page_size:
                 break
+        else:
+            # for-else：MAX_REMOVE_PAGES 页均为满页，删除可能未生效，告警后退出而非无限循环
+            logger.warning(
+                "talent_milvus_remove_page_cap_reached requirement=%s traceId=%s collection=%s maxPages=%d removed=%d",
+                requirement,
+                trace_id or "-",
+                name,
+                MAX_REMOVE_PAGES,
+                removed,
+            )
         logger.info(
             "talent_milvus_removed requirement=%s traceId=%s collection=%s removed=%d",
             requirement,

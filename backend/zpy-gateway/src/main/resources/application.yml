@@ -32,12 +32,8 @@ spring:
           # 转发到本地 FallbackController（/fallback/service-unavailable → HTTP 503 + code 60003）
           # 注：Gateway 4.3 的 CircuitBreaker 过滤器 statusCodes 默认为空（仅异常/超时计失败），
           #     这里显式声明 500，使下游 5xx（服务内部错误）同样触发降级并计入熔断失败率
-          default-filters:
-            - name: CircuitBreaker
-              args:
-                name: zpyBackend
-                fallbackUri: forward:/fallback/service-unavailable
-                statusCodes: 500
+          # 熔断器按路由独立命名（见下方每条路由的 filters）：某一下游故障只打开该服务的熔断器，
+          # 不再因共用一个 zpyBackend 而让所有服务一起降级。未单独命名的熔断器回落到 resilience4j 注册表默认配置。
           # 9 条业务路由：/api/<domain>/** → lb://zpy-<domain>-service
           # 说明：
           #   - lb://<service-name> 使用服务发现（Nacos）按注册名负载均衡，禁止硬编码下游 URL；
@@ -50,50 +46,116 @@ spring:
               uri: lb://zpy-user-service
               predicates:
                 - Path=/api/user/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: zpy-user-service
+                    fallbackUri: forward:/fallback/service-unavailable
+                    statusCodes: 500
             - id: zpy-company-service
               uri: lb://zpy-company-service
               predicates:
                 - Path=/api/company/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: zpy-company-service
+                    fallbackUri: forward:/fallback/service-unavailable
+                    statusCodes: 500
             - id: zpy-job-service
               uri: lb://zpy-job-service
               predicates:
                 - Path=/api/job/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: zpy-job-service
+                    fallbackUri: forward:/fallback/service-unavailable
+                    statusCodes: 500
             - id: zpy-resume-service
               uri: lb://zpy-resume-service
               predicates:
                 - Path=/api/resume/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: zpy-resume-service
+                    fallbackUri: forward:/fallback/service-unavailable
+                    statusCodes: 500
             - id: zpy-application-service
               uri: lb://zpy-application-service
               predicates:
                 - Path=/api/application/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: zpy-application-service
+                    fallbackUri: forward:/fallback/service-unavailable
+                    statusCodes: 500
             - id: zpy-fair-service
               uri: lb://zpy-fair-service
               predicates:
                 - Path=/api/fair/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: zpy-fair-service
+                    fallbackUri: forward:/fallback/service-unavailable
+                    statusCodes: 500
             - id: zpy-notify-service
               uri: lb://zpy-notify-service
               predicates:
                 - Path=/api/notify/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: zpy-notify-service
+                    fallbackUri: forward:/fallback/service-unavailable
+                    statusCodes: 500
             - id: zpy-analytics-service
               uri: lb://zpy-analytics-service
               predicates:
                 - Path=/api/analytics/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: zpy-analytics-service
+                    fallbackUri: forward:/fallback/service-unavailable
+                    statusCodes: 500
             - id: zpy-hub-service
               uri: lb://zpy-hub-service
               predicates:
                 - Path=/api/hub/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: zpy-hub-service
+                    fallbackUri: forward:/fallback/service-unavailable
+                    statusCodes: 500
             - id: zpy-talent-service
               uri: lb://zpy-talent-service
               predicates:
                 - Path=/api/talent/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: zpy-talent-service
+                    fallbackUri: forward:/fallback/service-unavailable
+                    statusCodes: 500
             # AI 服务（Python/FastAPI，不注册 Nacos，使用固定地址；默认 http://127.0.0.1:8200，可用 AI_SERVICE_URL 覆盖）
             # 注意：JwtGatewayFilter 对 /api/ai/** 强制要求有效 JWT（AI 服务自身无鉴权，防匿名调用模型）
             - id: zpy-ai-service
               uri: ${AI_SERVICE_URL:http://127.0.0.1:8200}
               predicates:
                 - Path=/api/ai/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: zpy-ai-service
+                    fallbackUri: forward:/fallback/service-unavailable
+                    statusCodes: 500
 
-# 熔断器 / 限时器（M8-5 NFR-04）：CircuitBreaker 过滤器 name=zpyBackend 未单独命名配置，
+# 熔断器 / 限时器（M8-5 NFR-04）：各路由的 CircuitBreaker 以服务名命名（如 zpy-user-service），未在下方单独配置，
 # 回落到注册表默认配置（即 configs.default）
 resilience4j:
   circuitbreaker:

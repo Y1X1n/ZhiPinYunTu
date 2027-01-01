@@ -1116,7 +1116,8 @@ public class InventoryImportService {
         long cid = ctx.companyId();
         Map<String, Object> batch = requireBatch(cid, batchId);
         Long scopeOrgId = toLong(batch.get("scopeOrgId"));
-        if (!ctx.allCompanyScope() && scopeOrgId != null && !ctx.canAccessOrg(scopeOrgId)) {
+        // 部门范围用户只能导出本部门批次；全公司批次（scopeOrgId 为空）对其一律禁止，与批次详情口径一致
+        if (!ctx.allCompanyScope() && (scopeOrgId == null || !ctx.canAccessOrg(scopeOrgId))) {
             throw new BizException(CommonErrorCode.FORBIDDEN, "超出可导出的批次范围");
         }
         rateLimitExport(ctx);

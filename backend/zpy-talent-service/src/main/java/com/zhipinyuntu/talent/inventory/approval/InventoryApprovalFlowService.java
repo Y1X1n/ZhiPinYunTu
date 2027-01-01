@@ -66,7 +66,7 @@ public class InventoryApprovalFlowService {
     public Map<String, Object> submit(long batchId, Map<String, Object> rawBody) {
         TalentContext ctx = guard.require(TalentPermissionCatalog.INV_SUBMIT);
         Map<String, Object> body = rawBody == null ? Map.of() : rawBody;
-        BatchInfo batch = InventoryCalibrationService.requireBatchOf(repository, batchId);
+        BatchInfo batch = InventoryCalibrationService.requireBatchOf(repository, ctx.companyId(), batchId);
         InventoryCalibrationService.checkBatchScope(ctx, batch);
 
         String fromStatus = batch.status();
@@ -131,7 +131,7 @@ public class InventoryApprovalFlowService {
     public Map<String, Object> withdraw(long batchId, Map<String, Object> rawBody) {
         TalentContext ctx = guard.require(TalentPermissionCatalog.INV_SUBMIT);
         Map<String, Object> body = rawBody == null ? Map.of() : rawBody;
-        BatchInfo batch = InventoryCalibrationService.requireBatchOf(repository, batchId);
+        BatchInfo batch = InventoryCalibrationService.requireBatchOf(repository, ctx.companyId(), batchId);
 
         if (!"PENDING_APPROVAL".equals(batch.status())) {
             throw new BizException(TalentErrorCode.INV_BATCH_LOCKED);
@@ -172,8 +172,10 @@ public class InventoryApprovalFlowService {
     public Map<String, Object> approve(long batchId, Map<String, Object> rawBody) {
         TalentContext ctx = guard.require(TalentPermissionCatalog.INV_APPROVE);
         Map<String, Object> body = rawBody == null ? Map.of() : rawBody;
-        BatchInfo batch = repository.findBatchForUpdate(batchId)
+        BatchInfo batch = repository.findBatchForUpdate(ctx.companyId(), batchId)
                 .orElseThrow(() -> new BizException(TalentErrorCode.INV_BATCH_NOT_FOUND));
+        // 审批人须同时满足 inv:approve 与批次部门范围；校验放在幂等返回之前，避免越范围读取正式评价计数
+        InventoryCalibrationService.checkBatchScope(ctx, batch);
 
         // 已批准批次幂等只读返回，不重复插入正式快照/流水
         if ("APPROVED".equals(batch.status())) {
@@ -340,7 +342,7 @@ public class InventoryApprovalFlowService {
     public Map<String, Object> reject(long batchId, Map<String, Object> rawBody) {
         TalentContext ctx = guard.require(TalentPermissionCatalog.INV_APPROVE);
         Map<String, Object> body = rawBody == null ? Map.of() : rawBody;
-        BatchInfo batch = InventoryCalibrationService.requireBatchOf(repository, batchId);
+        BatchInfo batch = InventoryCalibrationService.requireBatchOf(repository, ctx.companyId(), batchId);
 
         if (!"PENDING_APPROVAL".equals(batch.status())) {
             throw new BizException(TalentErrorCode.INV_BATCH_LOCKED);
@@ -395,7 +397,7 @@ public class InventoryApprovalFlowService {
 
     public List<Map<String, Object>> listApprovals(long batchId) {
         TalentContext ctx = guard.require(TalentPermissionCatalog.INV_VIEW);
-        BatchInfo batch = InventoryCalibrationService.requireBatchOf(repository, batchId);
+        BatchInfo batch = InventoryCalibrationService.requireBatchOf(repository, ctx.companyId(), batchId);
         InventoryCalibrationService.checkBatchScope(ctx, batch);
         List<ApprovalRow> rows = safeList(repository.findApprovals(batchId));
         List<Map<String, Object>> out = new ArrayList<>();

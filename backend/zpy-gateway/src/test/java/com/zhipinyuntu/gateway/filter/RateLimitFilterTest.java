@@ -316,6 +316,50 @@ class RateLimitFilterTest {
     }
 
     /** 单测用内存计数器：模拟固定窗口累计（不自动过期），可切换为异步错误 / 同步抛出 / 空结果。 */
+    @Test
+    void behindTrustedProxy_usesXRealIpSoClientsAreNotCollapsedIntoOneBucket() {
+        // 直连方 10.0.0.8 是内网反向代理；4 个不同真实客户端 IP 各 1 次请求，defaultLimit=3 时不能因坍缩成同一键而误限流
+        String[] realIps = {"203.0.113.1", "203.0.113.2", "203.0.113.3", "203.0.113.4"};
+        for (String realIp : realIps) {
+            MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("/api/job/jobs").header("X-Real-IP", realIp));
+            filter.filter(exchange, chain).block();
+            assertThat(exchange.getResponse().getStatusCode()).as(realIp).isNotEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        }
+    }
+
+    @Test
+    void directExternalClient_ignoresSpoofedXRealIpHeader() {
+        // 外部客户端直连网关（公网 remoteAddress）：忽略其伪造的 X-Real-IP，仍按真实 remoteAddress 限流
+        InetSocketAddress publicRemote = new InetSocketAddress("198.51.100.7", 40000);
+        for (int i = 1; i <= 4; i++) {
+            MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/job/jobs")
+                    .remoteAddress(publicRemote).header("X-Real-IP", "203.0.113." + i).build());
+            filter.filter(exchange, chain).block();
+            if (i <= 3) {
+                assertThat(exchange.getResponse().getStatusCode()).as("request " + i).isNotEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+            } else {
+                assertThat(exchange.getResponse().getStatusCode()).as("request " + i).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+            }
+        }
+    }
+
+    @Test
+    void invalidXRealIpValueFallsBackToRemoteAddress() {
+        assertThat(RateLimitFilter.isValidIpLiteral("203.0.113.9")).isTrue();
+        assertThat(RateLimitFilter.isValidIpLiteral("2001:db8::1")).isTrue();
+        assertThat(RateLimitFilter.isValidIpLiteral("evil.example.com")).isFalse();
+        assertThat(RateLimitFilter.isValidIpLiteral("1.2.3")).isFalse();
+        assertThat(RateLimitFilter.isValidIpLiteral("")).isFalse();
+        // 非法头值被忽略 → 回退到代理 IP，与未携带头时行为一致（defaultLimit=3，第 4 次 429）
+        for (int i = 1; i <= 4; i++) {
+            MockServerWebExchange exchange = exchange(MockServerHttpRequest.get("/api/job/jobs").header("X-Real-IP", "not-an-ip"));
+            filter.filter(exchange, chain).block();
+            if (i == 4) {
+                assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+            }
+        }
+    }
+
     private static final class InMemoryCounter implements RateLimitCounter {
         final Map<String, Long> counts = new ConcurrentHashMap<>();
         final Map<String, Long> windows = new ConcurrentHashMap<>();

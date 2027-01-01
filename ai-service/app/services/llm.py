@@ -73,6 +73,17 @@ def _mask_secret(text: Any, limit: int = 200) -> str:
     return cleaned[:limit]
 
 
+def _safe_validation_error(exc: Any) -> str:
+    """校验异常的安全摘要。
+
+    pydantic ``ValidationError`` 的 ``str(exc)`` 含 ``input_value=``（模型原文 / 用户 PII），
+    故只保留前 5 条 ``(type, loc)``；其它异常沿用密钥脱敏 + 截断。
+    """
+    if isinstance(exc, ValidationError):
+        return repr([(e.get("type"), e.get("loc")) for e in exc.errors()[:5]])
+    return _mask_secret(exc, 300)
+
+
 def _parse_json_content(content: str) -> Any:
     """解析模型输出的 JSON 文本（容错剥离 Markdown 代码块围栏与前后缀文字）。"""
     text = (content or "").strip()
@@ -201,7 +212,7 @@ class DeepSeekClient:
                     ctx["model"],
                     validation_attempt,
                     type(exc).__name__,
-                    _mask_secret(exc, 300),
+                    _safe_validation_error(exc),
                 )
                 if validation_attempt >= MAX_VALIDATION_ATTEMPTS:
                     break
@@ -210,11 +221,11 @@ class DeepSeekClient:
                 conversation.append(
                     {
                         "role": "user",
-                        "content": _VALIDATION_RETRY_PROMPT.format(error=_mask_secret(exc, 300)),
+                        "content": _VALIDATION_RETRY_PROMPT.format(error=_safe_validation_error(exc)),
                     }
                 )
 
-        raise LLMOutputInvalidError(f"模型结构化输出校验失败：{_mask_secret(last_error, 200)}")
+        raise LLMOutputInvalidError(f"模型结构化输出校验失败：{_safe_validation_error(last_error)}")
 
     async def chat_text(
         self,

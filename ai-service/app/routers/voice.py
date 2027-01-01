@@ -3,6 +3,8 @@
 from fastapi import APIRouter, File, Form, UploadFile
 from fastapi.responses import Response
 
+from app.core.errors import AIError
+from app.core.uploads import UploadTooLargeError, read_upload_limited
 from app.schemas.common import DEFAULT_ERROR_RESPONSES, ErrorResponse
 from app.schemas.voice import VoiceAsrResponse, VoiceTtsRequest
 from app.services import asr as asr_service
@@ -54,7 +56,18 @@ async def transcribe_audio(
     上游非 2xx / 连接异常 / 响应非法 → HTTP 502 ``ASR_FAILED``；超时 → HTTP 504 ``ASR_FAILED``；
     调用方映射为 50002 并提示候选人改用文字作答（不中断面试）。
     """
-    data = await file.read()
+    # 先按声明大小拦截，再分块读取并在超限时立即中止（避免超大音频一次性读入内存）；
+    # 错误码 / 文案与 asr_service 内的兜底大小校验保持一致
+    try:
+        data = await read_upload_limited(file, asr_service.MAX_ASR_AUDIO_BYTES)
+    except UploadTooLargeError as exc:
+        raise AIError(
+            code="VALIDATION_ERROR",
+            message="音频文件过大，请缩短录音后重试",
+            requirement=asr_service.REQUIREMENT,
+            status_code=422,
+            trace_id=traceId,
+        ) from exc
     return await asr_service.transcribe(
         filename=file.filename,
         content_type=file.content_type,

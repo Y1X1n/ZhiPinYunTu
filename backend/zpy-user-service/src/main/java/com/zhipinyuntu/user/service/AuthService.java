@@ -112,12 +112,13 @@ public class AuthService {
     private AuthResponse issueToken(User user) {
         IssuedToken issued;
         if (UserRole.ADMIN.name().equals(user.role())) {
-            // ADMIN：按绑定角色取权限点写入 Token；角色缺失（未绑定 / 已删除）兜底全部权限
+            // ADMIN：按绑定角色取权限点写入 Token；角色缺失（未绑定 / 已删除）时 fail-closed 给空权限，
+            // 绝不能兜底成全部权限（否则误删角色即变相提权为超级管理员）
             List<String> permissions = user.adminRoleId() == null
-                    ? List.of("*")
+                    ? List.of()
                     : adminRoleRepository.findById(user.adminRoleId())
                             .map(AdminRole::permissions)
-                            .orElse(List.of("*"));
+                            .orElse(List.of());
             issued = jwtService.createToken(user.id(), user.role(), permissions);
         } else {
             issued = jwtService.createToken(user.id(), user.role());

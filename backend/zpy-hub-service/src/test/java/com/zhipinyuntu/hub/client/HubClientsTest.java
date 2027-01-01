@@ -62,6 +62,7 @@ class HubClientsTest {
             aiCalls.incrementAndGet();
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             lastBodies.put("/api/ai/matching/evaluate", body);
+            lastHeaders.put("/api/ai/matching/evaluate:token", String.valueOf(exchange.getRequestHeaders().getFirst("X-Internal-Token")));
             if (body.contains("\"title\":\"BAD\"")) {
                 respond(exchange, 502, "{\"code\":\"AI_UPSTREAM_ERROR\",\"message\":\"upstream\"}");
                 return;
@@ -168,6 +169,8 @@ class HubClientsTest {
                 .contains("\"applicationId\":1001")
                 .contains("\"title\":\"Java后端\"")
                 .contains("\"traceId\":\"trace-f\"");
+        // AI 评估端点现已要求内部 Token（鉴权先于 body 校验），Hub 客户端必须携带
+        assertThat(lastHeaders.get("/api/ai/matching/evaluate:token")).isEqualTo(INTERNAL_TOKEN);
     }
 
     @Test

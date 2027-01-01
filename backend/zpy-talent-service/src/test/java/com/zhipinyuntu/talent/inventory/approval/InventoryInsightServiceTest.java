@@ -143,7 +143,7 @@ class InventoryInsightServiceTest {
     void onlineGenerateMarksPendingAndPublishesKafkaAfterCommit() {
         properties.setOfflineRuleMode(false);
         when(guard.require(TalentPermissionCatalog.INV_CALIBRATE)).thenReturn(allScopeCtx());
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("NONE", null, null, null)));
+        when(repository.findBatch(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.eq(10L))).thenReturn(Optional.of(batch("NONE", null, null, null)));
 
         Map<String, Object> out = service.generate(10L, Map.of("force", false));
 
@@ -163,7 +163,7 @@ class InventoryInsightServiceTest {
     void offlineGenerateSavesDoneRuleTemplateInsightWithoutKafka() throws Exception {
         properties.setOfflineRuleMode(true);
         when(guard.require(TalentPermissionCatalog.INV_CALIBRATE)).thenReturn(allScopeCtx());
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("NONE", null, null, null)));
+        when(repository.findBatch(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.eq(10L))).thenReturn(Optional.of(batch("NONE", null, null, null)));
         when(repository.findInsightIssues(10L, 1)).thenReturn(twoIssues());
 
         Map<String, Object> out = service.generate(10L, Map.of("force", true));
@@ -260,7 +260,7 @@ class InventoryInsightServiceTest {
     @SuppressWarnings("unchecked")
     void getInsightsWithoutAiAlwaysReturnsDataFactsAndBaselinePendingVerification() {
         when(guard.require(TalentPermissionCatalog.INV_VIEW)).thenReturn(allScopeCtx());
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("NONE", null, null, null)));
+        when(repository.findBatch(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.eq(10L))).thenReturn(Optional.of(batch("NONE", null, null, null)));
         when(repository.findInsightIssues(10L, 1)).thenReturn(List.of());
 
         Map<String, Object> data = service.getInsights(10L);
@@ -287,7 +287,7 @@ class InventoryInsightServiceTest {
         when(guard.require(TalentPermissionCatalog.INV_VIEW)).thenReturn(allScopeCtx());
         InsightBatch noStats = new InsightBatch(10L, 1L, 1, 100L, null, null, null, null,
                 "NONE", null, null, null, null);
-        when(repository.findBatch(10L)).thenReturn(Optional.of(noStats));
+        when(repository.findBatch(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.eq(10L))).thenReturn(Optional.of(noStats));
         when(repository.findInsightIssues(10L, 1)).thenReturn(twoIssues());
         when(repository.countEmployeeRows(10L, 1)).thenReturn(36L);
 
@@ -310,7 +310,7 @@ class InventoryInsightServiceTest {
                   "model": "deepseek-chat"
                 }
                 """;
-        when(repository.findBatch(10L)).thenReturn(Optional.of(batch("DONE", null, aiJson, "{\"droppedClues\":0}")));
+        when(repository.findBatch(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.eq(10L))).thenReturn(Optional.of(batch("DONE", null, aiJson, "{\"droppedClues\":0}")));
         when(repository.findInsightIssues(10L, 1)).thenReturn(List.of(
                 new IssueBrief(10L, "R05", "WARNING", "ACKNOWLEDGED", "IB", "最新处理后的异常说明详情", null, 1)));
 

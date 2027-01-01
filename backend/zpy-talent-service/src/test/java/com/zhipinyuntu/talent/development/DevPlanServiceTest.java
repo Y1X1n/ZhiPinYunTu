@@ -69,6 +69,10 @@ class DevPlanServiceTest {
     @BeforeEach
     void setUp() {
         properties.setOfflineRuleMode(false);
+        // 沟通记录回写现带 version/status CAS，默认模拟命中 1 行（并发冲突用例单独覆盖）
+        when(repository.updatePlanAfterCommunication(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyBoolean(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.anyString())).thenReturn(1);
         when(guard.require("dev:draft")).thenReturn(
                 DevTestFixtures.context(1L, true, List.of(), 99L, "dev:draft"));
         when(repository.findEmployee(DevTestFixtures.COMPANY_ID, 3L)).thenReturn(emp);
@@ -734,7 +738,9 @@ class DevPlanServiceTest {
         verify(repository).insertCommunication(cap.capture());
         assertThat(cap.getValue().feedbackSource()).isEqualTo("EMPLOYEE_SELF");
         assertThat(cap.getValue().managerSummary()).isNull();
-        verify(repository).updatePlanAfterCommunication(300L, false, null, "COMMUNICATED");
+        verify(repository).updatePlanAfterCommunication(org.mockito.ArgumentMatchers.eq(300L), org.mockito.ArgumentMatchers.eq(false),
+                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq("COMMUNICATED"),
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString());
     }
 
     @Test
@@ -766,7 +772,9 @@ class DevPlanServiceTest {
                 "managerSummary", "面谈确认优先推进财务建模", "nextReviewDate", LocalDate.now().plusDays(30).toString()));
         assertThat(resp.get("feedbackSource")).isEqualTo("MANAGER_RECORDED");
         assertThat(resp.get("managerSummary")).isEqualTo("面谈确认优先推进财务建模");
-        verify(repository).updatePlanAfterCommunication(300L, true, "面谈确认优先推进财务建模", "COMMUNICATED");
+        verify(repository).updatePlanAfterCommunication(org.mockito.ArgumentMatchers.eq(300L), org.mockito.ArgumentMatchers.eq(true),
+                org.mockito.ArgumentMatchers.eq("面谈确认优先推进财务建模"), org.mockito.ArgumentMatchers.eq("COMMUNICATED"),
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString());
 
         assertBizCode(() -> service.addCommunication(300L, Map.of()), 10001);
     }

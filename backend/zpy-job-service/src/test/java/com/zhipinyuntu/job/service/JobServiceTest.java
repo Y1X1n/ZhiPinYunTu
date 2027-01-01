@@ -52,7 +52,7 @@ import static org.mockito.Mockito.when;
  * JobService 单测：状态机流转（DRAFT/REJECTED → REVIEWING；PUBLISHED ⇄ PAUSED；→ OFFLINE）、
  * M5 企业归属校验（{@code job.companyId == 当前 HR 所属 companyId}：同企业成员共享 manage/PUT/generate/submit/
  * pause/resume/offline 与 mine 列表，跨企业 20003，无企业写操作 40012、mine 空分页）、
- * 非法流转（40011）、公司与描述校验（40012/30001/10002）、AI 生成失败（40013）与降级、
+ * 非法流转（40011）、公司与描述校验（40012/30001/10002）、企业冻结（submit / resume → 30013）、AI 生成失败（40013）与降级、
  * M7 本地敏感词检测联动（本地命中抬升风险等级并合并 hitItems、blockOnHigh 40015、开关关闭忽略词库、
  * AI 降级 + 本地命中、与 AI 同词去重、无命中行为不变）。
  */
@@ -836,6 +836,51 @@ class JobServiceTest {
 
         assertThatThrownBy(() -> service.resume(UID, AUTH, JOB_ID))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40011));
+    }
+
+    @Test
+    void resume_frozenCompany_throws30013AndKeepsPaused() {
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PAUSED)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED", true)));
+
+        assertThatThrownBy(() -> service.resume(UID, AUTH, JOB_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(30013);
+                    assertThat(ex.getMessage()).isEqualTo("企业已被冻结，暂不可发布职位");
+                });
+        // 状态保持 PAUSED，无任何重新上架副作用（ES / 缓存 / 渠道 PUBLISH / 向量）
+        verify(jobRepository, never()).updateStatus(anyLong(), anyString(), any());
+        verify(jobRepository, never()).findById(anyLong());
+        verifyNoInteractions(jobCache, jobSearchService, channelDispatchService, aiVectorClient);
+    }
+
+    @Test
+    void resume_notFrozenCompany_publishesAndDispatches() {
+        Job paused = job(JobStatus.PAUSED);
+        Job published = job(JobStatus.PUBLISHED);
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(paused));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED", false)));
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(published));
+        when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.empty());
+
+        JobDetailResponse result = service.resume(UID, AUTH, JOB_ID);
+
+        assertThat(result.status()).isEqualTo("PUBLISHED");
+        verify(jobRepository).updateStatus(JOB_ID, "PUBLISHED", null);
+        verify(jobSearchService).index(published);
+        verify(channelDispatchService).dispatchPublish(published);
+        verify(aiVectorClient).embedJob(published);
+    }
+
+    @Test
+    void resume_frozenCompany_notPaused_stillThrows40011() {
+        // 状态校验先于冻结校验：非 PAUSED 职位即使企业冻结也返回 40011
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.PUBLISHED)));
+        when(companyClient.fetchMine(AUTH)).thenReturn(Optional.of(company("APPROVED", true)));
+
+        assertThatThrownBy(() -> service.resume(UID, AUTH, JOB_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40011));
+        verifyNoInteractions(jobSearchService);
     }
 
     @Test

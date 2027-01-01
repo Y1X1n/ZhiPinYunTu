@@ -123,8 +123,11 @@ const hasAnyModulePerm = computed(() =>
   ),
 );
 
+// 与路由守卫同口径：只有具备 dev:wish_self（后端 hasWishSelfEntry）才显示「我的发展意愿」入口，避免可见却点进被重定向
 const canSelfWish = computed(() =>
-  Boolean(context.value && (talentStore.hasPerm('dev:wish_self') || context.value.employeeId !== null)),
+  Boolean(context.value && (typeof context.value.hasWishSelfEntry === 'boolean'
+    ? context.value.hasWishSelfEntry
+    : talentStore.hasPerm('dev:wish_self'))),
 );
 
 const todoErrorSummary = computed(() => {

@@ -3,10 +3,12 @@ package com.zhipinyuntu.job.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhipinyuntu.common.error.BizException;
+import com.zhipinyuntu.common.error.CommonErrorCode;
 import com.zhipinyuntu.common.mq.EventPublisher;
 import com.zhipinyuntu.common.result.PageResult;
 import com.zhipinyuntu.job.cache.JobCache;
 import com.zhipinyuntu.job.client.AiVectorClient;
+import com.zhipinyuntu.job.client.CompanyClient;
 import com.zhipinyuntu.job.domain.Job;
 import com.zhipinyuntu.job.domain.JobReview;
 import com.zhipinyuntu.job.domain.JobStatus;
@@ -40,7 +42,9 @@ import static org.mockito.Mockito.when;
 
 /**
  * JobAuditService 单测：审核队列默认参数 / 关键字转义 / 分页边界、审核通过（REVIEWING→PUBLISHED + ES + 通知）、
- * 驳回（→REJECTED + 原因 + 通知）、违规下架（PUBLISHED/PAUSED→OFFLINE + 通知）、非法状态 40011、缺失审核记录 40014。
+ * 驳回（→REJECTED + 原因 + 通知）、违规下架（PUBLISHED/PAUSED→OFFLINE + 通知）、非法状态 40011、缺失审核记录 40014；
+ * M6：审核通过前按 company_id 反查企业状态——已冻结 30013 且不发布（不写 review / 状态、不写 ES / 渠道 / 向量 / 站内信），
+ * company-service 不可用 60003 同样不发布。
  */
 @ExtendWith(MockitoExtension.class)
 class JobAuditServiceTest {
@@ -48,6 +52,7 @@ class JobAuditServiceTest {
     private static final long ADMIN_UID = 1L;
     private static final long HR_UID = 42L;
     private static final long JOB_ID = 1001L;
+    private static final long COMPANY_ID = 7L;
 
     @Mock
     private JobRepository jobRepository;
@@ -63,6 +68,8 @@ class JobAuditServiceTest {
     private ChannelDispatchService channelDispatchService;
     @Mock
     private AiVectorClient aiVectorClient;
+    @Mock
+    private CompanyClient companyClient;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -71,7 +78,11 @@ class JobAuditServiceTest {
     @BeforeEach
     void setUp() {
         service = new JobAuditService(jobRepository, reviewRepository, jobSearchService, jobCache, eventPublisher,
-                channelDispatchService, aiVectorClient);
+                channelDispatchService, aiVectorClient, companyClient);
+    }
+
+    private static CompanyClient.CompanyInfo company(boolean frozen) {
+        return new CompanyClient.CompanyInfo(COMPANY_ID, "某某科技", "互联网", "APPROVED", frozen);
     }
 
     private static Job job(JobStatus status, String rejectReason) {
@@ -179,6 +190,7 @@ class JobAuditServiceTest {
         Job published = job(JobStatus.PUBLISHED, null);
         JobReview review = review();
         when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(reviewing));
+        when(companyClient.fetchCompanyStatus(COMPANY_ID)).thenReturn(Optional.of(company(false)));
         when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.of(review));
         when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(published));
 
@@ -187,6 +199,7 @@ class JobAuditServiceTest {
         assertThat(result.status()).isEqualTo("PUBLISHED");
         assertThat(result.review().decision()).isEqualTo("APPROVE");
         assertThat(result.review().reviewerId()).isEqualTo(ADMIN_UID);
+        verify(companyClient).fetchCompanyStatus(COMPANY_ID);
         verify(reviewRepository).updateDecision(500L, "APPROVE", null, ADMIN_UID);
         verify(jobRepository).updateStatus(JOB_ID, "PUBLISHED", null);
         verify(jobCache).evict(JOB_ID);
@@ -201,7 +214,7 @@ class JobAuditServiceTest {
 
         assertThatThrownBy(() -> service.approve(ADMIN_UID, JOB_ID))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40011));
-        verifyNoInteractions(jobSearchService, eventPublisher);
+        verifyNoInteractions(companyClient, jobSearchService, eventPublisher);
     }
 
     @Test
@@ -210,6 +223,7 @@ class JobAuditServiceTest {
 
         assertThatThrownBy(() -> service.approve(ADMIN_UID, JOB_ID))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40010));
+        verifyNoInteractions(companyClient);
     }
 
     @Test
@@ -220,6 +234,71 @@ class JobAuditServiceTest {
         assertThatThrownBy(() -> service.approve(ADMIN_UID, JOB_ID))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(40014));
         verify(jobRepository, never()).updateStatus(anyLong(), anyString(), any());
+    }
+
+    // ------------------------------------------------------------------ approve：M6 企业冻结校验
+
+    @Test
+    void approve_frozenCompany_throws30013AndDoesNotPublish() {
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.REVIEWING, null)));
+        when(companyClient.fetchCompanyStatus(COMPANY_ID)).thenReturn(Optional.of(company(true)));
+
+        assertThatThrownBy(() -> service.approve(ADMIN_UID, JOB_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(30013);
+                    assertThat(ex.getMessage()).isEqualTo("企业已被冻结，暂不可发布职位");
+                });
+        // 未写审核结论 / 职位状态，未查询 review，无任何发布副作用
+        verifyNoInteractions(reviewRepository);
+        verify(jobRepository, never()).updateStatus(anyLong(), anyString(), any());
+        verify(jobRepository, never()).findById(anyLong());
+        verifyNoInteractions(jobCache, jobSearchService, channelDispatchService, aiVectorClient, eventPublisher);
+    }
+
+    @Test
+    void approve_companyServiceUnavailable_throws60003AndDoesNotPublish() {
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(job(JobStatus.REVIEWING, null)));
+        when(companyClient.fetchCompanyStatus(COMPANY_ID))
+                .thenThrow(new BizException(CommonErrorCode.SERVICE_UNAVAILABLE, "企业服务暂不可用，请稍后重试"));
+
+        assertThatThrownBy(() -> service.approve(ADMIN_UID, JOB_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(60003));
+        verifyNoInteractions(reviewRepository, jobCache, jobSearchService, channelDispatchService, aiVectorClient,
+                eventPublisher);
+        verify(jobRepository, never()).updateStatus(anyLong(), anyString(), any());
+    }
+
+    @Test
+    void approve_companyMissing_isNotTreatedAsFrozenAndPublishes() {
+        // 企业不存在（Optional.empty）仅作防御性兜底，不视为冻结：照常发布
+        Job reviewing = job(JobStatus.REVIEWING, null);
+        Job published = job(JobStatus.PUBLISHED, null);
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(reviewing));
+        when(companyClient.fetchCompanyStatus(COMPANY_ID)).thenReturn(Optional.empty());
+        when(reviewRepository.findLatestByJobId(JOB_ID)).thenReturn(Optional.of(review()));
+        when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(published));
+
+        JobDetailResponse result = service.approve(ADMIN_UID, JOB_ID);
+
+        assertThat(result.status()).isEqualTo("PUBLISHED");
+        verify(jobRepository).updateStatus(JOB_ID, "PUBLISHED", null);
+        verify(jobSearchService).index(published);
+    }
+
+    @Test
+    void approve_companyLookupUsesJobCompanyId() {
+        // 反查使用职位所属企业 id（管理端请求不带企业信息）
+        Job reviewing = new Job(JOB_ID, HR_UID, 99L, "另一家企业", "Java后端开发工程师", "技术", "上海", "FULL_TIME",
+                15000, 25000, false, "3-5年", "本科", 2, "负责后端开发", null, JobStatus.REVIEWING, null, null,
+                null, 10, 3, 1, OffsetDateTime.now(), OffsetDateTime.now());
+        when(jobRepository.findByIdForUpdate(JOB_ID)).thenReturn(Optional.of(reviewing));
+        when(companyClient.fetchCompanyStatus(99L))
+                .thenReturn(Optional.of(new CompanyClient.CompanyInfo(99L, "另一家企业", null, "APPROVED", true)));
+
+        assertThatThrownBy(() -> service.approve(ADMIN_UID, JOB_ID))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(30013));
+        verify(companyClient).fetchCompanyStatus(99L);
+        verifyNoInteractions(reviewRepository);
     }
 
     // ------------------------------------------------------------------ reject

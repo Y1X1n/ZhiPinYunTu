@@ -287,3 +287,60 @@ docker compose -f docker-compose.yml -f compose.app.yml up -d --no-deps zpy-tale
 3. **正式人事决定由人作出**：系统内「正式评价」只来源于企业既有人事流程或本系统盘点批次经审批人批准后写入的不可改快照；AI 产出的对练评分、盘点线索与发展初稿均不直接改变员工职级、薪酬、绩效等级或任免状态。
 4. **Docker 资源占用**：23 个容器同时运行约需 8–12 GB 内存（Java 各服务已限制 `-Xmx320m`、talent `384m`、Metaspace `128m`）；本次实测宿主机 Docker WSL2 可用内存 15.4 GiB 可稳定跑通。低内存机器建议用宿主机联调模式或仅启动所需 Java 服务。
 5. **测试数据性质**：所有内置组织、员工、简历、评价、项目、意愿与岗位标准均为程序生成的虚构演示数据，仅用于比赛演示与验收，不代表国金证券真实组织制度、岗位标准或任何真实员工情况。成果知识产权与后续使用授权按命题约定由各方另行协商。
+
+---
+
+## 11. 2027-01-01 全项目安全与正确性评审修复（`guojin`，基于 `02afc0c`）
+
+6 个只读审查域（对练/规则/知识库、盘点/发展/权限/迁移、中枢/网关/用户/通知/分析、职位/企业/简历/投递/公平、Python AI 服务、前端/脚本/部署/文档）并行评审后，由 leader 逐条读码核实再修复。下表只记录**已核实并修复**的项；测试数字为修复后在 `guojin` 工作区亲自复跑的结果。
+
+### 11.1 实测结果（修复后）
+
+| 套件 | 修复前基线 | 修复后 |
+| --- | --- | --- |
+| Java 全后端单测（Maven reactor） | 2026 / 2026 | **2064 / 2064**（0 失败、0 跳过；新增 38 条：talent 347、gateway 45、job 343、company 139、hub 148、user 306） |
+| AI 服务 pytest（排除需 Milvus 实例的 1 条） | 81 / 81 | **101 / 101**（新增 20 条鉴权顺序/上传限长/脱敏日志/默认 Token 告警/fail-closed 用例） |
+| 前端 `hr-web`（`vue-tsc --noEmit && vite build`）、`h5-web`、`admin-web` | 通过 | **全部通过** |
+
+> 容器态 E2E（G1–G4/flow/原 M0–M8）本次**未复跑**：用户要求不启动 Docker 容器。脚本改动（见 11.3）已做语法与逻辑核对，需在下次全栈运行时复测。
+
+### 11.2 已修复问题
+
+| 级别 | 位置 | 问题 | 修复 |
+| --- | --- | --- | --- |
+| High | `InventoryApprovalRepository`/`InventoryCalibrationService`/`InventoryApprovalFlowService`/`InventoryInsightRepository(+Service)` | 审批/校准/洞察链路按 `id` 直查批次，不比对 `company_id`，`approve()` 不检查部门范围 → 跨租户 IDOR、部门审批人可批任意批次 | 用户态查询一律带 `company_id`（内部回调保留按 id 查）；`checkBatchScope` 增加租户比对；`approve()` 在幂等返回前校验范围 |
+| High | `InventoryImportService.export` | 部门范围用户可导出全公司批次（`scopeOrgId==null` 跳过校验） | 与批次详情同口径：非全公司范围对全公司批次一律 403 |
+| High | `InventoryParser` 敏感列 | 缺 PRD 规定的「怀孕」，且不识别英文表头 | 补「怀孕/联系方式/邮箱/护照」及 `Email/Mobile/Phone/IDCard/Passport/BankAccount`，匹配改为忽略大小写 |
+| High | `ai-service/routers/kg.py` `/kg/build` | 任意登录用户可清空并覆盖他人技能图谱关系 | 加 `internal_guard("AI-KG-01")`；网关同步拦截 |
+| High | `zpy-gateway/InternalBoundaryFilter` | 只拦 talent 与 3 个 AI 前缀，`/api/application/internal/**`、`/api/job/internal/**` 等经网关可达且仅靠公开默认 Token；路径含 `/.`、`//` 可绕过 | 通用拦截 `/api/<service>/internal/**` 与 Hub 专用 AI 写接口（`kg/build`、`matching/evaluate`、`interview/questions|score|report`），路径先归一化；`kg/recall` 与 `matching/embed*|recommend` 保持可达（后者由 AI 服务校验 Token，回归口径不变） |
+| High | `ai-service/routers/matching.py`、`interview.py` | `embed/recommend/evaluate` 与 `interview/questions|score|report` 鉴权不在 body 校验之前（无 Token 返回 422 而非 403），`interview/*` 原本完全无内部鉴权 | 全部加装饰器级 `internal_guard`；Hub 的 `AiEvaluateClient`/`AiInterviewClient` 补发 `X-Internal-Token`（测试断言该头存在） |
+| High | `zpy-gateway/RateLimitFilter` | 反向代理后所有请求 `remoteAddress` 都是代理 IP，全站共享一个限流键（30 次/分钟即让所有人登录 429） | 直连方为本机/内网代理时信任其覆盖写入的 `X-Real-IP`（仅接受 IP 字面量），外部直连仍按真实地址，伪造头无效 |
+| High | `JobService.resume`、`JobAuditService.approve` | 企业冻结后仍可恢复上架职位、管理员仍可审核通过发布 | `resume()` 复用 `submit()` 的冻结校验；新增 company-service 内部状态接口 `GET /api/company/internal/companies/{id}`，`approve()` 发布前反查冻结状态 |
+| Medium | `DevRepository.updatePlanAfterCommunication` | 沟通记录回写无 CAS，基于过期读可把已定稿计划回退成草稿 | `WHERE version=:expected AND status=:expected`，不命中返回 40004 |
+| Medium | `InventoryCalibrationService` | 拟调整绩效/潜力/准备度接受任意字符串入库并流入正式评价 | 校验枚举 `S–D`、`HIGH/MEDIUM/LOW`、`READY_*/NOT_READY`，非法返回 10002 |
+| Medium | `CoachInternalService.extractDimensionScores` | 报告回写信任 AI/Hub 传入的 `weight`，缺维/未知维度不报错，总分可被单维度劫持 | 权重一律取会话锁定配置；缺维、未知、重复维度均拒绝（10002）；原「单维 weight=100 被接受」的测试改写并新增权重篡改/缺维/未知/重维负向用例 |
+| Medium | `CoachInternalService.completeWithOfflineReport` + 新增定时任务 | 离线报告异常或中枢回调丢失时会话永久卡在 `GENERATING_REPORT`（该状态禁止重试） | 离线生成异常按 token CAS 落 `REPORT_FAILED`；每分钟把停留超 15 分钟的会话转 `REPORT_FAILED` 供用户重试 |
+| Medium | `CoachService.submitTurn` | 离线规则模式仍每轮调用 AI 向量检索（离线环境空等 2–8 秒） | 离线模式跳过 `kbSearch`，测试断言零调用 |
+| Medium | `AuthService.issueToken`/`AdminAccountService.me` | ADMIN 角色缺失/已删时兜底 `*` 全权限（误删角色即超级管理员） | fail-closed 给空权限；原 4 条固化 fail-open 的测试改为断言空权限 |
+| Medium | `ApplicationRepository.updateMatchFailed` | Hub 成功回写响应丢失后补发的 FAILED 会覆盖已 DONE 的匹配结果 | `WHERE match_status IS NULL OR <> 'DONE'` |
+| Medium | `InventoryCsvExporter` | 公式注入中和把数值差值 `-3` 变成文本 `'-3` | 数值类型不中和 |
+| Medium | `ai-service` | 校验错误日志带模型输出原文（含简历 PII）；上传先 `read()` 后限长；Milvus 删除循环无上限；`unlockedFactKeys` 为空时 fail-open 放行全部隐藏层；prod 环境默认 Token 无提示 | 日志只记 `type/loc`；按 `file.size` 前置拦截 + 分块读取；循环上限 20；改为 fail-closed；默认 Token 打 WARNING |
+| Medium | `frontend/apps/hr-web/src/router/index.ts` | 路由守卫把 `/talent`（原招聘「人才搜索」）误当人才管理页，无人才角色的普通 HR 被静默弹回工作台 | 守卫只对声明 `meta.talentPerm` 的路由生效；14 条 `/talent/**` 子路由均含该 meta |
+| Medium | `frontend/apps/hr-web/src/api/talentShared.ts` `fetchBinary` | 后端业务错误为 HTTP 200 + JSON，被当成文件下载（损坏的 xlsx/音频） | `Content-Type` 为 JSON 时抛 `ApiError`（透出后端 message） |
+| Medium | `frontend/apps/hr-web/src/stores/talent.ts` | 人才上下文一次加载失败即永久锁定；「我的发展意愿」菜单与守卫口径不一致 | 网络类错误允许下次导航重试，业务性不可用（20003/43001）保持；菜单改用 `hasWishSelfEntry`/`dev:wish_self`（工作台卡片同口径） |
+| Medium | `zpy-gateway/application.yml` | 10 条路由共用一个熔断器 `zpyBackend`，某一下游故障全部服务一起 503 | 每条路由独立命名熔断器（集成测试断言） |
+| Low | `ai-service/models/.gitkeep` + `.gitignore` | 全新 clone 直接 `compose build` 因 `COPY models` 失败 | 保留占位文件，模型权重仍忽略 |
+| Low | `scripts/e2e/e2e_talent_g3_inventory.py` | 触发器测试 `DELETE` 审计事件无租户范围；I07 用部门范围审批人批全公司批次 | DELETE 限定测试租户；I07 改为全公司范围复核人并发，并新增「部门审批人越范围批全公司批次 → 20003」反例 |
+| Low | `scripts/e2e/e2e_m1_m2.py` | K1 经网关测内部 Token（网关现已前置拦截） | 保留 K1，新增 K1b 直连 application-service 验证服务级 Token 校验（Docker 模式未映射 8105 时跳过） |
+
+### 11.3 评审发现但本次未修复（记录为后续项）
+
+- **JWT 无撤销**：改密/禁用/降权后旧 Token 在 168 小时内仍有效（所有服务仅验签）。需引入 Token 版本号或 Redis 黑名单并在 `AuthInterceptor` 复查，属跨服务架构改造。
+- **事务内持锁做外部 HTTP**：`JobService.submit/create`、`JobQueryService.search`、fair `apply()` 在 `@Transactional` 内调用 company/user/AI/ES（读超时 60s），Hikari 池 5 时易耗尽。需重排为「外部调用在前、短事务 CAS 在后」。
+- **渠道回调防重放**：签名仅 `HMAC(body)`，无时间戳/`deliveryId` 去重；渠道枚举（先查渠道再验签）。
+- **人才搜索/推荐全量加载**：`ResumeService`/`TalentRecommendService` 对全部开放简历内存过滤，需 Mongo 侧分页/索引。
+- **职位描述未净化**：后端原样存储返回，依赖前端无 `v-html`（当前无）；渠道 webhook 转发原文。
+- **统计降级不诚实**：`AnalyticsService.safe()` 单段异常静默回退 0，响应无 `degradedSections` 标记。
+- **默认凭据**：compose/代码默认值已在 README 标注为仅本机演示；生产需覆盖环境变量（未做启动期强制校验，避免破坏一键演示）。
+- **前端未保存离开拦截**、**REJECTED 批次提交按钮与后端状态不一致**、**知识库按钮权限与后端不一致**：PR #1 已有相关实现，待其合并后对齐。
+- 其余 Low：`listApprovals` 缺 `snapshotHash/operatorRoleSnapshot` 字段、校准页「查看员工发展详情」按钮按 `employee_id` 匹配不到、`xmin` 作版本号、部署脚本硬编码本机路径、admin 容器以 root 运行等。

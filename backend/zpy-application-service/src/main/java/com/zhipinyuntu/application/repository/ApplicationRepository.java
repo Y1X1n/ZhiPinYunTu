@@ -176,8 +176,10 @@ public class ApplicationRepository {
      * 写入匹配失败状态（match_status=FAILED）；不改变 status。
      */
     public int updateMatchFailed(long id) {
+        // 迟到的 FAILED 回调不得覆盖已 DONE 的匹配结果（Hub 成功回写响应丢失时会误判失败并补发 FAILED）
         return jdbcClient.sql("UPDATE application_svc.applications "
-                        + "SET match_status = 'FAILED', updated_at = now() WHERE id = :id")
+                        + "SET match_status = 'FAILED', updated_at = now() "
+                        + "WHERE id = :id AND (match_status IS NULL OR match_status <> 'DONE')")
                 .param("id", id)
                 .update();
     }

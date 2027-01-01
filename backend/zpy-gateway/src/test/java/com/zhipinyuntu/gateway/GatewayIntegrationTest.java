@@ -21,6 +21,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.cloud.gateway.config.GatewayProperties;
 import org.springframework.cloud.gateway.config.HttpClientProperties;
 import org.springframework.cloud.gateway.filter.FilterDefinition;
+import org.springframework.cloud.gateway.route.RouteDefinition;
 import org.springframework.cloud.gateway.route.RouteLocator;
 import org.springframework.cloud.gateway.route.builder.RouteLocatorBuilder;
 import org.springframework.context.annotation.Bean;
@@ -145,15 +146,20 @@ class GatewayIntegrationTest {
         assertThat(httpClientProperties.getConnectTimeout()).isEqualTo(3000);
         assertThat(httpClientProperties.getResponseTimeout()).isEqualTo(Duration.ofSeconds(90));
 
-        // default-filters 的 CircuitBreaker（name=zpyBackend，fallbackUri=forward:/fallback/service-unavailable）
-        List<FilterDefinition> defaultFilters = gatewayProperties.getDefaultFilters();
-        assertThat(defaultFilters).hasSize(1);
-        FilterDefinition circuitBreaker = defaultFilters.get(0);
-        assertThat(circuitBreaker.getName()).isEqualTo("CircuitBreaker");
-        assertThat(circuitBreaker.getArgs())
-                .containsEntry("name", "zpyBackend")
-                .containsEntry("fallbackUri", "forward:/fallback/service-unavailable");
-        assertThat(circuitBreaker.getArgs().get("statusCodes")).contains("500");
+        // 熔断器按路由独立命名：不再使用全局 default-filters 共用 zpyBackend（避免某一下游故障拖垮全部服务）
+        assertThat(gatewayProperties.getDefaultFilters()).isEmpty();
+        assertThat(gatewayProperties.getRoutes()).isNotEmpty();
+        for (RouteDefinition route : gatewayProperties.getRoutes()) {
+            List<FilterDefinition> breakers = route.getFilters().stream()
+                    .filter(f -> "CircuitBreaker".equals(f.getName())).toList();
+            assertThat(breakers).as("route %s must have a CircuitBreaker filter", route.getId()).hasSize(1);
+            FilterDefinition circuitBreaker = breakers.get(0);
+            assertThat(circuitBreaker.getArgs())
+                    .as("route %s breaker name", route.getId())
+                    .containsEntry("name", route.getId())
+                    .containsEntry("fallbackUri", "forward:/fallback/service-unavailable");
+            assertThat(circuitBreaker.getArgs().get("statusCodes")).contains("500");
+        }
 
         // resilience4j.circuitbreaker.configs.default 绑定为注册表默认配置（zpyBackend 未单独命名 → 使用默认配置）
         CircuitBreakerConfig cbConfig = circuitBreakerRegistry.getDefaultConfig();

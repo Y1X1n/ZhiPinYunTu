@@ -339,9 +339,15 @@ def main() -> int:
             "expectedVersion": b_con_p["version"], "submitSnapshotHash": b_con_p.get("submitSnapshotHash"),
         }, expect_code=None)
 
+    # 部门范围的审批人（陈研究=RS）对全公司批次必须被拒（审批人须同时满足 inv:approve 与批次部门范围）
+    r_scope = biz_app.call("POST", f"/talent/inventory/batches/{con_id}/approve", body={
+        "expectedVersion": b_con_p["version"], "submitSnapshotHash": b_con_p.get("submitSnapshotHash"),
+    }, expect_code=None)
+    counter.check(r_scope.get("code") == 20003, "部门范围审批人批准全公司批次被拒（20003）", r_scope)
     with ThreadPoolExecutor(max_workers=2) as pool:
+        # 两名全公司范围复核人并发批准同一批次（同一账号两次并发请求，验证幂等与单次生效）
         fut1 = pool.submit(do_approve, reviewer)
-        fut2 = pool.submit(do_approve, biz_app)
+        fut2 = pool.submit(do_approve, reviewer)
         r1 = fut1.result()
         r2 = fut2.result()
     succ_codes = sum(1 for r in (r1, r2) if r.get("code") == 0)
@@ -354,7 +360,10 @@ def main() -> int:
     upd_trig = psql(f"UPDATE talent_svc.talent_official_evaluations SET performance_rating='D' WHERE batch_id={con_id};")
     counter.check(upd_trig.returncode != 0 and "append-only" in (upd_trig.stderr + upd_trig.stdout),
                   "触发器拦截对正式评价快照的 UPDATE", (upd_trig.returncode, upd_trig.stderr[:120]))
-    del_trig = psql("DELETE FROM talent_svc.talent_audit_events WHERE id IN (SELECT id FROM talent_svc.talent_audit_events LIMIT 1);")
+    # 触发器测试只针对本测试租户的审计事件（即便迁移缺失也不会误删其他租户的真实审计记录）
+    audit_cid = int(ctx["companyId"])
+    del_trig = psql(f"DELETE FROM talent_svc.talent_audit_events WHERE company_id={audit_cid} AND id IN "
+                    f"(SELECT id FROM talent_svc.talent_audit_events WHERE company_id={audit_cid} LIMIT 1);")
     counter.check(del_trig.returncode != 0 and "append-only" in (del_trig.stderr + del_trig.stdout),
                   "触发器拦截对审计事件表的 DELETE", (del_trig.returncode, del_trig.stderr[:120]))
 

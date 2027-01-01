@@ -69,7 +69,7 @@ public class InventoryInsightService {
 
     public Map<String, Object> generate(long batchId, Map<String, Object> rawBody) {
         TalentContext ctx = guard.require(TalentPermissionCatalog.INV_CALIBRATE);
-        InsightBatch batch = repository.findBatch(batchId)
+        InsightBatch batch = repository.findBatch(ctx.companyId(), batchId)
                 .orElseThrow(() -> new BizException(TalentErrorCode.INV_BATCH_NOT_FOUND));
         checkBatchScope(ctx, batch.scopeOrgId());
 
@@ -200,7 +200,7 @@ public class InventoryInsightService {
 
     public Map<String, Object> getInsights(long batchId) {
         TalentContext ctx = guard.require(TalentPermissionCatalog.INV_VIEW);
-        InsightBatch batch = repository.findBatch(batchId)
+        InsightBatch batch = repository.findBatch(ctx.companyId(), batchId)
                 .orElseThrow(() -> new BizException(TalentErrorCode.INV_BATCH_NOT_FOUND));
         checkBatchScope(ctx, batch.scopeOrgId());
 

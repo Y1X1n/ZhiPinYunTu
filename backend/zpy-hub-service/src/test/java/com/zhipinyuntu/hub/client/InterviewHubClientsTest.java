@@ -59,6 +59,7 @@ class InterviewHubClientsTest {
         server.createContext("/api/ai/interview/questions", exchange -> {
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             lastBodies.put("/api/ai/interview/questions", body);
+            lastHeaders.put("/api/ai/interview/questions:token", String.valueOf(exchange.getRequestHeaders().getFirst("X-Internal-Token")));
             if (body.contains("\"title\":\"BAD\"")) {
                 respond(exchange, 502, "{\"code\":\"AI_UPSTREAM_ERROR\",\"message\":\"upstream\"}");
                 return;
@@ -74,6 +75,7 @@ class InterviewHubClientsTest {
         server.createContext("/api/ai/interview/score", exchange -> {
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             lastBodies.put("/api/ai/interview/score", body);
+            lastHeaders.put("/api/ai/interview/score:token", String.valueOf(exchange.getRequestHeaders().getFirst("X-Internal-Token")));
             if (body.contains("\"text\":\"BAD\"")) {
                 respond(exchange, 504, "{\"code\":\"AI_TIMEOUT\",\"message\":\"timeout\"}");
                 return;
@@ -89,6 +91,7 @@ class InterviewHubClientsTest {
         server.createContext("/api/ai/interview/report", exchange -> {
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             lastBodies.put("/api/ai/interview/report", body);
+            lastHeaders.put("/api/ai/interview/report:token", String.valueOf(exchange.getRequestHeaders().getFirst("X-Internal-Token")));
             if (body.contains("\"jobTitle\":\"BAD\"")) {
                 respond(exchange, 502, "{\"code\":\"AI_UPSTREAM_ERROR\",\"message\":\"upstream\"}");
                 return;
@@ -183,6 +186,7 @@ class InterviewHubClientsTest {
         JsonNode result = client.questions(body, "trace-q");
 
         assertThat(result.path("questions").size()).isEqualTo(2);
+        assertThat(lastHeaders.get("/api/ai/interview/questions:token")).isEqualTo(INTERNAL_TOKEN);
         assertThat(objectMapper.readTree(lastBodies.get("/api/ai/interview/questions")).path("traceId").asText())
                 .isEqualTo("trace-q");
     }
@@ -211,6 +215,7 @@ class InterviewHubClientsTest {
         JsonNode result = client.score(ok, "trace-s");
 
         assertThat(result.path("score").asInt()).isEqualTo(85);
+        assertThat(lastHeaders.get("/api/ai/interview/score:token")).isEqualTo(INTERNAL_TOKEN);
         assertThat(result.path("dimension").asText()).isEqualTo("专业能力");
 
         ObjectNode bad = objectMapper.createObjectNode();
@@ -232,6 +237,7 @@ class InterviewHubClientsTest {
         JsonNode result = client.report(ok, "trace-r");
 
         assertThat(result.path("overallScore").asInt()).isEqualTo(82);
+        assertThat(lastHeaders.get("/api/ai/interview/report:token")).isEqualTo(INTERNAL_TOKEN);
         assertThat(result.path("suggestion").asText()).isEqualTo("HIRE");
 
         ObjectNode bad = objectMapper.createObjectNode();

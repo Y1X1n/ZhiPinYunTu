@@ -683,7 +683,10 @@ public class CoachService {
 
         // 3) 物理裁剪 unlockedLayers（只含已解锁 factKey 的 {factKey, triggerTags, layerText}）+ 知识检索
         List<Map<String, Object>> unlockedLayers = ruleEngine.unlockedLayersForAi(hiddenLayers, unlockedSet);
-        KnowledgeBundle kb = searchKnowledge(ctx.companyId(), session.kbPackageId(), text,
+        // 离线规则模式不依赖 AI 服务：跳过向量检索（离线应答模板不使用知识片段），避免每轮空等连接超时
+        KnowledgeBundle kb = props.isOfflineRuleMode()
+                ? new KnowledgeBundle(List.of(), "OFFLINE_RULE_MODE")
+                : searchKnowledge(ctx.companyId(), session.kbPackageId(), text,
                 JsonSupport.textOrDefault(scenarioSnapshot.get("jobFamily"), null));
 
         Set<String> publicFactKeys = new LinkedHashSet<>();

@@ -6,6 +6,7 @@ import com.zhipinyuntu.common.mq.EventPublisher;
 import com.zhipinyuntu.common.result.PageResult;
 import com.zhipinyuntu.job.cache.JobCache;
 import com.zhipinyuntu.job.client.AiVectorClient;
+import com.zhipinyuntu.job.client.CompanyClient;
 import com.zhipinyuntu.job.domain.Job;
 import com.zhipinyuntu.job.domain.JobReview;
 import com.zhipinyuntu.job.domain.JobStatus;
@@ -29,6 +30,9 @@ import java.util.List;
  * 驳回 → REJECTED（写 rejectReason + 通知 HR）；违规下架 PUBLISHED/PAUSED → OFFLINE
  * （删除 ES 文档 + 清缓存 + 通知 HR）。外部副作用与站内信均在事务提交后执行。</p>
  *
+ * <p>M6_CONTRACTS §3：审核通过前按 {@code job.company_id} 经 company-service 内部接口反查企业状态，
+ * 企业已冻结 → 30013，不发布（管理端无企业 Authorization 头，故不走 {@code /companies/mine}）。</p>
+ *
  * <p>M8_CONTRACTS §5.2 / §5.3：审核通过（进入 PUBLISHED）提交后向启用渠道推送 PUBLISH 并写入职位向量；
  * 平台违规下架（离开 PUBLISHED）提交后推送 OFFLINE 并删除职位向量；两动作均为 best-effort，不影响主流程。</p>
  *
@@ -47,10 +51,12 @@ public class JobAuditService {
     private final EventPublisher eventPublisher;
     private final ChannelDispatchService channelDispatchService;
     private final AiVectorClient aiVectorClient;
+    private final CompanyClient companyClient;
 
     public JobAuditService(JobRepository jobRepository, JobReviewRepository reviewRepository,
                            JobSearchService jobSearchService, JobCache jobCache, EventPublisher eventPublisher,
-                           ChannelDispatchService channelDispatchService, AiVectorClient aiVectorClient) {
+                           ChannelDispatchService channelDispatchService, AiVectorClient aiVectorClient,
+                           CompanyClient companyClient) {
         this.jobRepository = jobRepository;
         this.reviewRepository = reviewRepository;
         this.jobSearchService = jobSearchService;
@@ -58,6 +64,7 @@ public class JobAuditService {
         this.eventPublisher = eventPublisher;
         this.channelDispatchService = channelDispatchService;
         this.aiVectorClient = aiVectorClient;
+        this.companyClient = companyClient;
     }
 
     /**
@@ -89,8 +96,9 @@ public class JobAuditService {
     }
 
     /**
-     * 审核通过（ADM-CRC-03）：仅 REVIEWING（否则 40011）→ PUBLISHED；回填 review(APPROVE, reviewer_id)；
-     * 事务提交后写 ES 索引（refresh=wait_for）、清详情缓存、通知 HR。
+     * 审核通过（ADM-CRC-03）：仅 REVIEWING（否则 40011）；企业已冻结 → 30013、不发布（M6_CONTRACTS §3，
+     * 经 company-service 内部接口按 {@code company_id} 反查；company-service 不可用 → 60003，同样不发布）；
+     * 回填 review(APPROVE, reviewer_id)；事务提交后写 ES 索引（refresh=wait_for）、清详情缓存、通知 HR。
      */
     @Transactional
     public JobDetailResponse approve(long adminUid, long jobId) {
@@ -98,6 +106,7 @@ public class JobAuditService {
         if (job.status() != JobStatus.REVIEWING) {
             throw new BizException(JobErrorCode.JOB_STATE_INVALID);
         }
+        requireCompanyNotFrozen(job.companyId());
         JobReview review = requireLatestReview(jobId);
         reviewRepository.updateDecision(review.id(), JobReview.DECISION_APPROVE, null, adminUid);
         jobRepository.updateStatus(jobId, JobStatus.PUBLISHED.name(), null);
@@ -217,6 +226,22 @@ public class JobAuditService {
     private JobReview requireLatestReview(long jobId) {
         return reviewRepository.findLatestByJobId(jobId)
                 .orElseThrow(() -> new BizException(JobErrorCode.JOB_REVIEW_NOT_FOUND));
+    }
+
+    /**
+     * 企业冻结校验（M6_CONTRACTS §3）：按职位所属企业 id 经 company-service 内部接口反查状态
+     * （管理端无企业 Authorization 头，不能走 {@code /companies/mine}）。
+     *
+     * <p>已冻结 → 30013；company-service 不可用 / 返回异常 → 由 {@link CompanyClient} 抛 60003。
+     * 企业不存在（{@code Optional.empty()}）不视为冻结：职位创建时企业必然存在且企业不可删除，
+     * 此分支仅为防御性兜底。</p>
+     */
+    private void requireCompanyNotFrozen(long companyId) {
+        companyClient.fetchCompanyStatus(companyId)
+                .filter(CompanyClient.CompanyInfo::frozen)
+                .ifPresent(company -> {
+                    throw new BizException(JobErrorCode.COMPANY_FROZEN);
+                });
     }
 
     private void notifyHr(Job job, String title, String content) {

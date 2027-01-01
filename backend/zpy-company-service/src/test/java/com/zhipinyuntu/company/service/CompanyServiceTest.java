@@ -7,6 +7,7 @@ import com.zhipinyuntu.company.domain.CompanyMember;
 import com.zhipinyuntu.company.domain.QualFile;
 import com.zhipinyuntu.company.dto.CompanyPublicResponse;
 import com.zhipinyuntu.company.dto.CompanyResponse;
+import com.zhipinyuntu.company.dto.CompanyStatusResponse;
 import com.zhipinyuntu.company.dto.UpdateCompanyRequest;
 import com.zhipinyuntu.company.dto.UpdateHomepageRequest;
 import com.zhipinyuntu.company.repository.CompanyAuditRepository;
@@ -35,7 +36,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * CompanyService 单测：资料新建/更新状态守卫、提交认证状态机与错误码分支（30002/30003/30004/30005）、
- * 企业主页仅 APPROVED 可见；M5：mine 的 owner/member/null 语义、成员调用写操作 20003。
+ * 企业主页仅 APPROVED 可见、内部按 id 查询状态不过滤认证状态（M6）；M5：mine 的 owner/member/null 语义、成员调用写操作 20003。
  */
 @ExtendWith(MockitoExtension.class)
 class CompanyServiceTest {
@@ -351,6 +352,56 @@ class CompanyServiceTest {
         assertThat(response.address()).isEqualTo("张江路1号");
         assertThat(response.description()).isEqualTo("简介");
         assertThat(response.logoUrl()).isEqualTo("https://logo.example.com/a.png");
+    }
+
+    // ---- M6_CONTRACTS §3：内部按 id 查询企业状态（供 job-service 审核通过 / 恢复招聘前校验冻结） ----
+
+    @Test
+    void getInternalStatus_frozenApproved_returnsFrozenTrueWithoutFiltering() {
+        when(companyRepository.findById(COMPANY_ID))
+                .thenReturn(Optional.of(company(CertStatus.APPROVED, null, List.of(), true)));
+
+        CompanyStatusResponse response = service.getInternalStatus(COMPANY_ID);
+
+        assertThat(response.id()).isEqualTo(COMPANY_ID);
+        assertThat(response.name()).isEqualTo("某某科技");
+        assertThat(response.industry()).isEqualTo("互联网");
+        assertThat(response.certStatus()).isEqualTo("APPROVED");
+        assertThat(response.frozen()).isTrue();
+    }
+
+    @Test
+    void getInternalStatus_notApproved_stillReturnsStatus() {
+        // 与 getPublicCompany 不同：不做 APPROVED 过滤，任意认证状态均如实返回
+        for (CertStatus status : new CertStatus[]{CertStatus.DRAFT, CertStatus.REVIEWING, CertStatus.REJECTED}) {
+            when(companyRepository.findById(COMPANY_ID))
+                    .thenReturn(Optional.of(company(status, null, List.of())));
+            assertThat(service.getInternalStatus(COMPANY_ID))
+                    .as("status %s", status)
+                    .extracting(CompanyStatusResponse::certStatus, CompanyStatusResponse::frozen)
+                    .containsExactly(status.name(), false);
+        }
+    }
+
+    @Test
+    void getInternalStatus_notFound_throws30003() {
+        when(companyRepository.findById(999L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.getInternalStatus(999L))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(30003));
+    }
+
+    @Test
+    void getInternalStatus_nullIndustry_mapsToNull() {
+        Company noIndustry = new Company(COMPANY_ID, UID, "某某科技", "91310000XXXX", null, "100-499人", "上海",
+                "张江路1号", "简介", null, List.of(), CertStatus.APPROVED, null, null, null, null, null, null,
+                false, null, null);
+        when(companyRepository.findById(COMPANY_ID)).thenReturn(Optional.of(noIndustry));
+
+        CompanyStatusResponse response = service.getInternalStatus(COMPANY_ID);
+
+        assertThat(response.industry()).isNull();
+        assertThat(response.frozen()).isFalse();
     }
 
     // ---- M8_CONTRACTS §2：PUT /api/company/companies/mine/homepage ----

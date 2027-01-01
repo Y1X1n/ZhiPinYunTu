@@ -5,9 +5,10 @@
 - ``POST /api/ai/matching/evaluate``：DeepSeek 匹配评估（M1，保持既有实现不变）；
 - ``POST /api/ai/matching/recommend``：Milvus 向量召回（queryId / queryText / city / category 过滤）。
 
-内部鉴权（M8 安全加固）：embed / embed/remove / recommend 读写共享 Milvus，网关仅校验「任意有效 JWT」，
-故这三个路由额外要求请求头 ``X-Internal-Token`` 与服务端配置 ``INTERNAL_TOKEN`` 一致
-（不一致 / 缺失返回 403 ``FORBIDDEN``）；``/evaluate`` 等其它 AI 路由保持不变。
+内部鉴权（M8 安全加固 → 本次收口）：embed / embed/remove / recommend 读写共享 Milvus，evaluate 为 Hub 内部调用，
+网关仅校验「任意有效 JWT」，故这四个路由均要求请求头 ``X-Internal-Token`` 与服务端配置 ``INTERNAL_TOKEN`` 一致
+（不一致 / 缺失返回 403 ``FORBIDDEN``）；鉴权通过装饰器 ``dependencies=[internal_guard(...)]`` 执行，
+FastAPI 保证其先于请求体 Pydantic 校验（空 body 无 token 返回 403 而非 422），端点内保留一次内联校验作为双保险。
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from pydantic import ValidationError
 
 from app.core.config import get_settings
 from app.core.errors import AIError
+from app.core.internal_auth import internal_guard
 from app.schemas.common import DEFAULT_ERROR_RESPONSES
 from app.schemas.matching import (
     MatchingEmbedRemoveRequest,
@@ -76,6 +78,7 @@ def _remove_validation_error(exc: ValidationError, raw: Any) -> AIError:
     response_model=MatchingEmbedResponse,
     responses=DEFAULT_ERROR_RESPONSES,
     summary="简历 / 岗位画像 Embedding 写入 Milvus（AI-MTC-01）",
+    dependencies=[internal_guard("AI-MTC-01")],
 )
 async def embed_matching_vectors(
     payload: MatchingEmbedRequest,
@@ -101,6 +104,7 @@ async def embed_matching_vectors(
     response_model=MatchingEmbedRemoveResponse,
     responses=DEFAULT_ERROR_RESPONSES,
     summary="删除简历 / 职位向量（AI-MTC-01）",
+    dependencies=[internal_guard("AI-MTC-01")],
 )
 async def remove_matching_vectors(
     raw: dict[str, Any] = Body(...),
@@ -127,9 +131,12 @@ async def remove_matching_vectors(
     response_model=MatchingEvaluateResponse,
     responses=DEFAULT_ERROR_RESPONSES,
     summary="匹配评估（AI-MTC-02）",
+    dependencies=[internal_guard("AI-MTC-02")],
 )
 async def evaluate_matching(payload: MatchingEvaluateRequest) -> MatchingEvaluateResponse:
     """AI-MTC-02 职位匹配评估（真实调用 DeepSeek + 服务端加权总分）。
+
+    鉴权：Hub 内部调用，请求头 ``X-Internal-Token`` 须与服务端配置一致，否则 403 ``FORBIDDEN``（先于请求体校验）。
 
     输入（见 MatchingEvaluateRequest）：``{applicationId?, job:{title, description?, profile?, city?,
     category?, workType?, experience?, education?, salaryMin?, salaryMax?}, resume: object}``。
@@ -147,6 +154,7 @@ async def evaluate_matching(payload: MatchingEvaluateRequest) -> MatchingEvaluat
     response_model=MatchingRecommendResponse,
     responses=DEFAULT_ERROR_RESPONSES,
     summary="职位 / 候选人向量召回推荐（AI-MTC-03）",
+    dependencies=[internal_guard("AI-MTC-03")],
 )
 async def recommend_matching(
     payload: MatchingRecommendRequest,

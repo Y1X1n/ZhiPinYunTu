@@ -118,12 +118,62 @@ public class RateLimitFilter implements GlobalFilter, Ordered {
                 });
     }
 
+    static final String REAL_IP_HEADER = "X-Real-IP";
+
+    /**
+     * 解析限流用的客户端 IP。
+     * <p>部署在 Nginx 反向代理之后时，{@code getRemoteAddress()} 是代理容器 IP，全站会坍缩成同一个限流键
+     * （任何人打满 30 次/分钟即让所有人登录 429）。因此仅当直连方是本机或内网地址（反向代理/容器）时，
+     * 才信任代理覆盖写入的 {@code X-Real-IP}；外部直连网关时仍以真实 remoteAddress 为准，防止伪造头绕过限流。</p>
+     */
     private String resolveClientIp(ServerHttpRequest request) {
         InetSocketAddress remote = request.getRemoteAddress();
         if (remote == null) {
             return UNKNOWN_IP;
         }
-        return remote.getAddress() != null ? remote.getAddress().getHostAddress() : remote.getHostString();
+        String remoteIp = remote.getAddress() != null ? remote.getAddress().getHostAddress() : remote.getHostString();
+        if (remoteIp != null && isTrustedProxy(remoteIp)) {
+            String realIp = request.getHeaders().getFirst(REAL_IP_HEADER);
+            if (realIp != null && isValidIpLiteral(realIp.trim())) {
+                return realIp.trim();
+            }
+        }
+        return remoteIp != null ? remoteIp : UNKNOWN_IP;
+    }
+
+    private static boolean isTrustedProxy(String ip) {
+        try {
+            java.net.InetAddress addr = java.net.InetAddress.getByName(ip);
+            return addr.isLoopbackAddress() || addr.isSiteLocalAddress() || addr.isLinkLocalAddress();
+        } catch (java.net.UnknownHostException ex) {
+            return false;
+        }
+    }
+
+    /** 只接受 IPv4 点分十进制 / IPv6 冒号字面量（不做 DNS 解析），防止把任意主机名当作限流键。 */
+    static boolean isValidIpLiteral(String value) {
+        if (value == null || value.isEmpty() || value.length() > 64) {
+            return false;
+        }
+        if (value.indexOf(':') >= 0) {
+            for (char c : value.toCharArray()) {
+                boolean ok = c == ':' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == '.';
+                if (!ok) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        String[] parts = value.split("\\.", -1);
+        if (parts.length != 4) {
+            return false;
+        }
+        for (String p : parts) {
+            if (p.isEmpty() || p.length() > 3 || !p.chars().allMatch(Character::isDigit)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private Mono<Void> tooManyRequests(ServerWebExchange exchange) {

@@ -40,6 +40,9 @@ public class InventoryCalibrationService {
 
     private static final Set<String> EDITABLE_STATUSES = Set.of(
             "DRAFT_IMPORT", "DATA_CHECKED", "CALIBRATING", "REJECTED");
+    private static final Set<String> PERF_LEVELS = Set.of("S", "A", "B", "C", "D");
+    private static final Set<String> POTENTIAL_LEVELS = Set.of("HIGH", "MEDIUM", "LOW");
+    private static final Set<String> READINESS_LEVELS = Set.of("READY_NOW", "READY_1Y", "READY_2Y", "NOT_READY");
 
     private final InventoryApprovalRepository repository;
     private final TalentAccessGuard guard;
@@ -58,7 +61,7 @@ public class InventoryCalibrationService {
 
     public List<Map<String, Object>> listCalibrations(long batchId) {
         TalentContext ctx = guard.require(TalentPermissionCatalog.INV_VIEW);
-        BatchInfo batch = requireBatch(batchId);
+        BatchInfo batch = requireBatch(ctx.companyId(), batchId);
         checkBatchScope(ctx, batch);
         List<CalibrationInfo> list = repository.findCalibrations(batchId, batch.currentRevision());
         List<Map<String, Object>> out = new ArrayList<>();
@@ -73,7 +76,7 @@ public class InventoryCalibrationService {
     @Transactional
     public Map<String, Object> saveCalibration(long batchId, String employeeNo, Map<String, Object> rawBody) {
         TalentContext ctx = guard.require(TalentPermissionCatalog.INV_CALIBRATE);
-        BatchInfo batch = requireBatch(batchId);
+        BatchInfo batch = requireBatch(ctx.companyId(), batchId);
         checkBatchScope(ctx, batch);
 
         if (!EDITABLE_STATUSES.contains(batch.status())) {
@@ -177,32 +180,47 @@ public class InventoryCalibrationService {
     }
 
     private String normalizePerf(String v) {
-        return v == null ? null : v.trim().toUpperCase(Locale.ROOT);
+        if (v == null) {
+            return null;
+        }
+        String perf = v.trim().toUpperCase(Locale.ROOT);
+        if (!PERF_LEVELS.contains(perf)) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "拟调整绩效等级须为 S/A/B/C/D");
+        }
+        return perf;
     }
 
     private String normalizePotential(String v) {
         if (v == null) {
             return null;
         }
-        return switch (v.trim()) {
+        String potential = switch (v.trim()) {
             case "高", "HIGH" -> "HIGH";
             case "中", "MEDIUM" -> "MEDIUM";
             case "低", "LOW" -> "LOW";
             default -> v.trim().toUpperCase(Locale.ROOT);
         };
+        if (!POTENTIAL_LEVELS.contains(potential)) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "拟调整潜力等级须为 高/中/低");
+        }
+        return potential;
     }
 
     private String normalizeReadiness(String v) {
         if (v == null) {
             return null;
         }
-        return switch (v.trim()) {
+        String readiness = switch (v.trim()) {
             case "即战" -> "READY_NOW";
             case "1年", "1年内", "一年内", "0-1年" -> "READY_1Y";
             case "2年", "2年内", "两年内" -> "READY_2Y";
             case "暂不推荐" -> "NOT_READY";
             default -> v.trim().toUpperCase(Locale.ROOT);
         };
+        if (!READINESS_LEVELS.contains(readiness)) {
+            throw new BizException(CommonErrorCode.PARAM_INVALID, "拟调整准备度须为 即战/1年/2年/暂不推荐");
+        }
+        return readiness;
     }
 
     private List<String> parseAttachmentKeys(Map<String, Object> body) {
@@ -280,12 +298,16 @@ public class InventoryCalibrationService {
         return s.substring(0, max);
     }
 
-    static BatchInfo requireBatchOf(InventoryApprovalRepository repository, long batchId) {
-        return repository.findBatch(batchId)
+    static BatchInfo requireBatchOf(InventoryApprovalRepository repository, long companyId, long batchId) {
+        return repository.findBatch(companyId, batchId)
                 .orElseThrow(() -> new BizException(TalentErrorCode.INV_BATCH_NOT_FOUND));
     }
 
     static void checkBatchScope(TalentContext ctx, BatchInfo batch) {
+        // 批次查询已按租户过滤；此处再比对一次 company_id 做纵深防御，防其他入口按 id 直查
+        if (batch.companyId() != ctx.companyId()) {
+            throw new BizException(CommonErrorCode.FORBIDDEN);
+        }
         if (!ctx.allCompanyScope()) {
             Long scopeOrgId = batch.scopeOrgId();
             if (scopeOrgId == null || !ctx.canAccessOrg(scopeOrgId)) {
@@ -294,7 +316,7 @@ public class InventoryCalibrationService {
         }
     }
 
-    private BatchInfo requireBatch(long batchId) {
-        return requireBatchOf(repository, batchId);
+    private BatchInfo requireBatch(long companyId, long batchId) {
+        return requireBatchOf(repository, companyId, batchId);
     }
 }

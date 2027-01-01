@@ -8,6 +8,7 @@ import com.zhipinyuntu.company.domain.Company;
 import com.zhipinyuntu.company.domain.QualFile;
 import com.zhipinyuntu.company.dto.CompanyPublicResponse;
 import com.zhipinyuntu.company.dto.CompanyResponse;
+import com.zhipinyuntu.company.dto.CompanyStatusResponse;
 import com.zhipinyuntu.company.dto.UpdateCompanyRequest;
 import com.zhipinyuntu.company.dto.UpdateHomepageRequest;
 import com.zhipinyuntu.company.error.CompanyErrorCode;
@@ -204,6 +205,20 @@ public class CompanyService {
                 .filter(c -> c.certStatus() == CertStatus.APPROVED && !c.frozen())
                 .orElseThrow(() -> new BizException(CompanyErrorCode.COMPANY_NOT_FOUND));
         return CompanyPublicResponse.from(company);
+    }
+
+    /**
+     * 内部接口：按 id 查询企业状态（{@code GET /api/company/internal/companies/{id}}，供 job-service 在
+     * 管理端审核通过 / 恢复招聘前校验企业是否已冻结，M6_CONTRACTS §3）。
+     *
+     * <p>与 {@link #getPublicCompany(long)} 不同：不按 APPROVED / 未冻结过滤，任意认证状态均如实返回，
+     * 调用方据 {@code frozen} 自行决定是否放行；企业不存在 → 30003。</p>
+     */
+    @Transactional(readOnly = true)
+    public CompanyStatusResponse getInternalStatus(long id) {
+        Company company = companyRepository.findById(id)
+                .orElseThrow(() -> new BizException(CompanyErrorCode.COMPANY_NOT_FOUND));
+        return CompanyStatusResponse.from(company);
     }
 
     private Company requireById(long id) {

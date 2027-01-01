@@ -286,7 +286,7 @@ CREATE INDEX idx_dist_callbacks_channel ON job_svc.dist_callbacks (channel_id, c
 - `application.yml`：
   - `spring.data.redis.host: ${REDIS_HOST:127.0.0.1}` / `port: ${REDIS_PORT:6379}`；
   - `spring.cloud.gateway.server.webflux.httpclient.connect-timeout: 3000`、`response-timeout: 90s`；
-  - `default-filters` 加 `CircuitBreaker`（name `zpyBackend`，fallbackUri `forward:/fallback/service-unavailable`）；
+  - 每条业务路由单独配置 `CircuitBreaker` 过滤器（name = 路由/服务名，如 `zpy-user-service`；fallbackUri `forward:/fallback/service-unavailable`；`statusCodes: 500`）。2027-01-01 安全评审后不再使用全局 `default-filters` 共用 `zpyBackend`：某一下游故障只打开该服务的熔断器，避免全部服务一起降级；未单独命名的熔断器仍回落到 `resilience4j` 注册表默认配置。
   - `resilience4j.circuitbreaker.configs.default`：slidingWindowSize 20、minimumNumberOfCalls 10、failureRateThreshold 50、waitDurationInOpenState 10s、permittedNumberOfCallsInHalfOpenState 5、automaticTransitionFromOpenToHalfOpenEnabled true；`resilience4j.timelimiter.configs.default.timeoutDuration: 90s`（如 Gateway 版本需要）。
   - `zpy.gateway.rate-limit`：`enabled: ${GATEWAY_RATE_LIMIT_ENABLED:true}`、`default-limit: ${GATEWAY_RATE_LIMIT_DEFAULT:3000}`、`default-window-seconds: 60`、`auth-limit: ${GATEWAY_RATE_LIMIT_AUTH:30}`（路径 `/api/user/auth/login`、`/api/user/auth/register`、`/api/user/auth/code`、`/api/user/auth/password/reset`）、`auth-window-seconds: 60`。
 - `RateLimitFilter`（GlobalFilter，order 介于 JwtGatewayFilter(-100) 与路由之间，如 -80）：

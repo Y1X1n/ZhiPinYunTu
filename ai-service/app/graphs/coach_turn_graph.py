@@ -97,14 +97,28 @@ def public_fact_keys(payload: dict[str, Any]) -> set[str]:
     }
 
 
+def visible_unlocked_layers(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """本轮可见的已解锁层（fail-closed）：``factKey`` 必须在 ``unlockedFactKeys`` 内；unlock 集合为空则一层都不放行。"""
+    unlocked_keys = {
+        item.strip()
+        for item in (payload.get("unlockedFactKeys") or [])
+        if isinstance(item, str) and item.strip()
+    }
+    return [
+        layer
+        for layer in (payload.get("unlockedLayers") or [])
+        if isinstance(layer, dict) and str(layer.get("factKey", "")).strip() in unlocked_keys
+    ]
+
+
 def whitelist_numbers(payload: dict[str, Any]) -> set[str]:
-    """来源数字白名单：``sanitizedResume`` JSON + 全部 ``publicFacts.text`` + 全部 ``unlockedLayers.layerText`` + ``currentQuestion``。"""
+    """来源数字白名单：``sanitizedResume`` JSON + 全部 ``publicFacts.text`` + 可见解锁层 ``layerText`` + ``currentQuestion``。"""
     chunks: list[str] = [json.dumps(payload.get("sanitizedResume") or {}, ensure_ascii=False)]
     for fact in payload.get("publicFacts") or []:
         if isinstance(fact, dict) and fact.get("text"):
             chunks.append(str(fact["text"]))
-    for layer in payload.get("unlockedLayers") or []:
-        if isinstance(layer, dict) and layer.get("layerText"):
+    for layer in visible_unlocked_layers(payload):
+        if layer.get("layerText"):
             chunks.append(str(layer["layerText"]))
     current_question = payload.get("currentQuestion")
     if current_question:
@@ -142,23 +156,20 @@ async def prepare_context(state: CoachTurnState) -> dict[str, Any]:
     unlocked_keys = _dedup_keep_order(
         [k.strip() for k in (payload.get("unlockedFactKeys") or []) if isinstance(k, str) and k.strip()]
     )
-    unlocked_set = set(unlocked_keys)
 
     public_facts = [
         {"factKey": fact.get("factKey", ""), "text": fact.get("text", "")}
         for fact in (payload.get("publicFacts") or [])
         if isinstance(fact, dict)
     ]
-    # 防御性二次裁剪：当显式给出非空 unlockedFactKeys 时，只放行 key 在其中的已解锁层
+    # 防御性二次裁剪（fail-closed）：只放行 factKey 在 unlockedFactKeys 内的层；unlock 集合为空则全部剔除
     unlocked_layers = [
         {
             "factKey": layer.get("factKey", ""),
             "triggerTags": layer.get("triggerTags") or [],
             "layerText": layer.get("layerText", ""),
         }
-        for layer in (payload.get("unlockedLayers") or [])
-        if isinstance(layer, dict)
-        and (not unlocked_set or str(layer.get("factKey", "")) in unlocked_set)
+        for layer in visible_unlocked_layers(payload)
     ]
 
     snippets = [

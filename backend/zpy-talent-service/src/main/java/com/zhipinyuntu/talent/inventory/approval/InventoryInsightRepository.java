@@ -61,6 +61,15 @@ public class InventoryInsightRepository {
                 .optional();
     }
 
+    /** 用户态查询：强制按租户过滤，防跨企业按 id 枚举读写他人批次洞察。 */
+    public Optional<InsightBatch> findBatch(long companyId, long batchId) {
+        return jdbcClient.sql(BATCH_SELECT + " WHERE id = :id AND company_id = :companyId")
+                .param("id", batchId)
+                .param("companyId", companyId)
+                .query((rs, rn) -> mapBatch(rs))
+                .optional();
+    }
+
     public Optional<InsightBatch> findBatchForUpdate(long batchId) {
         return jdbcClient.sql(BATCH_SELECT + " WHERE id = :id FOR UPDATE")
                 .param("id", batchId)

@@ -1,7 +1,12 @@
-"""AI 面试助手路由（AI-INT）：出题、追问、作答评分与评估报告（M2 真实调用 DeepSeek）。"""
+"""AI 面试助手路由（AI-INT）：出题、追问、作答评分与评估报告（M2 真实调用 DeepSeek）。
+
+鉴权：``/questions`` / ``/score`` / ``/report`` 为 Hub 内部调用（``X-Internal-Token`` 装饰器级校验，先于请求体校验）；
+``/followup`` 由 application-service 调用，暂维持网关 JWT 口径。
+"""
 
 from fastapi import APIRouter
 
+from app.core.internal_auth import internal_guard
 from app.schemas.common import DEFAULT_ERROR_RESPONSES
 from app.schemas.interview import (
     InterviewFollowupRequest,
@@ -24,9 +29,12 @@ router = APIRouter(prefix="/api/ai/interview", tags=["AI 面试助手 AI-INT"])
     response_model_exclude_none=True,
     responses=DEFAULT_ERROR_RESPONSES,
     summary="面试出题（AI-INT-01）",
+    dependencies=[internal_guard("AI-INT-01")],
 )
 async def generate_questions(payload: InterviewQuestionsRequest) -> InterviewQuestionsResponse:
     """AI-INT-01 面试出题（真实调用 DeepSeek）。
+
+    鉴权：请求头 ``X-Internal-Token`` 须与服务端配置一致，否则 403 ``FORBIDDEN``。
 
     输入：``{job:{title, description?, profile?, city?, category?, experience?, education?},
     resume: object, focus?: string}``。
@@ -64,9 +72,12 @@ async def decide_followup(payload: InterviewFollowupRequest) -> InterviewFollowu
     response_model=InterviewScoreResponse,
     responses=DEFAULT_ERROR_RESPONSES,
     summary="作答评分（AI-INT-03）",
+    dependencies=[internal_guard("AI-INT-03")],
 )
 async def score_answer(payload: InterviewScoreRequest) -> InterviewScoreResponse:
     """AI-INT-03 面试作答评分（真实调用 DeepSeek）。
+
+    鉴权：请求头 ``X-Internal-Token`` 须与服务端配置一致，否则 403 ``FORBIDDEN``。
 
     输入：``{question:{index, text, dimension}, answer, followupQuestion?, followupAnswer?}``。
 
@@ -82,9 +93,12 @@ async def score_answer(payload: InterviewScoreRequest) -> InterviewScoreResponse
     response_model=InterviewReportResponse,
     responses=DEFAULT_ERROR_RESPONSES,
     summary="面试评估报告（AI-INT-04）",
+    dependencies=[internal_guard("AI-INT-04")],
 )
 async def generate_report(payload: InterviewReportRequest) -> InterviewReportResponse:
     """AI-INT-04 面试评估报告（真实调用 DeepSeek + Python 确定性汇总分）。
+
+    鉴权：请求头 ``X-Internal-Token`` 须与服务端配置一致，否则 403 ``FORBIDDEN``。
 
     输入：``{jobTitle, candidateName?, items:[{index, question, dimension, answer, followupQuestion?,
     followupAnswer?, score:{dimension, score, comment}}]}``（items 至少 1 条）。

@@ -113,16 +113,18 @@ public class InventoryApprovalRepository {
         this.objectMapper = objectMapper;
     }
 
-    public Optional<BatchInfo> findBatch(long batchId) {
-        return jdbcClient.sql(BATCH_COLUMNS + " WHERE id = :id")
+    public Optional<BatchInfo> findBatch(long companyId, long batchId) {
+        return jdbcClient.sql(BATCH_COLUMNS + " WHERE id = :id AND company_id = :companyId")
                 .param("id", batchId)
+                .param("companyId", companyId)
                 .query((rs, rn) -> mapBatch(rs))
                 .optional();
     }
 
-    public Optional<BatchInfo> findBatchForUpdate(long batchId) {
-        return jdbcClient.sql(BATCH_COLUMNS + " WHERE id = :id FOR UPDATE")
+    public Optional<BatchInfo> findBatchForUpdate(long companyId, long batchId) {
+        return jdbcClient.sql(BATCH_COLUMNS + " WHERE id = :id AND company_id = :companyId FOR UPDATE")
                 .param("id", batchId)
+                .param("companyId", companyId)
                 .query((rs, rn) -> mapBatch(rs))
                 .optional();
     }

@@ -40,7 +40,7 @@ import java.util.Set;
  * 职位 HR 侧业务（HR-JOB-01 ~ HR-JOB-04，M1_CONTRACTS §4）。
  *
  * <p>状态机：DRAFT →(submit)→ REVIEWING →(approve)→ PUBLISHED / →(reject)→ REJECTED（可编辑后重新 submit）；
- * PUBLISHED ⇄ PAUSED；PUBLISHED / PAUSED →(offline)→ OFFLINE。</p>
+ * PUBLISHED ⇄ PAUSED（PAUSED → PUBLISHED 的恢复招聘在企业已冻结时拒绝 → 30013）；PUBLISHED / PAUSED →(offline)→ OFFLINE。</p>
  *
  * <p>M5_CONTRACTS §1.3：HR 归属校验从「{@code job.hrUserId == uid}」改为「{@code job.companyId == 当前 HR 所属 companyId}」
  * （经 company-service {@code /api/company/companies/mine} 转发 HR Authorization 取得，owner 或成员均返回公司）；
@@ -254,14 +254,19 @@ public class JobService {
 
     /**
      * 恢复招聘（HR-JOB-04）：PAUSED → PUBLISHED（否则 40011）；归属按企业（同企业成员可操作，跨企业 20003，无企业 40012）；
+     * 公司已冻结（frozen=true）→ 30013，不恢复上架（与 {@link #submit} 的冻结校验一致，M6_CONTRACTS §3）；
      * 事务提交后失效缓存、写 ES 索引，并发送渠道 PUBLISH 推送与写入职位向量（M8_CONTRACTS §5.2 / §5.3）。
      */
     @Transactional
     public JobDetailResponse resume(long uid, String authorization, long id) {
         Job job = requireJobForUpdate(id);
-        requireSameCompany(job, authorization);
+        CompanyClient.CompanyInfo company = requireSameCompany(job, authorization);
         if (!job.status().canResume()) {
             throw new BizException(JobErrorCode.JOB_STATE_INVALID);
+        }
+        if (company.frozen()) {
+            // 企业已冻结：暂停中的职位不可恢复上架（重新对外可见等同发布）
+            throw new BizException(JobErrorCode.COMPANY_FROZEN);
         }
         jobRepository.updateStatus(id, JobStatus.PUBLISHED.name(), null);
         Job updated = requireJob(id);

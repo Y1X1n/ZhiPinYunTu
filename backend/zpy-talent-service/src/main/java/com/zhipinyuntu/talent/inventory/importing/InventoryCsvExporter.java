@@ -19,7 +19,8 @@ public final class InventoryCsvExporter {
     public static String escapeCell(Object value) {
         String s = value == null ? "" : String.valueOf(value);
         String trimmed = s.trim();
-        if (!trimmed.isEmpty() && isFormulaStart(trimmed.charAt(0))) {
+        // 数值类型（如对账差值 -3）不是公式，不做中和，避免 Excel 把负数当文本损坏
+        if (!(value instanceof Number) && !trimmed.isEmpty() && isFormulaStart(trimmed.charAt(0))) {
             s = "'" + s;
         }
         String escaped = s.replace("\"", "\"\"");

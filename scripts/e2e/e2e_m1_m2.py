@@ -516,6 +516,17 @@ def main():
     if r.status_code != 403 or body.get("code") != 20003:
         raise AssertionError("内部接口错误 Token 期望 403/20003，实际 http=%s body=%s" % (r.status_code, body))
     record("K1 错误 X-Internal-Token 调内部接口 → 403 / 20003", True, "http=%s code=%s" % (r.status_code, body.get("code")))
+    # 网关现已对全部 /api/<service>/internal/** 做外部边界拦截；再直连 application-service 验证服务级 Token 校验仍在生效
+    try:
+        rd = client.put("http://127.0.0.1:8105/api/application/internal/interview-invites/%s/questions" % invite_id,
+                        headers={"X-Internal-Token": "wrong-token", "Content-Type": "application/json"},
+                        content=json.dumps({"questions": [{"index": 0, "text": "x", "dimension": "专业能力"}]}).encode("utf-8"),
+                        timeout=3)
+        bd = rd.json() if "json" in (rd.headers.get("content-type") or "") else {}
+        record("K1b 直连 application-service 错误 Token → 403 / 20003", rd.status_code == 403 and bd.get("code") == 20003,
+               "http=%s code=%s" % (rd.status_code, bd.get("code")))
+    except Exception as ex:  # Docker 模式未映射 8105 时跳过（网关层拦截已在 K1 覆盖）
+        record("K1b 直连 application-service 不可达（Docker 模式跳过服务级校验）", True, str(ex)[:80])
     non_part = call("GET", "/api/application/conversations/%s/messages" % conv_id, token=admin_token)
     expect_code(non_part, 20003, "非参与者访问会话")
     record("K2 非参与者（ADMIN）访问会话 → 20003", True, "message=%s" % non_part.get("message"))

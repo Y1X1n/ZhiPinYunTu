@@ -34,7 +34,8 @@ public class InventoryParser {
     public static final int MAX_SHEET_ROWS = 20000;
 
     private static final List<String> SENSITIVE_KEYWORDS = List.of(
-            "身份证", "手机号", "手机", "电话", "银行卡", "住址", "婚育", "婚姻", "宗教", "健康", "病历", "照片");
+            "身份证", "手机号", "手机", "电话", "银行卡", "住址", "婚育", "婚姻", "怀孕", "宗教", "健康", "病历", "照片",
+            "联系方式", "邮箱", "护照", "Email", "Mobile", "Phone", "IDCard", "Passport", "BankAccount");
 
     private static final Map<String, String> HEADER_ALIASES = buildAliases();
 
@@ -257,9 +258,9 @@ public class InventoryParser {
         if (header == null || header.isBlank()) {
             return false;
         }
-        String compact = header.replaceAll("[\\s（）()\\[\\]【】]", "");
+        String compact = header.replaceAll("[\\s（）()\\[\\]【】]", "").toLowerCase(java.util.Locale.ROOT);
         for (String kw : SENSITIVE_KEYWORDS) {
-            if (compact.contains(kw)) {
+            if (compact.contains(kw.toLowerCase(java.util.Locale.ROOT))) {
                 return true;
             }
         }

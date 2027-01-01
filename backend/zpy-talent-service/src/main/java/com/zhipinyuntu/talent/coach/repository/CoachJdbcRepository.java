@@ -184,6 +184,16 @@ public class CoachJdbcRepository {
                 .orElse(null);
     }
 
+    /** 查找停留在 GENERATING_REPORT 超过 15 分钟的会话，供定时兜底转 REPORT_FAILED（中枢崩溃/回调丢失场景）。 */
+    public java.util.List<CoachSessionRow> findStuckGeneratingReports(int limit) {
+        return jdbcClient.sql("SELECT * FROM talent_svc.talent_coach_sessions "
+                        + "WHERE status = 'GENERATING_REPORT' AND updated_at < now() - interval '15 minutes' "
+                        + "ORDER BY id LIMIT :limit")
+                .param("limit", limit)
+                .query(CoachSessionRow.ROW_MAPPER)
+                .list();
+    }
+
     private String sessionFilterWhere(boolean scopeAll, boolean allCompanyScope, String status) {
         StringBuilder where = new StringBuilder(" WHERE company_id = :companyId");
         if (scopeAll) {

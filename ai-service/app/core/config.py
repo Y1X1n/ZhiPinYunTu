@@ -4,15 +4,21 @@
 真实环境变量优先级高于 .env 文件。
 """
 
+import logging
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # ai-service/ 目录（app/core/config.py → parents[2]），保证从任意工作目录启动都能定位 .env
 BASE_DIR = Path(__file__).resolve().parents[2]
+
+logger = logging.getLogger("ai_service.config")
+
+# 本地开发默认内部 Token；非 dev 环境仍使用该值时启动告警（须通过 INTERNAL_TOKEN 覆盖）
+DEFAULT_INTERNAL_TOKEN = "zpy-internal-dev-token"
 
 
 class Settings(BaseSettings):
@@ -34,7 +40,7 @@ class Settings(BaseSettings):
 
     # ---- 服务间内部接口鉴权（X-Internal-Token，AI-MTC-01/03 向量写入 / 召回）----
     internal_token: str = Field(
-        default="zpy-internal-dev-token",
+        default=DEFAULT_INTERNAL_TOKEN,
         validation_alias="INTERNAL_TOKEN",
         description="内部接口鉴权 Token（请求头 X-Internal-Token，须与后端服务 zpy.internal-token 一致）",
     )
@@ -108,6 +114,16 @@ class Settings(BaseSettings):
         except (TypeError, ValueError):
             return 5
         return max(3, min(8, count))
+
+    @model_validator(mode="after")
+    def _warn_default_internal_token(self) -> Self:
+        """非 dev 环境仍使用默认内部 Token → 仅告警不阻断（部署时须通过 INTERNAL_TOKEN 覆盖）。"""
+        if not self.is_dev and self.internal_token == DEFAULT_INTERNAL_TOKEN:
+            logger.warning(
+                "internal_token_default_in_non_dev app_env=%s：非本地部署必须通过 INTERNAL_TOKEN 更换默认内部 Token",
+                self.app_env,
+            )
+        return self
 
     # ---- 派生属性 ----
 

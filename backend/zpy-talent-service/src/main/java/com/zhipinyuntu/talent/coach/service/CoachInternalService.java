@@ -307,39 +307,51 @@ public class CoachInternalService {
                 || session.activeReportToken() == null || !session.activeReportToken().equals(reportToken)) {
             return false;
         }
-        Map<String, Object> doc = docRepo.findOrInitDoc(sessionId, session.companyId(), session.interviewerUserId());
-        List<Map<String, Object>> turns = CoachSessionDocRepository.turnsOf(doc);
-        Map<String, Object> input = buildEvalInputForSession(session);
-        Map<String, Object> report = offlineReportGenerator.generate(turns,
-                JsonSupport.asListOfMaps(input.get("rubricItems")),
-                JsonSupport.asMap(input.get("ruleConfigSnapshot")),
-                attractionConcernsOf(session));
+        try {
+            Map<String, Object> doc = docRepo.findOrInitDoc(sessionId, session.companyId(), session.interviewerUserId());
+            List<Map<String, Object>> turns = CoachSessionDocRepository.turnsOf(doc);
+            Map<String, Object> input = buildEvalInputForSession(session);
+            Map<String, Object> report = offlineReportGenerator.generate(turns,
+                    JsonSupport.asListOfMaps(input.get("rubricItems")),
+                    JsonSupport.asMap(input.get("ruleConfigSnapshot")),
+                    attractionConcernsOf(session));
 
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> dimensionScores = (List<Map<String, Object>>) report.get("dimensionScores");
-        BigDecimal overall = ruleEngine.computeOverallScore(dimensionScores);
-        Map<String, Object> ruleMetrics = JsonSupport.asMap(input.get("ruleMetrics"));
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> dimensionScores = (List<Map<String, Object>>) report.get("dimensionScores");
+            BigDecimal overall = ruleEngine.computeOverallScore(dimensionScores);
+            Map<String, Object> ruleMetrics = JsonSupport.asMap(input.get("ruleMetrics"));
 
-        Map<String, Object> guard = new LinkedHashMap<>();
-        if (report.get("guardReport") instanceof Map<?, ?> m) {
-            guard.putAll(JsonSupport.asMap(m));
-        }
-
-        Boolean ok = transactionTemplate.execute(st -> {
-            int updated = repo.updateReportResultDone(sessionId, reportToken, overall,
-                    JsonSupport.toJson(dimensionScores), JsonSupport.toJson(ruleMetrics),
-                    JsonSupport.toJson(report), JsonSupport.toJson(guard),
-                    CoachConstants.OFFLINE_MODEL, CoachConstants.OFFLINE_PROMPT_VERSION,
-                    session.traceId() != null ? session.traceId() : TraceContext.currentOrCreate());
-            if (updated != 1) {
-                return false;
+            Map<String, Object> guard = new LinkedHashMap<>();
+            if (report.get("guardReport") instanceof Map<?, ?> m) {
+                guard.putAll(JsonSupport.asMap(m));
             }
-            auditService.record(session.companyId(), session.interviewerUserId(), "USER", "COACH_REPORT_COMPLETED",
-                    "COACH_SESSION", String.valueOf(sessionId),
-                    "离线规则模式生成对练报告 sessionId=" + sessionId + " overallScore=" + overall.toPlainString(), null);
-            return true;
-        });
-        return Boolean.TRUE.equals(ok);
+
+            Boolean ok = transactionTemplate.execute(st -> {
+                int updated = repo.updateReportResultDone(sessionId, reportToken, overall,
+                        JsonSupport.toJson(dimensionScores), JsonSupport.toJson(ruleMetrics),
+                        JsonSupport.toJson(report), JsonSupport.toJson(guard),
+                        CoachConstants.OFFLINE_MODEL, CoachConstants.OFFLINE_PROMPT_VERSION,
+                        session.traceId() != null ? session.traceId() : TraceContext.currentOrCreate());
+                if (updated != 1) {
+                    return false;
+                }
+                auditService.record(session.companyId(), session.interviewerUserId(), "USER", "COACH_REPORT_COMPLETED",
+                        "COACH_SESSION", String.valueOf(sessionId),
+                        "离线规则模式生成对练报告 sessionId=" + sessionId + " overallScore=" + overall.toPlainString(), null);
+                return true;
+            });
+            return Boolean.TRUE.equals(ok);
+        } catch (RuntimeException ex) {
+            // 离线报告生成失败（如锁定评分方案缺失/数据异常）：按 token CAS 落 REPORT_FAILED，避免会话卡在 GENERATING_REPORT
+            String reason = ex instanceof BizException ? ex.getMessage() : "离线报告生成失败，请点击重新生成";
+            int failed = repo.updateReportResultFailed(sessionId, reportToken, sanitizeErrorMessage(reason));
+            if (failed == 1) {
+                auditService.record(session.companyId(), session.interviewerUserId(), "USER", "COACH_REPORT_FAILED",
+                        "COACH_SESSION", String.valueOf(sessionId), "离线规则模式报告生成失败 sessionId=" + sessionId, null);
+            }
+            log.warn("离线对练报告生成失败 sessionId={} type={}", sessionId, ex.getClass().getSimpleName());
+            return false;
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -384,14 +396,20 @@ public class CoachInternalService {
                 null, 0).get("weights"));
 
         List<Map<String, Object>> normalized = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
         for (Map<String, Object> d : raw) {
             String dim = JsonSupport.textOrNull(d.get("dimensionCode"));
             if (dim == null || dim.isBlank()) {
                 continue;
             }
-            BigDecimal weight = d.get("weight") instanceof Number || d.get("weight") instanceof String
-                    ? ruleEngine.toBigDecimal(d.get("weight"))
-                    : ruleEngine.toBigDecimal(weights.get(dim));
+            if (weights.get(dim) == null) {
+                throw new BizException(CommonErrorCode.PARAM_INVALID, "未知评分维度：" + dim);
+            }
+            if (!seen.add(dim)) {
+                throw new BizException(CommonErrorCode.PARAM_INVALID, "评分维度重复：" + dim);
+            }
+            // 权重一律以会话锁定的规则配置为准，忽略回调传入的 weight，防止模型/中枢篡改权重影响总分复算
+            BigDecimal weight = ruleEngine.toBigDecimal(weights.get(dim));
             BigDecimal rawScore = d.get("rawScore") != null ? ruleEngine.toBigDecimal(d.get("rawScore")) : null;
             BigDecimal adjusted = d.get("adjustedScore") != null ? ruleEngine.toBigDecimal(d.get("adjustedScore")) : rawScore;
             if (adjusted == null) {
@@ -412,6 +430,11 @@ public class CoachInternalService {
         if (normalized.isEmpty()) {
             throw new BizException(CommonErrorCode.PARAM_INVALID, "dimensionScores 缺少有效 dimensionCode");
         }
+        for (String dim : weights.keySet()) {
+            if (!seen.contains(dim)) {
+                throw new BizException(CommonErrorCode.PARAM_INVALID, "缺少评分维度：" + dim);
+            }
+        }
         return normalized;
     }
 
@@ -420,6 +443,32 @@ public class CoachInternalService {
         m.put("applied", false);
         m.put("reason", reason);
         return m;
+    }
+
+    /**
+     * 兜底：中枢崩溃、回调丢失或回写异常时会话可能永久停在 GENERATING_REPORT（该状态禁止重试）。
+     * 每分钟把停留超过 15 分钟的会话按当前 token CAS 转 REPORT_FAILED，让用户可以点击「重新生成」。
+     */
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelayString = "${zpy.talent.report-recovery-interval-ms:60000}",
+            initialDelayString = "${zpy.talent.report-recovery-initial-ms:60000}")
+    public void recoverExpiredReports() {
+        java.util.List<CoachSessionRow> stuck = repo.findStuckGeneratingReports(50);
+        for (CoachSessionRow session : stuck) {
+            String token = session.activeReportToken();
+            if (token == null || token.isBlank()) {
+                continue;
+            }
+            try {
+                int updated = repo.updateReportResultFailed(session.id(), token, "报告生成超时，请点击重新生成或返回继续对练");
+                if (updated == 1) {
+                    auditService.record(session.companyId(), null, "SYSTEM", "COACH_REPORT_FAILED",
+                            "COACH_SESSION", String.valueOf(session.id()),
+                            "对练报告生成超时兜底转失败 sessionId=" + session.id(), null);
+                }
+            } catch (RuntimeException ex) {
+                log.warn("对练报告超时兜底恢复失败 sessionId={} type={}", session.id(), ex.getClass().getSimpleName());
+            }
+        }
     }
 
     private static String sanitizeErrorMessage(String raw) {

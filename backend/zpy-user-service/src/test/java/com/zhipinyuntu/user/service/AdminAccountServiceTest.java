@@ -102,7 +102,7 @@ class AdminAccountServiceTest {
     }
 
     @Test
-    void me_withoutRole_fallsBackToWildcard() {
+    void me_withoutRole_isFailClosedWithEmptyPermissions() {
         when(userRepository.findById(1L)).thenReturn(Optional.of(admin(1L, "13800000000", null, "ACTIVE")));
 
         AdminMeResponse me = service.me(1L);
@@ -111,12 +111,13 @@ class AdminAccountServiceTest {
         assertThat(me.roleCode()).isNull();
         assertThat(me.roleName()).isNull();
         assertThat(me.builtin()).isFalse();
-        assertThat(me.permissions()).containsExactly("*");
+        // 角色缺失必须 fail-closed：绝不能兜底成 "*" 全权限（否则误删角色即变相提权）
+        assertThat(me.permissions()).isEmpty();
         verifyNoInteractions(adminRoleRepository);
     }
 
     @Test
-    void me_roleMissing_fallsBackToWildcard() {
+    void me_roleMissing_isFailClosedWithEmptyPermissions() {
         when(userRepository.findById(1L)).thenReturn(Optional.of(admin(1L, "13800000000", 99L, "ACTIVE")));
         when(adminRoleRepository.findById(99L)).thenReturn(Optional.empty());
 
@@ -124,7 +125,8 @@ class AdminAccountServiceTest {
 
         assertThat(me.roleId()).isNull();
         assertThat(me.roleCode()).isNull();
-        assertThat(me.permissions()).containsExactly("*");
+        // 角色缺失必须 fail-closed：绝不能兜底成 "*" 全权限（否则误删角色即变相提权）
+        assertThat(me.permissions()).isEmpty();
     }
 
     @Test

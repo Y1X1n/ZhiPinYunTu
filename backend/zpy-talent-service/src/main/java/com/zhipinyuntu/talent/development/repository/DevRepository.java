@@ -837,19 +837,23 @@ public class DevRepository {
                 .update() == 1;
     }
 
-    public void updatePlanAfterCommunication(long planId, boolean updateManagerSummary,
-                                             String managerSummary, String newStatus) {
-        jdbcClient.sql("""
+    /** 沟通记录回写计划状态须带版本与状态 CAS，防止基于过期读把已定稿计划回退成草稿。 */
+    public int updatePlanAfterCommunication(long planId, boolean updateManagerSummary,
+                                            String managerSummary, String newStatus,
+                                            long expectedVersion, String expectedStatus) {
+        return jdbcClient.sql("""
                         UPDATE talent_svc.talent_dev_plans
                         SET manager_summary = CASE WHEN :setSummary THEN CAST(:managerSummary AS varchar)
                                                    ELSE manager_summary END,
                             status = :status, version = version + 1, updated_at = now()
-                        WHERE id = :id
+                        WHERE id = :id AND version = :expectedVersion AND status = :expectedStatus
                         """)
                 .param("setSummary", updateManagerSummary)
                 .param("managerSummary", managerSummary)
                 .param("status", newStatus)
                 .param("id", planId)
+                .param("expectedVersion", expectedVersion)
+                .param("expectedStatus", expectedStatus)
                 .update();
     }
 

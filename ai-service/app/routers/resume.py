@@ -3,6 +3,7 @@
 from fastapi import APIRouter, File, Form, UploadFile
 
 from app.core.errors import AIError
+from app.core.uploads import UploadTooLargeError, read_upload_limited
 from app.schemas.common import DEFAULT_ERROR_RESPONSES
 from app.schemas.resume import (
     ResumeDiagnoseRequest,
@@ -41,15 +42,17 @@ async def parse_resume(
     skills[], selfEvaluation}}``；LLM 未提供的字段置 null / 空数组，不编造个人事实。
     提示词版本 ``AI-PRS-01:v1``。
     """
-    data = await file.read()
-    if len(data) > MAX_UPLOAD_BYTES:
+    # 先按声明大小拦截，再分块读取并在超限时立即中止（避免超大附件一次性读入内存）
+    try:
+        data = await read_upload_limited(file, MAX_UPLOAD_BYTES)
+    except UploadTooLargeError as exc:
         raise AIError(
             code="RESUME_PARSE_FAILED",
             message="简历附件大小超出限制（最大 10MB）",
             requirement="AI-PRS-01",
             status_code=422,
             trace_id=traceId,
-        )
+        ) from exc
     try:
         text = extract_resume_text(file.filename, data)
     except ResumeTextExtractionError as exc:

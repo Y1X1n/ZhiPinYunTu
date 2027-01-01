@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Callable
 
 import pytest
@@ -10,7 +11,7 @@ from langgraph.graph.state import CompiledStateGraph
 
 from app.core.config import get_settings
 from app.core.errors import LLMNotConfiguredError, LLMTimeoutError
-from app.graphs.coach_turn_graph import get_coach_turn_graph
+from app.graphs.coach_turn_graph import get_coach_turn_graph, prepare_context
 from app.main import app
 from app.services.llm import DeepSeekClient
 
@@ -221,6 +222,41 @@ def test_turn_prompt_excludes_locked_and_unlisted_text(monkeypatch: pytest.Monke
     assert "REDDRAGON" not in all_prompt_text
     assert "SECRETORANGE" not in all_prompt_text
     assert "F_NOT_UNLOCKED" not in all_prompt_text
+
+
+def test_turn_empty_unlocked_fact_keys_is_fail_closed_and_hidden_layers_never_enter_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """fail-closed：``unlockedFactKeys`` 为空时 ``unlockedLayers`` 一层都不放行（旧逻辑曾把全部层视为已解锁）。"""
+    # LLM 只引用公开事实，确保若守卫触发必是数字白名单 / 层文本泄露所致
+    public_only = clean_llm_turn()
+    public_only["answerText"] = "我参与过一个制造业 IPO 项目，主要负责财务核查底稿整理。"
+    public_only["usedFactKeys"] = ["F_P1"]
+    calls = install_llm_stub(monkeypatch, lambda i, m, k: public_only)
+
+    payload = make_turn_payload()
+    payload["unlockedFactKeys"] = []
+    payload["unlockedLayers"][0]["layerText"] = (
+        "该项目收入增长率约为 4.6%，团队共 3 人参与财务核查，绝密暗号 PURPLEEAGLE 利润 77.7%。"
+    )
+
+    # 上下文层：fail-closed 后一层都不放行，隐藏层文本里的数字也不进入数值白名单
+    context = asyncio.run(prepare_context({"payload": payload}))["contextData"]
+    assert context["unlockedLayers"] == []
+    assert context["allowedFactKeys"] == ["F_P1"]  # 只剩公开事实 key
+    assert "4.6" not in context["allowedQuantitativeNumbers"]
+    assert "77.7" not in context["allowedQuantitativeNumbers"]
+
+    # HTTP 层：prompt 不含隐藏层文本，公开事实仍正常进入 prompt
+    resp = client.post(URL, json=payload, headers=auth_headers())
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["usedFactKeys"] == ["F_P1"]
+    all_prompt_text = "\n".join(m["content"] for m in calls[0]["messages"])
+    assert "候选人曾参与某制造业 IPO 项目" in all_prompt_text  # publicFacts 仍然正常进入 prompt
+    assert "PURPLEEAGLE" not in all_prompt_text  # 隐藏层文本不得进入 prompt
+    assert "77.7" not in all_prompt_text
+    assert "团队共 3 人" not in all_prompt_text
+    assert len(calls) == 1  # 守卫一次通过，未触发修复重试
 
 
 # ---------------------------------------------------------------------------

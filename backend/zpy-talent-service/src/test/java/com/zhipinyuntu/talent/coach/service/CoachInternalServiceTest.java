@@ -210,7 +210,7 @@ class CoachInternalServiceTest {
         for (String st : List.of("COMPLETED", "IN_PROGRESS", "REPORT_FAILED", "ABORTED")) {
             CoachSessionRow row = session(SID, st, "NONE", 2, 3, "tok");
             when(repo.findSessionGlobal(SID)).thenReturn(row);
-            JsonNode body = om.readTree("{\"taskToken\":\"tok\",\"status\":\"DONE\",\"report\":{\"summary\":\"x\"},\"overallScore\":60,\"dimensionScores\":[{\"dimensionCode\":\"COVERAGE\",\"adjustedScore\":60,\"weight\":100}]}");
+            JsonNode body = om.readTree("{\"taskToken\":\"tok\",\"status\":\"DONE\",\"report\":{\"summary\":\"x\"},\"overallScore\":60,\"dimensionScores\":[{\"dimensionCode\":\"COVERAGE\",\"adjustedScore\":60},{\"dimensionCode\":\"STAR_PROBE\",\"adjustedScore\":60},{\"dimensionCode\":\"QUESTION_QUALITY\",\"adjustedScore\":60},{\"dimensionCode\":\"ANCHOR_FEEDBACK\",\"adjustedScore\":60},{\"dimensionCode\":\"ATTRACTION_COMPLIANCE\",\"adjustedScore\":60}]}");
             Map<String, Object> result = service.applyReportResult(SID, body);
             assertThat(result.get("applied")).as("status=%s", st).isEqualTo(false);
         }
@@ -269,7 +269,7 @@ class CoachInternalServiceTest {
 
         String json = """
                 {"taskToken":"tok-diff","status":"DONE","overallScore":99,
-                 "dimensionScores":[{"dimensionCode":"COVERAGE","adjustedScore":62.3,"weight":100}],
+                 "dimensionScores":[{"dimensionCode":"COVERAGE","adjustedScore":62.3},{"dimensionCode":"STAR_PROBE","adjustedScore":62.3},{"dimensionCode":"QUESTION_QUALITY","adjustedScore":62.3},{"dimensionCode":"ANCHOR_FEEDBACK","adjustedScore":62.3},{"dimensionCode":"ATTRACTION_COMPLIANCE","adjustedScore":62.3}],
                  "report":{"checkpoints":[],"summary":"s"},"guardReport":{"warnings":["原有提示"]},"model":"deepseek"}
                 """;
         Map<String, Object> result = service.applyReportResult(SID, om.readTree(json));
@@ -292,22 +292,86 @@ class CoachInternalServiceTest {
         when(repo.updateReportResultDone(eq(SID), eq("tok-prec"), any(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(1);
 
-        // (71*10 + 72*20 + 73*30 + 74*40 + 75*50) / 150 = 11050/150 = 73.6666... → 73.7
+        // 锁定权重 25/30/15/15/15：(71*25 + 72*30 + 73*15 + 74*15 + 75*15) / 100 = 72.65 → HALF_UP 保留 1 位 = 72.7
         String json = """
-                {"taskToken":"tok-prec","status":"DONE","overallScore":73.7,
+                {"taskToken":"tok-prec","status":"DONE","overallScore":72.6,
                  "dimensionScores":[
-                   {"dimensionCode":"COVERAGE","adjustedScore":71,"weight":10},
-                   {"dimensionCode":"STAR_PROBE","adjustedScore":72,"weight":20},
-                   {"dimensionCode":"QUESTION_QUALITY","adjustedScore":73,"weight":30},
-                   {"dimensionCode":"ANCHOR_FEEDBACK","adjustedScore":74,"weight":40},
-                   {"dimensionCode":"ATTRACTION_COMPLIANCE","adjustedScore":75,"weight":50}],
+                   {"dimensionCode":"COVERAGE","adjustedScore":71},
+                   {"dimensionCode":"STAR_PROBE","adjustedScore":72},
+                   {"dimensionCode":"QUESTION_QUALITY","adjustedScore":73},
+                   {"dimensionCode":"ANCHOR_FEEDBACK","adjustedScore":74},
+                   {"dimensionCode":"ATTRACTION_COMPLIANCE","adjustedScore":75}],
                  "report":{"summary":"精度测试"}}
                 """;
         service.applyReportResult(SID, om.readTree(json));
         ArgumentCaptor<BigDecimal> cap = ArgumentCaptor.forClass(BigDecimal.class);
         verify(repo).updateReportResultDone(eq(SID), eq("tok-prec"), cap.capture(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString());
-        assertThat(cap.getValue()).isEqualTo(new BigDecimal("73.7"));
+        assertThat(cap.getValue()).isEqualTo(new BigDecimal("72.7"));
         assertThat(cap.getValue().scale()).isEqualTo(1);
+    }
+
+    @Test
+    void reportResult_bodyWeightsIgnoredAndLockedConfigWeightsPersisted() throws Exception {
+        CoachSessionRow row = session(SID, "GENERATING_REPORT", "PENDING", 2, 3, "tok-w");
+        when(repo.findSessionGlobal(SID)).thenReturn(row);
+        when(repo.updateReportResultDone(eq(SID), eq("tok-w"), any(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(1);
+
+        // 回调试图把 COVERAGE 权重改成 100、其余维度传 0：必须被忽略，按会话锁定权重 25/30/15/15/15 复算
+        String json = """
+                {"taskToken":"tok-w","status":"DONE",
+                 "dimensionScores":[
+                   {"dimensionCode":"COVERAGE","adjustedScore":90,"weight":100},
+                   {"dimensionCode":"STAR_PROBE","adjustedScore":50,"weight":0},
+                   {"dimensionCode":"QUESTION_QUALITY","adjustedScore":50,"weight":0},
+                   {"dimensionCode":"ANCHOR_FEEDBACK","adjustedScore":50,"weight":0},
+                   {"dimensionCode":"ATTRACTION_COMPLIANCE","adjustedScore":50,"weight":0}],
+                 "report":{"summary":"权重篡改测试"}}
+                """;
+        Map<String, Object> result = service.applyReportResult(SID, om.readTree(json));
+        // (90*25 + 50*75) / 100 = 60.0，而不是被篡改后的 90.0
+        assertThat((BigDecimal) result.get("overallScore")).isEqualByComparingTo(new BigDecimal("60.0"));
+
+        ArgumentCaptor<String> dimsCaptor = ArgumentCaptor.forClass(String.class);
+        verify(repo).updateReportResultDone(eq(SID), eq("tok-w"), any(), dimsCaptor.capture(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString());
+        List<Map<String, Object>> persisted = JsonSupport.parseListOfMaps(dimsCaptor.getValue());
+        Map<String, Object> coverage = persisted.stream().filter(x -> "COVERAGE".equals(x.get("dimensionCode"))).findFirst().orElseThrow();
+        assertThat(new BigDecimal(String.valueOf(coverage.get("weight")))).isEqualByComparingTo("25");
+    }
+
+    @Test
+    void reportResult_missingUnknownOrDuplicatedDimensionRejectedWith10002() throws Exception {
+        CoachSessionRow row = session(SID, "GENERATING_REPORT", "PENDING", 2, 3, "tok-m");
+        when(repo.findSessionGlobal(SID)).thenReturn(row);
+
+        String missing = """
+                {"taskToken":"tok-m","status":"DONE",
+                 "dimensionScores":[{"dimensionCode":"COVERAGE","adjustedScore":80}],
+                 "report":{"summary":"缺维"}}
+                """;
+        assertThatThrownBy(() -> service.applyReportResult(SID, om.readTree(missing)))
+                .isInstanceOfSatisfying(BizException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(10002);
+                    assertThat(ex.getMessage()).contains("缺少评分维度");
+                });
+
+        String unknown = """
+                {"taskToken":"tok-m","status":"DONE",
+                 "dimensionScores":[{"dimensionCode":"FAKE_DIM","adjustedScore":80}],
+                 "report":{"summary":"未知维度"}}
+                """;
+        assertThatThrownBy(() -> service.applyReportResult(SID, om.readTree(unknown)))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getMessage()).contains("未知评分维度"));
+
+        String duplicated = """
+                {"taskToken":"tok-m","status":"DONE",
+                 "dimensionScores":[{"dimensionCode":"COVERAGE","adjustedScore":80},{"dimensionCode":"COVERAGE","adjustedScore":90}],
+                 "report":{"summary":"重维"}}
+                """;
+        assertThatThrownBy(() -> service.applyReportResult(SID, om.readTree(duplicated)))
+                .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getMessage()).contains("评分维度重复"));
+
+        verify(repo, never()).updateReportResultDone(anyLong(), anyString(), any(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString());
     }
 
     @Test
@@ -355,7 +419,7 @@ class CoachInternalServiceTest {
         when(repo.updateReportResultDone(eq(SID), eq("tok-race"), any(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(0); // 模拟并发被先一个回调改掉状态
 
-        String json = "{\"taskToken\":\"tok-race\",\"status\":\"DONE\",\"overallScore\":60,\"dimensionScores\":[{\"dimensionCode\":\"COVERAGE\",\"adjustedScore\":60,\"weight\":100}],\"report\":{\"summary\":\"x\"}}";
+        String json = "{\"taskToken\":\"tok-race\",\"status\":\"DONE\",\"overallScore\":60,\"dimensionScores\":[{\"dimensionCode\":\"COVERAGE\",\"adjustedScore\":60},{\"dimensionCode\":\"STAR_PROBE\",\"adjustedScore\":60},{\"dimensionCode\":\"QUESTION_QUALITY\",\"adjustedScore\":60},{\"dimensionCode\":\"ANCHOR_FEEDBACK\",\"adjustedScore\":60},{\"dimensionCode\":\"ATTRACTION_COMPLIANCE\",\"adjustedScore\":60}],\"report\":{\"summary\":\"x\"}}";
         Map<String, Object> result = service.applyReportResult(SID, om.readTree(json));
         assertThat(result.get("applied")).isEqualTo(false);
         assertThat(result.get("reason")).isEqualTo("STALE_OR_STATUS_MISMATCH");

@@ -107,19 +107,20 @@ class AuthServiceTest {
     }
 
     @Test
-    void login_adminWithoutRole_boundWildcardPermissions() {
+    void login_adminWithoutRole_isFailClosedWithEmptyPermissions() {
         when(userRepository.findByPhone("13800000000"))
                 .thenReturn(Optional.of(user(10L, "ADMIN", null, "ACTIVE")));
         when(passwordHasher.matches("Admin@123456", "$2a$10$hash")).thenReturn(true);
 
         AuthResponse response = authService.login(new LoginRequest("13800000000", "Admin@123456"));
 
-        assertThat(jwtService.parse(response.token()).permissions()).containsExactly("*");
+        // 角色缺失签发的 Token 不含任何权限点（fail-closed），管理端菜单与接口全部不可用
+        assertThat(jwtService.parse(response.token()).permissions()).isEmpty();
         verifyNoInteractions(adminRoleRepository);
     }
 
     @Test
-    void login_adminRoleMissing_fallsBackToWildcard() {
+    void login_adminRoleMissing_isFailClosedWithEmptyPermissions() {
         when(userRepository.findByPhone("13800000000"))
                 .thenReturn(Optional.of(user(10L, "ADMIN", 99L, "ACTIVE")));
         when(passwordHasher.matches("Admin@123456", "$2a$10$hash")).thenReturn(true);
@@ -127,7 +128,8 @@ class AuthServiceTest {
 
         AuthResponse response = authService.login(new LoginRequest("13800000000", "Admin@123456"));
 
-        assertThat(jwtService.parse(response.token()).permissions()).containsExactly("*");
+        // 角色缺失签发的 Token 不含任何权限点（fail-closed），管理端菜单与接口全部不可用
+        assertThat(jwtService.parse(response.token()).permissions()).isEmpty();
     }
 
     @Test

@@ -185,7 +185,9 @@ const router = createRouter({
  * - 未登录（无 token 或 user 缺失 / 非法）访问非登录页 → 重定向本端登录页并带 redirect；
  * - 已登录（token 且 user 角色匹配）访问登录页 → 重定向本端首页；
  * - 本地角色与本端不匹配 → 清除登录态并回登录页；
- * - 仅读本地存储、不发起网络请求；401 / 20001 由 request 层清除登录态，由随后的导航或刷新触发本守卫。
+ * - 声明了 meta.talentPerm 的 /talent/** 子路由 → 加载人才上下文，无上下文回工作台、缺权限回首个可见菜单；
+ *   精确路径 /talent（人才搜索）不属于人才管理，不做此拦截；
+ * - 除人才上下文外仅读本地存储；401 / 20001 由 request 层清除登录态，由随后的导航或刷新触发本守卫。
  */
 router.beforeEach(async (to) => {
   const token = getToken();
@@ -215,15 +217,19 @@ router.beforeEach(async (to) => {
     return { path: LOGIN_PATH, query: { redirect: to.fullPath } };
   }
 
-  if (to.path === '/talent' || to.path.startsWith('/talent/')) {
+  // 仅对声明了 meta.talentPerm 的人才管理路由（/talent/** 子路由）校验上下文与权限；
+  // 精确路径 /talent（人才搜索，M4 原招聘功能）不依赖人才角色，普通 HR 必须可访问，
+  // 其人才管理菜单由 MainLayout 按需懒加载 talent store 渲染，不在此处拦截。
+  const required = typeof to.meta.talentPerm === 'string' ? to.meta.talentPerm : '';
+  if (required) {
     const store = useTalentStore();
     const ctx = await store.load();
     if (!ctx) {
       return { path: '/dashboard', query: { talentUnavailable: '1' } };
     }
-    const required = typeof to.meta.talentPerm === 'string' ? to.meta.talentPerm : '';
-    const allowed = !required
-      || (required === 'coach:view_self' ? ctx.permissions.includes('coach:view_self') : ctx.permissions.includes(required));
+    const allowed = required === 'coach:view_self'
+      ? ctx.permissions.includes('coach:view_self')
+      : ctx.permissions.includes(required);
     if (!allowed) {
       const first = TALENT_MENU_ITEMS.find((item) => canShowTalentMenuItem(item, ctx));
       return { path: first ? first.path : '/dashboard', replace: true };

@@ -512,6 +512,8 @@ class CoachServiceTest {
                 "audioKey", "talent/coach/audio/100/u1.wav"));
 
         verify(aiClient, never()).coachTurn(any());
+        // 离线规则模式同样不得调用知识向量检索（不依赖 AI 服务，避免每轮空等连接超时）
+        verify(aiClient, never()).kbSearch(any());
         Map<?, ?> t = (Map<?, ?>) resp.get("turn");
         assertThat(t.get("responseSource")).isEqualTo("RULE_TEMPLATE");
         assertThat(t.get("channel")).isEqualTo("RULE_TEMPLATE");
